@@ -29,7 +29,15 @@ export function bucketStart(tMs: number, minutes: number): number {
   return Math.floor(tMs / size) * size;
 }
 
+/** Seconds ('5S') and tick ('100T') charts; the engine aggregates them from tick history. */
+export function subMinute(tf: string): { kind: 'S' | 'T'; n: number } | null {
+  const m = /^(\d+)([ST])$/i.exec(tf.trim());
+  return m && Number(m[1]) >= 1 ? { kind: m[2].toUpperCase() as 'S' | 'T', n: Number(m[1]) } : null;
+}
+
 function engineTf(tf: string): string {
+  const sub = subMinute(tf);
+  if (sub) return `${sub.n}${sub.kind}`;
   const m = tfMinutes(tf);
   if (m === 1440) return 'D';
   if (m === 10080) return 'W';
@@ -76,8 +84,10 @@ export function createEngineProvider(accountId: () => string): DataProvider {
 
     subscribe(ticker, timeframe, onBar) {
       const acc = accountId();
+      const sub = subMinute(timeframe);
       const minutes = tfMinutes(timeframe);
       let bar: OHLCV | null = null;
+      let lastTick = '';
       let alive = true;
       // seed the forming candle from history so the first tick extends it instead of starting a new one
       api<OHLCV[]>(`/bars?${new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: '2' })}`)
@@ -87,7 +97,20 @@ export function createEngineProvider(accountId: () => string): DataProvider {
       const off = onEvent((e) => {
         if (e.type !== 'tick' || e.account_id !== acc || e.symbol !== ticker) return;
         const price: number = e.bid;
-        const t = bucketStart(e.time_ms, minutes);
+        const sig = `${e.time_ms}|${e.bid}`;
+        if (sig === lastTick) return; // the engine polls; count each tick once (tick charts depend on it)
+        lastTick = sig;
+        if (sub?.kind === 'T') {
+          if (!bar || (bar.volume ?? 0) >= sub.n) {
+            const t = bar && e.time_ms <= bar.time ? bar.time + 1 : e.time_ms;
+            bar = { time: t, open: price, high: price, low: price, close: price, volume: 1 };
+          } else {
+            bar = { ...bar, high: Math.max(bar.high, price), low: Math.min(bar.low, price), close: price, volume: (bar.volume ?? 0) + 1 };
+          }
+          onBar(bar);
+          return;
+        }
+        const t = sub ? e.time_ms - (e.time_ms % (sub.n * 1000)) : bucketStart(e.time_ms, minutes);
         if (!bar || t > bar.time) {
           bar = { time: t, open: price, high: price, low: price, close: price, volume: 1 };
         } else if (t === bar.time) {

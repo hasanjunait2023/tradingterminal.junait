@@ -152,3 +152,36 @@ def test_bench_on_simulator(tmp_path):
     save_settings(s, p)
     out = bench.run(sim.id, "XAUUSD", 3, p)
     assert out["orders"] == 3 and out["send_ms"]["p50"] >= 0
+
+
+def test_seconds_and_tick_bars():
+    from tt_engine.brokers.base import bars_from_ticks, sub_minute
+    assert sub_minute("5S") == ("S", 5) and sub_minute("100t") == ("T", 100)
+    assert sub_minute("5") is None and sub_minute("0S") is None and sub_minute("D") is None
+    ticks = [(1000, 10.0), (1500, 11.0), (4999, 9.0), (5000, 9.5), (9999, 12.0), (10_000, 8.0)]
+    s5 = bars_from_ticks(ticks, "S", 5)
+    assert [(b.time, b.open, b.high, b.low, b.close, b.volume) for b in s5] == [
+        (0, 10.0, 11.0, 9.0, 9.0, 3), (5000, 9.5, 12.0, 9.5, 12.0, 2), (10_000, 8.0, 8.0, 8.0, 8.0, 1)]
+    t2 = bars_from_ticks([(1000, 1.0), (1000, 2.0), (1000, 3.0), (1000, 4.0), (2000, 5.0)], "T", 2)
+    assert [b.time for b in t2] == [1000, 1001, 2000]          # strictly increasing times
+    assert [b.volume for b in t2] == [2, 2, 1] and t2[0].close == 2.0
+
+
+def test_engine_seconds_bars_on_simulator(tmp_path):
+    from tt_engine.config import default_settings
+    from tt_engine.db import Store
+    from tt_engine.engine import Engine
+
+    async def main():
+        s = default_settings()
+        eng = Engine(s, Store(tmp_path / "t.db"))
+        await eng.start(poll=False)
+        acc = s.accounts[0].id
+        sec = await eng.bars(acc, "XAUUSD", "15S", None, None, 200)
+        tick = await eng.bars(acc, "XAUUSD", "10T", None, None, 50)
+        await eng.stop()
+        return sec, tick
+    sec, tick = asyncio.run(main())
+    assert len(sec) == 200 and all(b["time"] % 15_000 == 0 for b in sec)
+    assert all(sec[i]["time"] < sec[i + 1]["time"] for i in range(len(sec) - 1))
+    assert len(tick) == 50 and all(b["volume"] == 10 for b in tick[:-1])

@@ -7,6 +7,7 @@ so the journal, the risk engine and the UI work exactly as with MT5.
 from __future__ import annotations
 
 import itertools
+from collections import deque
 import math
 import random
 import threading
@@ -61,6 +62,7 @@ class SimBroker(BrokerAdapter):
         self._inst: dict[str, Instrument] = {}
         self._quote: dict[str, tuple[float, float, int]] = {}
         self._m1: dict[str, list[list[float]]] = {}  # [t, o, h, l, c, v]
+        self._ticks: dict[str, deque] = {}  # recent (t, bid) for seconds/tick charts
         self._vol: dict[str, float] = {}
         self._spread: dict[str, float] = {}
         self._last_walk_ms = self._now()
@@ -124,6 +126,7 @@ class SimBroker(BrokerAdapter):
     def _apply_price(self, sym: str, mid: float, t: int) -> None:
         self._set_quote(sym, mid, t)
         bid = self._quote[sym][0]
+        self._ticks.setdefault(sym, deque(maxlen=200_000)).append((t, bid))
         bars = self._m1[sym]
         bar_t = t // 60_000 * 60_000
         if bars and bars[-1][0] == bar_t:
@@ -325,6 +328,31 @@ class SimBroker(BrokerAdapter):
             if self._pendings.pop(ticket, None) is None:
                 return OrderResult(ok=False, retcode=RETCODE_INVALID, message="no such order")
             return OrderResult(ok=True, retcode=RETCODE_DONE, message="cancelled", order_ticket=ticket)
+
+    def ticks(self, symbol: str, from_ms: int, to_ms: int, max_count: int) -> list[tuple[int, float]]:
+        """Recorded ticks, preceded by ticks synthesised from M1 history (one a second along the bar's range)."""
+        with self._lock:
+            self._walk()
+            if symbol not in self._m1:
+                raise BrokerError(f"unknown symbol {symbol}")
+            live = [x for x in self._ticks.get(symbol, ()) if from_ms <= x[0] <= to_ms]
+            first_live = live[0][0] if live else to_ms + 1
+            synth: list[tuple[int, float]] = []
+            for t, o, h, lo, c, _v in self._m1[symbol]:
+                t = int(t)
+                if t + 60_000 < from_ms or t >= first_live or t > to_ms:
+                    continue
+                path = (o, lo, h, c) if c >= o else (o, h, lo, c)
+                for k in range(60):  # one tick a second along open -> extreme -> extreme -> close, with noise
+                    seg, f = divmod(k * 3 / 59, 1) if k < 59 else (2, 1.0)
+                    a, b = path[int(seg)], path[min(3, int(seg) + 1)]
+                    tt = t + k * 1_000
+                    if from_ms <= tt < first_live and tt <= to_ms:
+                        wiggle = (h - lo) * 0.15 * math.sin(k * 2.399 + t / 60_000)
+                        px = min(h, max(lo, a + (b - a) * f + (wiggle if 0 < k < 59 else 0)))
+                        synth.append((tt, self._round(symbol, px)))
+            out = synth + live
+            return out[-max_count:] if max_count else out
 
     def bars(self, symbol: str, timeframe: str, from_ms: Optional[int], to_ms: Optional[int], limit: int) -> list[Bar]:
         with self._lock:

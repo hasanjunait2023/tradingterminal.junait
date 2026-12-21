@@ -342,6 +342,17 @@ class MT5Broker(BrokerAdapter):
         "720": "TIMEFRAME_H12", "D": "TIMEFRAME_D1", "W": "TIMEFRAME_W1", "M": "TIMEFRAME_MN1",
     }
 
+    def ticks(self, symbol: str, from_ms: int, to_ms: int, max_count: int) -> list[tuple[int, float]]:
+        m = self.mt5
+        m.symbol_select(symbol, True)
+        start = dt.datetime.fromtimestamp((from_ms + self.offset_ms) / 1000, dt.timezone.utc)
+        end = dt.datetime.fromtimestamp((to_ms + self.offset_ms) / 1000, dt.timezone.utc)
+        rows = m.copy_ticks_range(symbol, start, end, getattr(m, "COPY_TICKS_INFO", 1))
+        if rows is None:
+            return []
+        out = [(int(r["time_msc"]) - self.offset_ms, float(r["bid"])) for r in rows if float(r["bid"]) > 0]
+        return out[-max_count:] if max_count else out
+
     def bars(self, symbol: str, timeframe: str, from_ms: Optional[int], to_ms: Optional[int], limit: int) -> list[Bar]:
         m = self.mt5
         name = self._TF.get(normalize_timeframe(timeframe))

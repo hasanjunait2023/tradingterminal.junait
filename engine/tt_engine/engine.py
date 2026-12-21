@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from . import backtest as bt, journal, market, risk
+from .brokers.base import bars_from_ticks, sub_minute
 from .orderflow import OrderFlowService
 from .orderflow.sources import make_source
 from .alerts import AlertService
@@ -479,8 +480,34 @@ class Engine:
     async def bars(self, account_id: str, symbol: str, timeframe: str, from_ms: Optional[int], to_ms: Optional[int],
                    limit: int) -> list[dict[str, Any]]:
         rt = self.rt(account_id)
+        sub = sub_minute(timeframe)
+        if sub:
+            return await self._tick_bars(rt, rt.broker_symbol(symbol), sub, from_ms, to_ms, limit)
         bars = await self._call(rt, "bars", rt.broker_symbol(symbol), timeframe, from_ms, to_ms, limit)
         return [b.model_dump() for b in bars]
+
+    MAX_TICKS = 500_000
+
+    async def _tick_bars(self, rt: AccountRuntime, bsym: str, sub: tuple[str, int], from_ms: Optional[int],
+                         to_ms: Optional[int], limit: int) -> list[dict[str, Any]]:
+        """Seconds and tick charts, aggregated here from the broker's tick history."""
+        kind, n = sub
+        limit = max(1, min(limit or 1500, 5000))
+        end = to_ms if to_ms is not None else now_ms() + 1000
+        if from_ms is not None:
+            ticks = await self._call(rt, "ticks", bsym, from_ms, end, self.MAX_TICKS)
+        elif kind == "S":
+            ticks = await self._call(rt, "ticks", bsym, end - min(n * limit * 1000, 12 * 3_600_000), end, self.MAX_TICKS)
+        else:  # tick bars: widen the window until there are enough ticks
+            need = min(n * limit, self.MAX_TICKS)
+            ticks = []
+            for hours in (1, 6, 24, 72):
+                ticks = await self._call(rt, "ticks", bsym, end - hours * 3_600_000, end, self.MAX_TICKS)
+                if len(ticks) >= need:
+                    break
+            ticks = ticks[-need:]
+        bars = bars_from_ticks(list(ticks), kind, n)
+        return [b.model_dump() for b in bars[-limit:]]
 
     async def symbols(self, account_id: str) -> list[str]:
         rt = self.rt(account_id)

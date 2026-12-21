@@ -5,6 +5,8 @@ Adapters are synchronous and single-account: each runs inside its own worker pro
 """
 from __future__ import annotations
 
+import re
+
 from abc import ABC, abstractmethod
 from typing import Optional
 
@@ -63,6 +65,39 @@ def normalize_timeframe(tf: str) -> str:
     return t
 
 
+def sub_minute(tf: str) -> Optional[tuple[str, int]]:
+    """'5S' -> ('S', 5) seconds bars, '100T' -> ('T', 100) tick bars, anything else -> None."""
+    m = re.fullmatch(r"(\d+)([STst])", tf.strip())
+    if not m or int(m.group(1)) < 1:
+        return None
+    return m.group(2).upper(), int(m.group(1))
+
+
+def bars_from_ticks(ticks: list[tuple[int, float]], kind: str, n: int) -> list["Bar"]:
+    """Seconds bars ('S', n) or tick bars ('T', n) from (time_ms, bid) ticks in time order.
+    Volume is the tick count, like MT5's tick volume. Tick bars get strictly increasing times."""
+    out: list[Bar] = []
+    cur: Optional[list[float]] = None  # [t, o, h, l, c, count]
+    size = n * 1000
+    for t, p in ticks:
+        if kind == "S":
+            b = t - t % size
+            if cur is None or b != cur[0]:
+                if cur is not None:
+                    out.append(Bar(time=int(cur[0]), open=cur[1], high=cur[2], low=cur[3], close=cur[4], volume=cur[5]))
+                cur = [b, p, p, p, p, 0]
+        elif cur is None or cur[5] >= n:
+            if cur is not None:
+                out.append(Bar(time=int(cur[0]), open=cur[1], high=cur[2], low=cur[3], close=cur[4], volume=cur[5]))
+            b = t if not out or t > out[-1].time else out[-1].time + 1
+            cur = [b, p, p, p, p, 0]
+        cur[2], cur[3], cur[4] = max(cur[2], p), min(cur[3], p), p
+        cur[5] += 1
+    if cur is not None:
+        out.append(Bar(time=int(cur[0]), open=cur[1], high=cur[2], low=cur[3], close=cur[4], volume=cur[5]))
+    return out
+
+
 class BrokerError(RuntimeError):
     pass
 
@@ -109,6 +144,10 @@ class BrokerAdapter(ABC):
 
     @abstractmethod
     def bars(self, symbol: str, timeframe: str, from_ms: Optional[int], to_ms: Optional[int], limit: int) -> list[Bar]: ...
+
+    def ticks(self, symbol: str, from_ms: int, to_ms: int, max_count: int) -> list[tuple[int, float]]:
+        """(time_ms UTC, bid) ticks in time order, for seconds and tick charts."""
+        raise BrokerError("this broker has no tick history")
 
     def ping(self) -> str:
         return "pong"
