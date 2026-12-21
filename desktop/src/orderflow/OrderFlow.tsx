@@ -1,0 +1,465 @@
+// Order flow panel: depth heatmap with trade bubbles, footprint (bid x ask) bars, DOM ladder,
+// session volume at price and cumulative delta. One canvas, redrawn on animation frames only when
+// something changed, so it stays smooth with a fast stream.
+import { useEffect, useRef, useState } from 'react';
+import { api, onEvent, watchOrderFlow } from '../lib/api';
+import { toast } from '../lib/store';
+import { OrderFlowModel, decimalsFor, fmtQty, heatPalette, imbalances, percentile, type FpBar } from './model';
+
+type Mode = 'heatmap' | 'footprint';
+const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
+const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 34, RIGHT_PAD = 36;
+const LUT = heatPalette();
+const C = { bg: '#0b0e14', grid: '#161d27', text: '#d7dde8', muted: '#7d8899', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
+
+interface View { rowH: number; center: number; follow: boolean; msPerPx: number; timeOff: number; barW: number; barOff: number }
+
+export function OrderFlowPanel() {
+  const [source, setSource] = useState(() => localStorage.getItem('tt.of.src') || 'binance-futures');
+  const [symbol, setSymbol] = useState(() => localStorage.getItem('tt.of.sym') || 'BTCUSDT');
+  const [symInput, setSymInput] = useState(symbol);
+  const [tf, setTf] = useState(() => Number(localStorage.getItem('tt.of.tf')) || 60000);
+  const [step, setStep] = useState(() => localStorage.getItem('tt.of.step') || 'auto');
+  const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('tt.of.mode') as Mode) || 'heatmap');
+  const [showDom, setShowDom] = useState(true);
+  const [sources, setSources] = useState<{ id: string; label: string }[]>([]);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const host = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const model = useRef(new OrderFlowModel());
+  const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0 });
+  const ui = useRef({ mode, showDom, dirty: true, hover: null as null | { x: number; y: number } });
+  ui.current.mode = mode; ui.current.showDom = showDom; ui.current.dirty = true;
+
+  useEffect(() => {
+    localStorage.setItem('tt.of.src', source); localStorage.setItem('tt.of.sym', symbol);
+    localStorage.setItem('tt.of.tf', String(tf)); localStorage.setItem('tt.of.step', step); localStorage.setItem('tt.of.mode', mode);
+  }, [source, symbol, tf, step, mode]);
+
+  useEffect(() => { api('/orderflow/sources').then(setSources).catch(() => {}); }, []);
+
+  // Open (or join) the stream and keep it watched while this panel shows it.
+  useEffect(() => {
+    let key = '';
+    let cancelled = false;
+    setBusy(true);
+    setStatus('connecting');
+    const stepNum = step === 'auto' ? null : Number(step);
+    api('/orderflow/open', { json: { source, symbol, bar_ms: tf, step: stepNum && stepNum > 0 ? stepNum : null } })
+      .then((st) => {
+        if (cancelled) return;
+        model.current.load(st);
+        key = st.key;
+        watchOrderFlow(key, true);
+        view.current.center = NaN; view.current.follow = true;
+        view.current.msPerPx = Math.max(50, (st.heat_every_ms || 500) / 2);
+        setStatus(st.status);
+      })
+      .catch((e) => { if (!cancelled) { setStatus('error'); toast(`Order flow: ${(e as Error).message}`, 'bad'); } })
+      .finally(() => { if (!cancelled) setBusy(false); });
+    const off = onEvent((e) => {
+      if (e.type === 'of' && model.current.apply(e)) {
+        ui.current.dirty = true;
+        if (e.status) setStatus(e.status);
+      } else if (e.type === 'engine_connected' && key) {
+        // engine restarted: the stream is gone there, reopen it
+        api('/orderflow/open', { json: { source, symbol, bar_ms: tf, step: stepNum } }).then((st) => { model.current.load(st); }).catch(() => {});
+      }
+    });
+    return () => { cancelled = true; off(); if (key) watchOrderFlow(key, false); };
+  }, [source, symbol, tf, step]);
+
+  // Render loop.
+  useEffect(() => {
+    const cv = canvas.current!, hostEl = host.current!;
+    const ctx = cv.getContext('2d')!;
+    const off = document.createElement('canvas');
+    const offCtx = off.getContext('2d')!;
+    let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
+    const resize = () => {
+      const r = hostEl.getBoundingClientRect();
+      dpr = window.devicePixelRatio || 1;
+      w = Math.max(0, Math.floor(r.width)); h = Math.max(0, Math.floor(r.height));
+      cv.width = w * dpr; cv.height = h * dpr; cv.style.width = `${w}px`; cv.style.height = `${h}px`;
+      ui.current.dirty = true;
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(hostEl);
+    resize();
+    const loop = (ts: number) => {
+      raf = requestAnimationFrame(loop);
+      if (w < 50 || h < 50) return;
+      const live = ui.current.mode === 'heatmap' && ts - lastDraw > 100; // time axis moves on its own
+      if (!ui.current.dirty && !live) return;
+      ui.current.dirty = false; lastDraw = ts;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw(ctx, off, offCtx, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.hover);
+    };
+    raf = requestAnimationFrame(loop);
+
+    // Interaction: wheel zooms price rows, shift+wheel zooms time, drag pans, double-click follows again.
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const v = view.current, f = e.deltaY > 0 ? 1 / 1.12 : 1.12;
+      if (e.shiftKey || e.ctrlKey) {
+        if (ui.current.mode === 'heatmap') v.msPerPx = Math.min(60000, Math.max(20, v.msPerPx / f));
+        else v.barW = Math.min(260, Math.max(24, v.barW * f));
+      } else v.rowH = Math.min(48, Math.max(3, v.rowH * f));
+      ui.current.dirty = true;
+    };
+    let drag: null | { x: number; y: number; center: number; timeOff: number; barOff: number } = null;
+    const onDown = (e: MouseEvent) => { const v = view.current; drag = { x: e.clientX, y: e.clientY, center: v.center, timeOff: v.timeOff, barOff: v.barOff }; };
+    const onMove = (e: MouseEvent) => {
+      const r = cv.getBoundingClientRect();
+      ui.current.hover = { x: e.clientX - r.left, y: e.clientY - r.top };
+      if (drag) {
+        const v = view.current, m = model.current;
+        const dy = e.clientY - drag.y, dx = e.clientX - drag.x;
+        if (Math.abs(dy) > 3) { v.follow = false; v.center = drag.center + (dy / v.rowH) * m.step; }
+        if (ui.current.mode === 'heatmap') v.timeOff = Math.max(0, drag.timeOff + dx * v.msPerPx);
+        else v.barOff = Math.max(0, drag.barOff + dx / v.barW);
+      }
+      ui.current.dirty = true;
+    };
+    const onUp = () => { drag = null; };
+    const onLeave = () => { ui.current.hover = null; ui.current.dirty = true; drag = null; };
+    const onDbl = () => { const v = view.current; v.follow = true; v.center = NaN; v.timeOff = 0; v.barOff = 0; ui.current.dirty = true; };
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    cv.addEventListener('mousedown', onDown);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    cv.addEventListener('mouseleave', onLeave);
+    cv.addEventListener('dblclick', onDbl);
+    return () => {
+      cancelAnimationFrame(raf); ro.disconnect();
+      cv.removeEventListener('wheel', onWheel); cv.removeEventListener('mousedown', onDown);
+      window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp);
+      cv.removeEventListener('mouseleave', onLeave); cv.removeEventListener('dblclick', onDbl);
+    };
+  }, []);
+
+  const tone = status === 'live' ? 'good' : status === 'error' ? 'bad' : 'warn';
+  return (
+    <div className="of-panel">
+      <div className="panel-bar wrap">
+        <select value={source} onChange={(e) => setSource(e.target.value)} title="Data source">
+          {(sources.length ? sources : [{ id: source, label: source }]).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+        <form onSubmit={(e) => { e.preventDefault(); const s = symInput.trim().toUpperCase(); if (s) setSymbol(s); }}>
+          <input value={symInput} onChange={(e) => setSymInput(e.target.value.toUpperCase())} style={{ width: 110 }} title="Symbol, e.g. BTCUSDT" />
+        </form>
+        <select value={tf} onChange={(e) => setTf(Number(e.target.value))} title="Footprint bar length">
+          {TFS.map(([l, ms]) => <option key={ms} value={ms}>{l}</option>)}
+        </select>
+        <input value={step} onChange={(e) => setStep(e.target.value)} onBlur={(e) => { const v = e.target.value.trim(); setStep(v === '' || !(Number(v) > 0) ? 'auto' : v); }} style={{ width: 64 }} title="Row size in price units, or auto" />
+        <div className="ws-switch">
+          <button className={mode === 'heatmap' ? 'on' : ''} onClick={() => setMode('heatmap')}>Heatmap</button>
+          <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
+        </div>
+        <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder">DOM</button>
+        <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
+        <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan · double-click: follow</span>
+      </div>
+      <div className="of-canvas" ref={host}><canvas ref={canvas} /></div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------
+function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
+  w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, hover: { x: number; y: number } | null) {
+  const domW = showDom ? DOM_W : 0;
+  const mainW = w - AXIS_W - domW;
+  const statsH = mode === 'footprint' ? STATS_H : 0;
+  const mainH = h - CVD_H - statsH;
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
+  ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  if (!isFinite(m.last) || mainW < 40 || mainH < 40) {
+    ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+    ctx.fillText(m.status ? `${m.status} ${m.detail}` : 'Waiting for data…', w / 2, h / 2);
+    return;
+  }
+  const step = m.step, dec = decimalsFor(step);
+  // keep the last price in the middle band while following
+  if (!isFinite(v.center)) v.center = m.rowOf(m.last) + step / 2;
+  const yOf = (p: number) => mainH / 2 - ((p - v.center) / step) * v.rowH;
+  if (v.follow) {
+    const y = yOf(m.last);
+    if (y < mainH * 0.2 || y > mainH * 0.8) v.center = m.rowOf(m.last) + step / 2;
+  }
+  const rowsHalf = Math.ceil(mainH / 2 / v.rowH) + 1;
+  const topRow = m.rowOf(v.center + rowsHalf * step);
+  const nRows = rowsHalf * 2 + 1;
+  const rowPrice = (i: number) => Math.round((topRow - i * step) * 1e10) / 1e10; // i=0 is the top row
+  const rowY = (p: number) => yOf(p + step); // top edge of the row whose low edge is p
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, mainW, mainH); ctx.clip();
+  // horizontal grid every few rows
+  ctx.strokeStyle = C.grid; ctx.lineWidth = 1;
+  const every = Math.max(1, Math.ceil(18 / v.rowH));
+  for (let i = 0; i < nRows; i++) {
+    const p = rowPrice(i);
+    if (Math.round(p / step) % every !== 0) continue;
+    const y = Math.round(rowY(p)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mainW, y); ctx.stroke();
+  }
+  if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, mainW, mainH, m, v, topRow, nRows, rowY);
+  else drawFootprint(ctx, mainW, mainH, m, v, rowY, dec);
+  // last price line
+  const ly = Math.round(yOf(m.last)) + 0.5;
+  ctx.strokeStyle = C.last; ctx.setLineDash([4, 3]);
+  ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(mainW, ly); ctx.stroke(); ctx.setLineDash([]);
+  ctx.restore();
+
+  drawAxis(ctx, mainW, mainH, m, v, nRows, rowPrice, rowY, yOf, dec, every);
+  if (showDom) drawDom(ctx, mainW + AXIS_W, domW, mainH, m, v, nRows, rowPrice, rowY);
+  if (mode === 'footprint') drawStats(ctx, mainW, mainH, m, v);
+  drawCvd(ctx, mainW, mainH + statsH, m, v, mode);
+
+  if (hover && hover.x < mainW && hover.y < mainH) {
+    const p = m.rowOf(v.center + ((mainH / 2 - hover.y) / v.rowH) * step);
+    ctx.strokeStyle = '#ffffff30';
+    ctx.beginPath(); ctx.moveTo(0, hover.y + 0.5); ctx.lineTo(mainW, hover.y + 0.5); ctx.moveTo(hover.x + 0.5, 0); ctx.lineTo(hover.x + 0.5, mainH); ctx.stroke();
+    const vol = m.profile.get(p);
+    const g = m.groupedBook();
+    const txt = `${p.toFixed(dec)}  book ${fmtQty(g.bids.get(p) || g.asks.get(p) || 0)}  traded ${vol ? fmtQty(vol[0] + vol[1]) : '0'}`;
+    ctx.fillStyle = '#000000b0'; ctx.fillRect(6, 6, ctx.measureText(txt).width + 12, 20);
+    ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.fillText(txt, 12, 16);
+  }
+}
+
+function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
+  mainW: number, mainH: number, m: OrderFlowModel, v: View, topRow: number, nRows: number, rowY: (p: number) => number) {
+  const now = Date.now() - v.timeOff;
+  const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
+  const step = m.step;
+  // visible columns
+  let i0 = m.heat.length;
+  while (i0 > 0 && xOf(m.heat[i0 - 1].t) > -4) i0--;
+  const cols = m.heat.slice(i0).filter((c) => xOf(c.t) < mainW);
+  if (cols.length) {
+    const sample: number[] = [];
+    for (let k = Math.max(0, cols.length - 120); k < cols.length; k++) for (const s of cols[k].sizes) if (s > 0) sample.push(s);
+    const scale = percentile(sample, 0.97);
+    if (off.width !== cols.length || off.height !== nRows) { off.width = cols.length; off.height = nRows; }
+    const img = offCtx.createImageData(cols.length, nRows);
+    const data = img.data;
+    cols.forEach((c, x) => {
+      for (let j = 0; j < c.sizes.length; j++) {
+        const s = c.sizes[j];
+        if (!(s > 0)) continue;
+        const p = c.base + j * c.step;
+        const r = Math.round((topRow - p) / step);
+        if (r < 0 || r >= nRows) continue;
+        const k = Math.min(255, Math.floor(Math.pow(Math.min(1, s / scale), 0.6) * 255));
+        const o = (r * cols.length + x) * 4, l = k * 4;
+        data[o] = LUT[l]; data[o + 1] = LUT[l + 1]; data[o + 2] = LUT[l + 2]; data[o + 3] = LUT[l + 3];
+      }
+    });
+    offCtx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    const yTop = rowY(topRow);
+    for (let x = 0; x < cols.length; x++) {
+      const x0 = xOf(cols[x].t);
+      const x1 = x + 1 < cols.length ? xOf(cols[x + 1].t) : Math.min(mainW - RIGHT_PAD, x0 + m.heatEveryMs / v.msPerPx);
+      if (x1 - x0 > 0) ctx.drawImage(off, x, 0, 1, nRows, x0, yTop, Math.max(1, x1 - x0), nRows * v.rowH);
+    }
+  }
+  // trade bubbles
+  const qtys = m.dots.slice(-800).map((d) => d.qty);
+  const ref = m.bigTrade > 0 ? m.bigTrade : percentile(qtys, 0.98);
+  for (const d of m.dots) {
+    const x = xOf(d.t);
+    if (x < -20 || x > mainW) continue;
+    const y = rowY(m.rowOf(d.price)) + v.rowH / 2;
+    const r = Math.max(1.5, Math.min(22, 3 + 14 * Math.sqrt(d.qty / ref)));
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = d.buy ? '#26a69aa0' : '#ef5350a0';
+    ctx.fill();
+    if (d.qty >= ref) { ctx.strokeStyle = '#ffffffc0'; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+  // time labels
+  ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+  const span = mainW * v.msPerPx, tick = niceTime(span / 6);
+  for (let t = Math.ceil((now - span) / tick) * tick; t <= now; t += tick) {
+    const x = xOf(t);
+    if (x > 20 && x < mainW - 20) ctx.fillText(new Date(t).toTimeString().slice(0, 8), x, mainH - 8);
+  }
+}
+
+function drawFootprint(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View,
+  rowY: (p: number) => number, dec: number) {
+  const step = m.step, bw = v.barW;
+  const n = m.bars.length;
+  const first = Math.floor(v.barOff);
+  const visible: { bar: FpBar; x: number }[] = [];
+  for (let k = 0; ; k++) {
+    const i = n - 1 - first - k;
+    if (i < 0) break;
+    const x = mainW - RIGHT_PAD / 2 - (k + 1) * bw + (v.barOff - first) * bw;
+    if (x + bw < 0) break;
+    visible.push({ bar: m.bars[i], x });
+  }
+  let maxRow = 1;
+  for (const { bar } of visible) for (let j = 0; j + 2 < bar.rows.length; j += 3) maxRow = Math.max(maxRow, bar.rows[j + 1] + bar.rows[j + 2]);
+  const showText = v.rowH >= 11;
+  const fontPx = Math.max(8, Math.min(12, v.rowH - 3));
+  ctx.font = `${fontPx}px "JetBrains Mono", Consolas, monospace`;
+  for (const { bar, x } of visible) {
+    const { buy, sell } = imbalances(bar, step);
+    const cx = x + 2, cellX = x + 12, cellW = bw - 16;
+    // candle
+    ctx.strokeStyle = bar.c >= bar.o ? C.buy : C.sell; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx + 4.5, rowY(m.rowOf(bar.h))); ctx.lineTo(cx + 4.5, rowY(m.rowOf(bar.l)) + v.rowH); ctx.stroke();
+    ctx.fillStyle = bar.c >= bar.o ? C.buy : C.sell;
+    const yo = rowY(m.rowOf(bar.o)) + v.rowH / 2, yc = rowY(m.rowOf(bar.c)) + v.rowH / 2;
+    ctx.fillRect(cx + 1, Math.min(yo, yc) - 1, 7, Math.max(2, Math.abs(yc - yo) + 2));
+    for (let j = 0; j + 2 < bar.rows.length; j += 3) {
+      const p = bar.rows[j], bid = bar.rows[j + 1], ask = bar.rows[j + 2];
+      const y = rowY(p);
+      if (y > mainH || y + v.rowH < 0) continue;
+      const tot = bid + ask, a = 0.12 + 0.55 * (tot / maxRow);
+      ctx.fillStyle = ask >= bid ? `rgba(38,166,154,${a})` : `rgba(239,83,80,${a})`;
+      ctx.fillRect(cellX, y + 0.5, cellW, v.rowH - 1);
+      if (bar.poc === p) { ctx.strokeStyle = C.poc; ctx.lineWidth = 1; ctx.strokeRect(cellX + 0.5, y + 1, cellW - 1, v.rowH - 2); }
+      if (showText) {
+        const half = cellX + cellW / 2;
+        ctx.textAlign = 'right'; ctx.fillStyle = sell.has(p) ? '#ff6b6b' : C.text;
+        ctx.font = `${sell.has(p) ? 'bold ' : ''}${fontPx}px "JetBrains Mono", Consolas, monospace`;
+        ctx.fillText(fmtQty(bid), half - 4, y + v.rowH / 2);
+        ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = `${fontPx}px "JetBrains Mono", Consolas, monospace`;
+        ctx.fillText('x', half, y + v.rowH / 2);
+        ctx.textAlign = 'left'; ctx.fillStyle = buy.has(p) ? '#4dd0c0' : C.text;
+        ctx.font = `${buy.has(p) ? 'bold ' : ''}${fontPx}px "JetBrains Mono", Consolas, monospace`;
+        ctx.fillText(fmtQty(ask), half + 4, y + v.rowH / 2);
+      } else if (buy.has(p) || sell.has(p)) {
+        ctx.fillStyle = buy.has(p) ? '#4dd0c0' : '#ff6b6b';
+        ctx.fillRect(buy.has(p) ? cellX + cellW - 3 : cellX, y + 0.5, 3, v.rowH - 1);
+      }
+    }
+    ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = '10px Inter, system-ui, sans-serif';
+    ctx.fillText(new Date(bar.t).toTimeString().slice(0, 5), x + bw / 2, mainH - 8);
+  }
+  void dec;
+}
+
+function drawAxis(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View, nRows: number,
+  rowPrice: (i: number) => number, rowY: (p: number) => number, yOf: (p: number) => number, dec: number, every: number) {
+  ctx.fillStyle = '#0e131b'; ctx.fillRect(mainW, 0, AXIS_W, mainH);
+  ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.fillStyle = C.muted;
+  for (let i = 0; i < nRows; i++) {
+    const p = rowPrice(i);
+    if (Math.round(p / m.step) % every !== 0) continue;
+    const y = rowY(p) + v.rowH / 2;
+    if (y > 6 && y < mainH - 6) ctx.fillText(p.toFixed(dec), mainW + AXIS_W - 6, y);
+  }
+  const y = Math.min(mainH - 9, Math.max(9, yOf(m.last)));
+  ctx.fillStyle = C.last; ctx.fillRect(mainW, y - 9, AXIS_W, 18);
+  ctx.fillStyle = '#fff'; ctx.fillText(m.last.toFixed(dec), mainW + AXIS_W - 6, y);
+}
+
+function drawDom(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: number, m: OrderFlowModel, v: View, nRows: number,
+  rowPrice: (i: number) => number, rowY: (p: number) => number) {
+  ctx.fillStyle = '#0d1219'; ctx.fillRect(x0, 0, w, mainH);
+  const g = m.groupedBook();
+  const colW = Math.floor(w / 3);
+  let maxBook = 1, maxVol = 1;
+  const rows: { p: number; bid: number; ask: number; vol: number; y: number }[] = [];
+  for (let i = 0; i < nRows; i++) {
+    const p = rowPrice(i), y = rowY(p);
+    if (y + v.rowH < 0 || y > mainH) continue;
+    const pr = m.profile.get(p);
+    const r = { p, bid: g.bids.get(p) || 0, ask: g.asks.get(p) || 0, vol: pr ? pr[0] + pr[1] : 0, y };
+    maxBook = Math.max(maxBook, r.bid, r.ask); maxVol = Math.max(maxVol, r.vol);
+    rows.push(r);
+  }
+  const [bb, ba] = [m.bids.prices[0], m.asks.prices[0]];
+  const bbRow = bb != null ? m.rowOf(bb) : NaN, baRow = ba != null ? m.rowOf(ba) : NaN;
+  const text = v.rowH >= 10;
+  ctx.font = `${Math.max(8, Math.min(11, v.rowH - 3))}px "JetBrains Mono", Consolas, monospace`;
+  for (const r of rows) {
+    const hh = Math.max(1, v.rowH - 1);
+    if (r.bid > 0) {
+      ctx.fillStyle = r.p === bbRow ? '#2f7fd0' : '#1d4f80';
+      const bw = (r.bid / maxBook) * (colW - 2);
+      ctx.fillRect(x0 + colW - 1 - bw, r.y + 0.5, bw, hh);
+      if (text) { ctx.fillStyle = C.text; ctx.textAlign = 'right'; ctx.fillText(fmtQty(r.bid), x0 + colW - 4, r.y + v.rowH / 2); }
+    }
+    if (r.ask > 0) {
+      ctx.fillStyle = r.p === baRow ? '#c0504d' : '#7a2c2c';
+      const aw = (r.ask / maxBook) * (colW - 2);
+      ctx.fillRect(x0 + colW + 1, r.y + 0.5, aw, hh);
+      if (text) { ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.fillText(fmtQty(r.ask), x0 + colW + 4, r.y + v.rowH / 2); }
+    }
+    if (r.vol > 0) {
+      const vw = (r.vol / maxVol) * (w - 2 * colW - 4);
+      ctx.fillStyle = '#4a5568'; ctx.fillRect(x0 + 2 * colW + 2, r.y + 0.5, vw, hh);
+      if (text) { ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.fillText(fmtQty(r.vol), x0 + 2 * colW + 4, r.y + v.rowH / 2); }
+    }
+  }
+  ctx.fillStyle = '#0e131b'; ctx.fillRect(x0, 0, w, 16);
+  ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+  ctx.fillText('Bids', x0 + colW / 2, 8); ctx.fillText('Asks', x0 + colW * 1.5, 8); ctx.fillText('Traded', x0 + colW * 2.5, 8);
+}
+
+function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View) {
+  ctx.fillStyle = '#0e131b'; ctx.fillRect(0, y0, mainW + AXIS_W, STATS_H);
+  ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.textAlign = 'center';
+  const n = m.bars.length, first = Math.floor(v.barOff);
+  for (let k = 0; ; k++) {
+    const i = n - 1 - first - k;
+    if (i < 0) break;
+    const x = mainW - RIGHT_PAD / 2 - (k + 1) * v.barW + (v.barOff - first) * v.barW;
+    if (x + v.barW < 0) break;
+    const b = m.bars[i];
+    ctx.fillStyle = b.delta >= 0 ? C.buy : C.sell;
+    ctx.fillText(`Δ ${b.delta >= 0 ? '+' : ''}${fmtQty(Math.abs(b.delta)).replace(/^/, b.delta < 0 ? '-' : '')}`, x + v.barW / 2, y0 + 10);
+    ctx.fillStyle = C.muted;
+    ctx.fillText(`V ${fmtQty(b.volume)}`, x + v.barW / 2, y0 + 24);
+  }
+  ctx.textAlign = 'left'; ctx.fillStyle = C.muted;
+  ctx.fillText('Delta', mainW + 6, y0 + 10); ctx.fillText('Volume', mainW + 6, y0 + 24);
+}
+
+function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View, mode: Mode) {
+  ctx.fillStyle = '#0d1118'; ctx.fillRect(0, y0, mainW + AXIS_W, CVD_H);
+  ctx.strokeStyle = '#1f2733'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
+  const pts: [number, number][] = [];
+  if (mode === 'heatmap') {
+    const now = Date.now() - v.timeOff;
+    for (const [t, c] of m.cvdLine) { const x = mainW - RIGHT_PAD - (now - t) / v.msPerPx; if (x >= -2 && x <= mainW) pts.push([x, c]); }
+  } else {
+    const n = m.bars.length, first = Math.floor(v.barOff);
+    let cum = 0;
+    const seq: [number, number][] = [];
+    for (let k = 0; ; k++) {
+      const i = n - 1 - first - k;
+      if (i < 0) break;
+      const x = mainW - RIGHT_PAD / 2 - (k + 1) * v.barW + (v.barOff - first) * v.barW;
+      if (x + v.barW < 0) break;
+      seq.push([x + v.barW / 2, m.bars[i].delta]);
+    }
+    seq.reverse();
+    for (const [x, d] of seq) { cum += d; pts.push([x, cum]); }
+  }
+  ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.font = '10px Inter, system-ui, sans-serif';
+  ctx.fillText(mode === 'heatmap' ? `CVD ${fmtQty(Math.abs(m.cvd)).replace(/^/, m.cvd < 0 ? '-' : '')}` : 'Cum. delta (visible)', mainW + 6, y0 + 10);
+  if (pts.length < 2) return;
+  let lo = Infinity, hi = -Infinity;
+  for (const [, c] of pts) { lo = Math.min(lo, c); hi = Math.max(hi, c); }
+  if (hi - lo < 1e-12) { hi += 1; lo -= 1; }
+  const yOf = (c: number) => y0 + 6 + (1 - (c - lo) / (hi - lo)) * (CVD_H - 12);
+  ctx.strokeStyle = pts[pts.length - 1][1] >= pts[0][1] ? C.buy : C.sell; ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  pts.forEach(([x, c], i) => (i ? ctx.lineTo(x, yOf(c)) : ctx.moveTo(x, yOf(c))));
+  ctx.stroke(); ctx.lineWidth = 1;
+}
+
+function niceTime(ms: number) {
+  const steps = [1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000];
+  return steps.find((s) => s >= ms) ?? 3600000;
+}

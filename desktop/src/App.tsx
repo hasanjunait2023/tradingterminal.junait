@@ -12,6 +12,7 @@ import { CommandBar } from './panels/CommandBar';
 import { Alerts } from './panels/Alerts';
 import { StrategyTester } from './panels/StrategyTester';
 import { Calendar, News, Screener, Strength } from './panels/MarketPanels';
+import { OrderFlowPanel } from './orderflow/OrderFlow';
 import { useApp } from './lib/store';
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
@@ -28,6 +29,7 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   alerts: () => <Alerts />,
   screener: () => <Screener />,
   strength: () => <Strength />,
+  orderflow: () => <OrderFlowPanel />,
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -52,6 +54,15 @@ function preset(api: DockviewApi, ws: string) {
     api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'screener', direction: 'within' } });
     api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 380 });
     api.getPanel('screener')?.api.setActive();
+    return;
+  }
+  if (ws === 'flow') {
+    // ATAS-style: order flow front and centre, the ticket and positions beside it
+    api.addPanel({ id: 'orderflow', component: 'orderflow', title: 'Order flow' });
+    api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'orderflow', direction: 'right' }, initialWidth: 520 });
+    api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 360 });
+    api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'ticket', direction: 'within' } });
+    api.getPanel('ticket')?.api.setActive();
     return;
   }
   api.addPanel({ id: 'chart', component: 'chart', title: 'Chart' });

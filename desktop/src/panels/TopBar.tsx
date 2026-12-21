@@ -15,6 +15,8 @@ function Meter({ used, limit, label }: { used: number; limit: number; label: str
   );
 }
 
+const WORKSPACES: [string, string][] = [['chart', 'Chart'], ['market', 'Market'], ['quant', 'Quant'], ['flow', 'Order flow']];
+
 export function TopBar({ workspace, onWorkspace }: { workspace: string; onWorkspace: (w: string) => void }) {
   const accounts = useApp((s) => s.accounts);
   const activeId = useApp((s) => s.activeAccount);
@@ -53,8 +55,8 @@ export function TopBar({ workspace, onWorkspace }: { workspace: string; onWorksp
       )}
       <div className="spacer" />
       <nav className="ws-switch">
-        {['chart', 'market', 'quant'].map((w) => (
-          <button key={w} className={workspace === w ? 'on' : ''} onClick={() => onWorkspace(w)}>{w === 'chart' ? 'Chart' : w === 'market' ? 'Market' : 'Quant'}</button>
+        {WORKSPACES.map(([w, label]) => (
+          <button key={w} className={workspace === w ? 'on' : ''} onClick={() => onWorkspace(w)}>{label}</button>
         ))}
       </nav>
       {window.tt && <button onClick={() => window.tt!.newWindow({ workspace })} title="Open another window (drag it to another monitor)">⧉</button>}

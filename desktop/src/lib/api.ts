@@ -18,6 +18,7 @@ let info: EngineInfo | null = null;
 const listeners = new Set<(e: EngineEvent) => void>();
 let socket: WebSocket | null = null;
 const watched = new Map<string, number>();
+const ofWatched = new Map<string, number>();
 
 export async function connectEngine(): Promise<EngineInfo> {
   if (info) return info;
@@ -78,6 +79,9 @@ function openSocket() {
   if (!info) return;
   socket = new WebSocket(`ws://127.0.0.1:${info.port}/ws?token=${encodeURIComponent(info.token)}`);
   socket.onopen = () => {
+    for (const [key, n] of ofWatched) {
+      for (let i = 0; i < n; i++) socket?.send(JSON.stringify({ type: 'of_watch', key, on: true }));
+    }
     for (const key of watched.keys()) {
       const [account_id, symbol] = key.split('|');
       socket?.send(JSON.stringify({ type: 'watch', account_id, symbol, on: true }));
@@ -109,6 +113,13 @@ export function watch(account_id: string, symbol: string, on = true) {
   if (socket?.readyState === WebSocket.OPEN && (on ? n === 1 : n <= 0)) {
     socket.send(JSON.stringify({ type: 'watch', account_id, symbol, on }));
   }
+}
+
+/** Keeps an order-flow stream alive on the engine while a panel shows it. */
+export function watchOrderFlow(key: string, on = true) {
+  const n = (ofWatched.get(key) || 0) + (on ? 1 : -1);
+  if (n <= 0) ofWatched.delete(key); else ofWatched.set(key, n);
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'of_watch', key, on }));
 }
 
 export function newOrderId(prefix = 'ui') {

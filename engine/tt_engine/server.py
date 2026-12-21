@@ -16,7 +16,7 @@ from typing import Any, Optional
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import conditions as cnd, journal, secrets
 from .alerts import AlertRule
@@ -66,6 +66,14 @@ class BacktestBody(BaseModel):
     from_ms: int
     to_ms: int
     strategy: StrategySpec
+
+
+class OrderFlowBody(BaseModel):
+    source: str = Field("binance-futures", pattern=r"^(binance-futures|binance-spot|sim)$")
+    symbol: str = Field(..., pattern=r"^[A-Za-z0-9/_-]{2,24}$")
+    bar_ms: int = Field(60_000, ge=1000, le=86_400_000)
+    step: Optional[float] = Field(None, gt=0)
+    backfill_min: int = Field(30, ge=0, le=240)
 
 
 class ScreenBody(BaseModel):
@@ -356,6 +364,25 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     async def news(force: bool = False):
         return await engine.market.news(force)
 
+    # ----- order flow (read-only market data) ----------------------------------------------------
+    @app.get("/orderflow/sources", dependencies=A)
+    async def of_sources():
+        return engine.orderflow.sources()
+
+    @app.post("/orderflow/open", dependencies=A)
+    async def of_open(body: OrderFlowBody):
+        try:
+            return await engine.orderflow.open(body.source, body.symbol, body.bar_ms, body.step, body.backfill_min)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/orderflow/state", dependencies=A)
+    async def of_state(key: str):
+        try:
+            return engine.orderflow.state(key)
+        except KeyError as e:
+            raise HTTPException(404, "stream not open") from e
+
     # ----- event stream ------------------------------------------------------------------------
     @app.websocket("/ws")
     async def ws(socket: WebSocket, token_q: str = Query("", alias="token")):
@@ -366,6 +393,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         await socket.accept()
         q = engine.subscribe_events()
         watched: list[tuple[str, str]] = []
+        of_watched: list[str] = []
 
         async def reader():
             while True:
@@ -374,6 +402,15 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
                     engine.watch_symbol(msg["account_id"], msg["symbol"], msg.get("on", True))
                     key = (msg["account_id"], msg["symbol"])
                     watched.append(key) if msg.get("on", True) else (watched.remove(key) if key in watched else None)
+                elif msg.get("type") == "of_watch" and isinstance(msg.get("key"), str):
+                    on = bool(msg.get("on", True))
+                    if on:
+                        of_watched.append(msg["key"])
+                    elif msg["key"] in of_watched:
+                        of_watched.remove(msg["key"])
+                    else:
+                        continue
+                    engine.orderflow.watch(msg["key"], on)
 
         rtask = asyncio.create_task(reader())
         try:
@@ -389,5 +426,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
             engine.unsubscribe_events(q)
             for acc, sym in watched:
                 engine.watch_symbol(acc, sym, False)
+            for k in of_watched:
+                engine.orderflow.watch(k, False)
 
     return app

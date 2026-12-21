@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from . import backtest as bt, journal, market, risk
+from .orderflow import OrderFlowService
 from .alerts import AlertService
 from .brokers.base import BrokerError, BrokerOrder
 from .brokers.sim import SimBroker
@@ -96,6 +97,7 @@ class Engine:
         self.news: list[risk.NewsEvent] = []
         self.alerts = AlertService(store, self._alert_bars, self.emit)
         self.market = market.MarketData()
+        self.orderflow = OrderFlowService(self.emit)
 
     # ----- lifecycle -------------------------------------------------------------
     async def start(self, poll: bool = True) -> None:
@@ -119,6 +121,7 @@ class Engine:
     async def stop(self) -> None:
         for t in self._tasks:
             t.cancel()
+        await self.orderflow.close_all()
         for rt in self.accounts.values():
             await asyncio.to_thread(rt.worker.stop)
 
