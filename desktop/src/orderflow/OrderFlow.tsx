@@ -351,13 +351,13 @@ function drawAxis(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m
   rowPrice: (i: number) => number, rowY: (p: number) => number, yOf: (p: number) => number, dec: number, every: number) {
   ctx.fillStyle = '#0e131b'; ctx.fillRect(mainW, 0, AXIS_W, mainH);
   ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.fillStyle = C.muted;
+  const y = Math.min(mainH - 9, Math.max(9, yOf(m.last)));
   for (let i = 0; i < nRows; i++) {
     const p = rowPrice(i);
     if (Math.round(p / m.step) % every !== 0) continue;
-    const y = rowY(p) + v.rowH / 2;
-    if (y > 6 && y < mainH - 6) ctx.fillText(p.toFixed(dec), mainW + AXIS_W - 6, y);
+    const yy = rowY(p) + v.rowH / 2;
+    if (yy > 6 && yy < mainH - 6 && Math.abs(yy - y) > 14) ctx.fillText(p.toFixed(dec), mainW + AXIS_W - 6, yy);
   }
-  const y = Math.min(mainH - 9, Math.max(9, yOf(m.last)));
   ctx.fillStyle = C.last; ctx.fillRect(mainW, y - 9, AXIS_W, 18);
   ctx.fillStyle = '#fff'; ctx.fillText(m.last.toFixed(dec), mainW + AXIS_W - 6, y);
 }

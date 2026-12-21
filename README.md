@@ -14,7 +14,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\python -m pytest -q
 ```
-The tests must say `49 passed`.
+All tests must pass (`scripts\setup.ps1` does this for you).
 
 ## 3. One portable MT5 terminal per account
 MT5's Python link talks to one terminal per account, so each account gets its own copy:
@@ -44,6 +44,18 @@ The app opens with the Paper (simulator) account. Click ⚙ (top right):
 - Kill (top right): blocks new orders and closes everything on that account.
 - ⧉ opens another window; drag it to your second monitor.
 - Risk ceilings (1% / 5% / 20%) live in `settings.json` under `risk_ceiling`; the app can only lower them.
+
+## 6. Order flow (free)
+Top bar → **Order flow**. Pick Binance futures or spot, type a symbol (`BTCUSDT`, `ETHUSDT`),
+a bar length and a row size (`auto` picks about 1/1000 of price).
+- **Heatmap**: resting liquidity over time (bright = big orders), bubbles = trades (green bought, red sold,
+  white ring = unusually large).
+- **Footprint**: per bar, volume sold at the bid x bought at the ask for each price row. Bold numbers are
+  3:1 diagonal imbalances, the yellow box is the bar's point of control. Delta and volume sit under each bar.
+- **DOM**: bids, asks and volume traded at each price this session. Bottom strip: cumulative delta.
+- Wheel zooms price, Shift+wheel zooms time, drag pans, double-click goes back to following price.
+Forex and gold CFDs have no central order book, so they have no real footprint. For gold order flow
+use CME gold futures (GC/MGC) through Rithmic (coming next, `docs/RITHMIC.md`).
 
 ## Data folder
 `%LOCALAPPDATA%\TradingTerminal`: settings.json, terminal.db (orders, deals, journal), engine.log.

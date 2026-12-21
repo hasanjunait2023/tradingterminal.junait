@@ -1,6 +1,6 @@
 # STATUS: Trading Terminal
 
-Updated 2026-12-21 13:35 UTC. PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md`.
+Updated 2026-12-21 14:15 UTC. Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md`.
 
 ## Phase 1: done in this container
 | Area | What works | Verified how |
@@ -12,6 +12,16 @@ Updated 2026-12-21 13:35 UTC. PRD: Claude Doc "Trading Terminal PRD". Parity tra
 | Journal | deals -> trades, net, R multiple, MAE/MFE from M1 bars, notes/setup/rating, stats (win rate, PF, avg R, max DD) | pytest + UI |
 | AI | providers: OpenAI-compatible (OpenAI, OpenRouter, Ollama, Gemini, own proxy), Anthropic, CLI subscription (`claude -p`, sandboxed); tools: account, quotes, bars, analysis (structure/BOS/CHoCH, S/R, FVG, sessions, liquidity, ATR), chart draw/set/clear/screenshot, Pine indicator run, propose_trade, journal; audit log, monthly budget cap; no order tool; chat bound to one account | pytest + browser test with mock LLM |
 | UI | Vela workspace chart (70+ indicators, 79 drawing tools, replay, multi-chart), engine data provider with live candles, order ticket with live risk preview, positions (close/part/BE/cancel), SL/TP lines on chart (drag to move), journal, AI chat + proposal cards, watchlist, settings (MT5 accounts, AI keys -> Windows Credential Manager), 3 workspaces (Chart/Market/Quant) with saved layouts, Ctrl+K command bar, kill switch, new window per monitor, phone layout + PWA manifest | headless Chrome tests (`tests-ui/`) |
+
+## Phase 2: research, parity and order flow (done here)
+| Area | What works | Verified how |
+| --- | --- | --- |
+| Parity | 39 native indicators, 9 chart types (Renko, Kagi, P&F, line break, range, hollow, volume candles, HLC area, high-low), 19 drawing tools added on top of Vela | 23 unit tests + headless Chrome, no errors |
+| Alerts | price/indicator/drawing/custom JSON conditions, on tick or bar close, once/once per bar/every time, expiry; in-app toast + sound, Telegram (token in Credential Manager), https webhook | pytest + browser test |
+| Backtester | JSON rule strategies, next-bar-open fills, 1-minute bar magnifier for SL/TP order, 1% risk sizing like the live ticket, spread and commission, metrics + equity + trades; Pine v5/v6 strategies run on the chart (PineTS in a worker) | pytest + browser test |
+| Market | screener with technical rating, ForexFactory calendar feeding the news lock, RSS news, currency strength + pair heatmap | parser tests; live feeds VERIFY-ON-PC |
+| Order flow | Binance spot/USD-M futures public streams (free), documented diff-depth sync with gap resync, footprint bid x ask with diagonal imbalances and POC, depth heatmap with trade bubbles, DOM ladder with traded volume, delta, CVD, simulator source; "Order flow" workspace | 7 pytest + 3 unit tests + browser test (worst frame 17 ms) |
+| Workspaces | Chart, Market (Bloomberg-style), Quant, Order flow | browser tests |
 
 ## Measured here (simulator, headless Chrome with software GL)
 - Order API round trip (risk check + send + refresh): 3-5 ms. Chart first paint after load: 0.7-0.9 s. Idle frame rate 55-58 fps on software rendering (a real GPU will be higher).
@@ -25,6 +35,9 @@ Updated 2026-12-21 13:35 UTC. PRD: Claude Doc "Trading Terminal PRD". Parity tra
 5. Electron packaging (`npm run dist`) and the engine start from the app.
 6. `claude -p --tools ""` flag on his installed Claude Code version (CLI provider).
 7. Day-start rebuild from deals at the broker's day boundary.
+8. Live Binance order flow (blocked from this build container): open the Order flow workspace with BTCUSDT on Binance futures; status must read live and the book must stay uncrossed for 10 minutes.
+9. Calendar and news feeds (also blocked here).
+10. Pine strategies inside the packaged Electron app (the worker file is generated at install by `npm run pine-worker`).
 
 ## Review pass (fresh-context subagent, 15 findings)
 Fixed: pending-order SL widening bypassed risk (1); SL widening ignored daily/DD/prop/lock (2); unknown send result could duplicate (3, comment + reconcile + block); AI could pick another account and the card hid it (4); 1%-exact market orders refused after one tick (5, `max_volume`); ticket could send a stale lot (6); stale tick sizing (7); group order abort (8); CLI provider unrestricted (9); MT5 pending filling fallback and stop-limit modify, "keep" semantics for SL/TP (10); day start mid-day (12); double accept marked failed (13); chart lines after account switch + duplicate AI drawings across windows (14); orders without SL never allowed (15).
@@ -33,6 +46,6 @@ Known: the simulator resets its balance on restart while the stored peak equity 
 
 ## Next
 1. Phase 2 (MT5 on his PC): run the setup guide, connect an Exness demo, run the VERIFY-ON-PC list, fix finding 11.
-2. Parity build-out: native indicators and chart types marked 🔧 in PARITY.md, alerts, Pine editor and strategy tester.
+2. Rithmic connector for CME futures order flow (gold = GC/MGC) with his own credentials, docs/RITHMIC.md.
 3. Remote access + PWA: engine serves the web UI behind a separate gateway (passkey/TOTP, device approval) reached through Tailscale.
-4. Order flow module (crypto exchanges free, then Rithmic).
+4. Seconds/tick timeframes on the main chart, packaging config, final review pass.
