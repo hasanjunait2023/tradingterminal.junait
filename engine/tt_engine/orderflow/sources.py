@@ -52,6 +52,11 @@ def parse_force_order(data: dict) -> Optional[list]:
         return None
 
 
+def parse_agg_trade(data: dict) -> Trade:
+    """Binance aggTrade (spot and USD-M futures share the shape) -> Trade; m=True means the buyer was the maker."""
+    return Trade(int(data["T"]), float(data["p"]), float(data["q"]), not data["m"])
+
+
 class BookSyncError(Exception):
     pass
 
@@ -95,7 +100,11 @@ class BinanceSync:
 class BinanceSource:
     SPOT_WS = "wss://stream.binance.com:9443/stream?streams="
     SPOT_REST = "https://api.binance.com/api/v3"
-    FUT_WS = "wss://fstream.binance.com/stream?streams="
+    # USD-M futures websockets are routed: depth/bookTicker push only on /public, aggTrade/
+    # forceOrder only on /market. The legacy root /stream still accepts a combined
+    # subscription but silently delivers the /public streams only (book live, zero trades).
+    FUT_PUBLIC_WS = "wss://fstream.binance.com/public/stream?streams="
+    FUT_MARKET_WS = "wss://fstream.binance.com/market/stream?streams="
     FUT_REST = "https://fapi.binance.com/fapi/v1"
 
     def __init__(self, symbol: str, futures: bool = True) -> None:
@@ -103,7 +112,16 @@ class BinanceSource:
         self.futures = futures
         self.name = "binance-futures" if futures else "binance-spot"
         self.rest = self.FUT_REST if futures else self.SPOT_REST
-        self.ws = self.FUT_WS if futures else self.SPOT_WS
+
+    def stream_urls(self) -> list[tuple[str, bool]]:
+        """(url, carries_book) per connection. Futures needs two routed connections; spot one combined."""
+        s = self.symbol.lower()
+        if self.futures:
+            return [
+                (f"{self.FUT_MARKET_WS}{s}@aggTrade/{s}@forceOrder", False),
+                (f"{self.FUT_PUBLIC_WS}{s}@depth@100ms", True),
+            ]
+        return [(f"{self.SPOT_WS}{s}@aggTrade/{s}@depth@100ms", True)]
 
     async def backfill(self, minutes: int) -> list[Trade]:
         """Recent aggregated trades so a footprint opens with history. Bounded to 30 requests."""
@@ -131,29 +149,47 @@ class BinanceSource:
         return r.json()
 
     async def run(self, on_trades: OnTrades, on_book: OnBook, on_status: OnStatus, on_liq=None) -> None:
+        # One task per routed connection (futures: /market trades + /public book; spot: one
+        # combined). Each reconnects independently; the book connection drives live/resync
+        # status, a trades-connection drop reports reconnecting until it is back.
+        state = {"book_live": False}
+        tasks = [asyncio.create_task(self._run_connection(url, book, state, on_trades, on_book, on_status, on_liq))
+                 for url, book in self.stream_urls()]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _run_connection(self, url: str, book: bool, state: dict, on_trades: OnTrades,
+                              on_book: OnBook, on_status: OnStatus, on_liq=None) -> None:
         import websockets  # uvicorn[standard] ships it
 
-        s = self.symbol.lower()
-        url = f"{self.ws}{s}@aggTrade/{s}@depth@100ms" + (f"/{s}@forceOrder" if self.futures else "")
         backoff = 1.0
         while True:
             sync = BinanceSync(self.futures)
             try:
                 async with websockets.connect(url, ping_interval=20, max_size=2**22) as ws, httpx.AsyncClient(timeout=10) as c:
-                    on_status("connecting", url.split("?")[0])
+                    if book:
+                        on_status("connecting", url.split("?")[0])
+                    elif state["book_live"]:
+                        on_status("live", "")  # trades connection is back
                     buffered: list[dict] = []
-                    snap_task = asyncio.create_task(self._snapshot(c))
+                    snap_task = asyncio.create_task(self._snapshot(c)) if book else None
                     while True:
                         raw = await asyncio.wait_for(ws.recv(), timeout=30)
                         msg = json.loads(raw)
                         data, stream = msg.get("data", {}), msg.get("stream", "")
                         if stream.endswith("@aggTrade"):
-                            on_trades([Trade(int(data["T"]), float(data["p"]), float(data["q"]), not data["m"])])
+                            on_trades([parse_agg_trade(data)])
                             continue
                         if stream.endswith("@forceOrder"):
                             liq = parse_force_order(data)
                             if liq and on_liq:
                                 on_liq(liq)
+                            continue
+                        if not book:
                             continue
                         if snap_task is not None:
                             buffered.append(data)
@@ -167,6 +203,7 @@ class BinanceSource:
                             for ev in pending:
                                 if sync.accept(ev):
                                     on_book(_levels(ev["b"]), _levels(ev["a"]), False)
+                            state["book_live"] = True
                             on_status("live", "")
                             backoff = 1.0
                             continue
@@ -181,9 +218,10 @@ class BinanceSource:
             except Exception as e:  # noqa: BLE001
                 log.info("%s %s stream error: %s", self.name, self.symbol, e)
                 on_status("reconnecting", str(e)[:200])
+            if book:
+                state["book_live"] = False
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30)
-
 
 class SimSource:
     """Synthetic order flow: random-walk price, bursts of aggression, a book with walls that move."""

@@ -5,7 +5,7 @@ import pytest
 
 from tt_engine.orderflow import Book, FootprintAggregator, Trade, auto_step, bucket
 from tt_engine.orderflow.service import OrderFlowService
-from tt_engine.orderflow.sources import BinanceSync, BookSyncError, SimSource
+from tt_engine.orderflow.sources import BinanceSource, BinanceSync, BookSyncError, SimSource, parse_agg_trade
 
 
 def test_auto_step_and_bucket():
@@ -208,3 +208,29 @@ def test_liquidation_and_derivs_parsing():
     assert abs(row["funding_apr_pct"] - 10.95) < 1e-9
     assert row["open_interest_usd"] == 100500 and abs(row["oi_change_pct"] - 10) < 1e-9
     assert row["long_short_ratio"] == 1.8 and row["taker_buy_sell_ratio"] == 0.9 and row["volume_24h_usd"] == 5e9
+
+
+def test_binance_futures_stream_routing():
+    # Binance split USD-M futures websockets into routed paths: depth/bookTicker only push on
+    # /public, aggTrade/forceOrder only on /market. The legacy root /stream accepts the
+    # subscription but silently delivers depth only (book live, zero trades).
+    urls = BinanceSource("BTCUSDT", futures=True).stream_urls()
+    by_url = dict(urls)
+    market = [u for u in by_url if "/market/stream?streams=" in u]
+    public = [u for u in by_url if "/public/stream?streams=" in u]
+    assert len(urls) == 2 and len(market) == 1 and len(public) == 1
+    assert "btcusdt@aggTrade" in market[0] and "btcusdt@forceOrder" in market[0]
+    assert "depth" not in market[0]
+    assert "btcusdt@depth@100ms" in public[0] and "aggTrade" not in public[0]
+    assert by_url[public[0]] is True and by_url[market[0]] is False  # book sync rides the depth connection
+    assert not any(u.startswith("wss://fstream.binance.com/stream") for u in by_url)
+    # Spot keeps its single combined connection.
+    spot = BinanceSource("BTCUSDT", futures=False).stream_urls()
+    assert spot == [("wss://stream.binance.com:9443/stream?streams=btcusdt@aggTrade/btcusdt@depth@100ms", True)]
+
+
+def test_parse_futures_agg_trade_payload():
+    # Recorded USD-M futures aggTrade shape (m=True: buyer was maker, so the taker sold).
+    t = parse_agg_trade({"e": "aggTrade", "E": 1797869432548, "s": "BTCUSDT", "a": 123,
+                         "p": "45181.50", "q": "0.001", "f": 1, "l": 2, "T": 1797869432548, "m": True})
+    assert (t.time_ms, t.price, t.qty, t.buy) == (1797869432548, 45181.50, 0.001, False)
