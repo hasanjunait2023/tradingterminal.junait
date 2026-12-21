@@ -12,6 +12,7 @@ export function Watchlist() {
   const [list, setList] = useState<string[]>(() => JSON.parse(localStorage.getItem('tt.watch') || 'null') || DEFAULT);
   const [all, setAll] = useState<string[]>([]);
   const [add, setAdd] = useState('');
+  const [stats, setStats] = useState<Record<string, any>>({});
 
   useEffect(() => { if (acc) api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setAll).catch(() => {}); }, [acc]);
   useEffect(() => {
@@ -20,6 +21,15 @@ export function Watchlist() {
     return () => list.forEach((s) => watch(acc, s, false));
   }, [acc, list]);
   useEffect(() => { localStorage.setItem('tt.watch', JSON.stringify(list)); }, [list]);
+  // daily change, ATR % and technical rating per symbol, refreshed every 30 s
+  useEffect(() => {
+    if (!acc || !list.length) return;
+    const load = () => api<any[]>('/screener', { json: { account_id: acc, symbols: list, timeframe: '1D' } })
+      .then((rows) => setStats(Object.fromEntries(rows.map((r) => [r.symbol, r])))).catch(() => {});
+    load();
+    const t = setInterval(load, 30_000);
+    return () => clearInterval(t);
+  }, [acc, list]);
 
   return (
     <div className="table-panel">
@@ -29,13 +39,16 @@ export function Watchlist() {
         <datalist id="tt-symbols">{all.map((s) => <option key={s} value={s} />)}</datalist>
       </div>
       <table>
-        <thead><tr><th>Symbol</th><th>Bid</th><th>Ask</th><th>Spread</th><th /></tr></thead>
+        <thead><tr><th>Symbol</th><th>Bid</th><th>Ask</th><th>Spread</th><th>Day %</th><th>ATR %</th><th>Rating</th><th /></tr></thead>
         <tbody>
           {list.map((s) => {
             const q = quotes[`${acc}|${s}`];
             return (
               <tr key={s} className={`clickable ${s === active ? 'active' : ''}`} onClick={() => setChartSymbol(s)}>
                 <td>{s}</td><td>{q?.bid ?? '—'}</td><td>{q?.ask ?? '—'}</td><td>{q ? +(q.ask - q.bid).toPrecision(3) : '—'}</td>
+                <td className={(stats[s]?.change_pct ?? 0) >= 0 ? 'good' : 'bad'}>{stats[s]?.change_pct != null ? stats[s].change_pct.toFixed(2) : '—'}</td>
+                <td>{stats[s]?.atr_pct ?? '—'}</td>
+                <td className={stats[s]?.rating > 0.1 ? 'good' : stats[s]?.rating < -0.1 ? 'bad' : 'muted'}>{stats[s]?.rating == null ? '—' : stats[s].rating > 0.5 ? 'Strong buy' : stats[s].rating > 0.1 ? 'Buy' : stats[s].rating >= -0.1 ? 'Neutral' : stats[s].rating >= -0.5 ? 'Sell' : 'Strong sell'}</td>
                 <td><button className="x" onClick={(e) => { e.stopPropagation(); setList(list.filter((x) => x !== s)); }}>×</button></td>
               </tr>
             );

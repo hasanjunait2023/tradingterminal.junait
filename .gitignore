@@ -16,3 +16,4 @@ __pycache__/
 settings.local.json
 # reference clones
 refs/
+desktop/public/pine-worker.js

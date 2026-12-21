@@ -11,11 +11,21 @@
     "typecheck": "tsc -b",
     "start": "electron .",
     "dist": "npm run build && electron-builder --win portable",
-    "test": "node --experimental-strip-types --no-warnings --test \"test/**/*.test.ts\""
+    "test": "node --experimental-strip-types --no-warnings --test \"test/**/*.test.ts\"",
+    "pine-worker": "node scripts/extract-pine-worker.mjs",
+    "predev": "npm run pine-worker",
+    "prebuild": "npm run pine-worker",
+    "postinstall": "npm run pine-worker"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
     "@luxalgo/vela": "0.11.4",
     "@luxalgo/vela-pinets": "0.3.6",
+    "codemirror": "6.0.2",
     "dockview-react": "8.11.1",
     "pinets": "0.13.1",
     "react": "19.3.1",

@@ -9,6 +9,9 @@ import { Journal } from './panels/Journal';
 import { AIChat } from './panels/AIChat';
 import { Watchlist } from './panels/Watchlist';
 import { CommandBar } from './panels/CommandBar';
+import { Alerts } from './panels/Alerts';
+import { StrategyTester } from './panels/StrategyTester';
+import { Calendar, News, Screener, Strength } from './panels/MarketPanels';
 import { useApp } from './lib/store';
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
@@ -19,38 +22,46 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   journal: () => <Journal />,
   ai: () => <AIChat />,
   watchlist: () => <Watchlist />,
-  calendar: () => <Placeholder what="Economic calendar (free ForexFactory feed): next phase" />,
-  news: () => <Placeholder what="News (free RSS, central banks): next phase" />,
-  backtest: () => <Placeholder what="Strategy tester (PineTS + engine backtester): next phase" />,
+  calendar: () => <Calendar />,
+  news: () => <News />,
+  backtest: () => <StrategyTester />,
+  alerts: () => <Alerts />,
+  screener: () => <Screener />,
+  strength: () => <Strength />,
 };
-
-function Placeholder({ what }: { what: string }) {
-  return <div className="placeholder">{what}</div>;
-}
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
 function preset(api: DockviewApi, ws: string) {
   api.clear();
   if (ws === 'market') {
+    // Bloomberg-style: dense, many live panels at once
     api.addPanel({ id: 'grid4', component: 'grid4', title: 'Charts' });
-    api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'grid4', direction: 'left' }, initialWidth: 300 });
-    api.addPanel({ id: 'calendar', component: 'calendar', title: 'Calendar', position: { referencePanel: 'grid4', direction: 'below' }, initialHeight: 240 });
-    api.addPanel({ id: 'news', component: 'news', title: 'News', position: { referencePanel: 'calendar', direction: 'within' } });
+    api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'grid4', direction: 'left' }, initialWidth: 340 });
+    api.addPanel({ id: 'strength', component: 'strength', title: 'Strength', position: { referencePanel: 'watchlist', direction: 'below' }, initialHeight: 320 });
+    api.addPanel({ id: 'calendar', component: 'calendar', title: 'Calendar', position: { referencePanel: 'grid4', direction: 'below' }, initialHeight: 260 });
+    api.addPanel({ id: 'screener', component: 'screener', title: 'Screener', position: { referencePanel: 'calendar', direction: 'right' } });
+    api.addPanel({ id: 'news', component: 'news', title: 'News', position: { referencePanel: 'grid4', direction: 'right' }, initialWidth: 360 });
+    api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'news', direction: 'within' } });
+    api.getPanel('news')?.api.setActive();
     return;
   }
   if (ws === 'quant') {
     api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester' });
     api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'backtest', direction: 'right' } });
-    api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'backtest', direction: 'below' }, initialHeight: 260 });
-    api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 360 });
+    api.addPanel({ id: 'screener', component: 'screener', title: 'Screener', position: { referencePanel: 'backtest', direction: 'below' }, initialHeight: 260 });
+    api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'screener', direction: 'within' } });
+    api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 380 });
+    api.getPanel('screener')?.api.setActive();
     return;
   }
   api.addPanel({ id: 'chart', component: 'chart', title: 'Chart' });
   api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 300 });
   api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' } });
+  api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 220 });
   api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' } });
+  api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
   api.getPanel('ticket')?.api.setActive();
   api.getPanel('positions')?.api.setActive();
 }
@@ -101,7 +112,7 @@ function MobileView() {
   const [tab, setTab] = useState('chart');
   const tabs: [string, string, React.ReactNode][] = [
     ['chart', 'Chart', <ChartPanel />], ['ticket', 'Order', <OrderTicket />], ['positions', 'Positions', <Positions />],
-    ['ai', 'AI', <AIChat />], ['journal', 'Journal', <Journal />],
+    ['ai', 'AI', <AIChat />], ['alerts', 'Alerts', <Alerts />], ['calendar', 'News', <Calendar />], ['journal', 'Journal', <Journal />],
   ];
   return (
     <div className="mobile">

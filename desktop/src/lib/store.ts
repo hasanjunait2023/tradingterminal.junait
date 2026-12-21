@@ -93,6 +93,10 @@ onEvent((e: EngineEvent) => {
       if (e.action === 'blocked') toast(`Blocked: ${e.rule}`, 'bad');
       else toast(`${e.rule}: ${e.action}`, e.action === 'close_all' || e.action === 'lock' ? 'bad' : 'info');
       break;
+    case 'alert':
+      toast(`🔔 ${e.message}`, 'info');
+      beep();
+      break;
     case 'trade_closed': {
       const t = e.trade;
       toast(`${t.symbol} closed ${t.net >= 0 ? '+' : ''}${t.net} (${t.r_multiple ?? '–'}R), journal updated`, t.net >= 0 ? 'good' : 'bad');
@@ -100,3 +104,18 @@ onEvent((e: EngineEvent) => {
     }
   }
 });
+
+/** Two short tones for alerts (no audio file needed). */
+let audio: AudioContext | null = null;
+function beep() {
+  try {
+    audio = audio || new AudioContext();
+    const t0 = audio.currentTime;
+    for (const [i, f] of [880, 1320].entries()) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = f; o.connect(g); g.connect(audio.destination);
+      g.gain.setValueAtTime(0.0001, t0 + i * 0.18); g.gain.exponentialRampToValueAtTime(0.2, t0 + i * 0.18 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.18 + 0.16);
+      o.start(t0 + i * 0.18); o.stop(t0 + i * 0.18 + 0.17);
+    }
+  } catch { /* audio blocked until the first click */ }
+}

@@ -74,8 +74,30 @@ export function Settings({ onClose }: { onClose: () => void }) {
           <label>API key<input type="password" autoComplete="off" value={keyVal} onChange={(e) => setKeyVal(e.target.value)} /></label>
         </div>
         <div className="muted">Base URL and model of each provider (OpenAI, OpenRouter, Ollama, your proxy, Claude CLI) are in settings.json in the data folder.</div>
-        <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button><button onClick={onClose}>Close</button></div>
+        <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button></div>
+        <TelegramKey />
+        <div className="modal-actions"><button onClick={onClose}>Close</button></div>
       </div>
     </div>
+  );
+}
+
+/** Telegram bot token for alert delivery (create a bot with @BotFather; the chat id goes in each alert). */
+function TelegramKey() {
+  const [val, setVal] = useState('');
+  const [has, setHas] = useState(false);
+  useEffect(() => { api<{ exists: boolean }>('/secrets/telegram:bot').then((r) => setHas(r.exists)).catch(() => {}); }, []);
+  const save = async () => {
+    try { await api('/secrets', { json: { ref: 'telegram:bot', value: val } }); setVal(''); setHas(true); toast('Telegram bot token saved', 'good'); }
+    catch (e: any) { toast(e.message, 'bad'); }
+  };
+  return (
+    <>
+      <h4>Telegram alerts {has && <span className="badge">token saved</span>}</h4>
+      <div className="form-grid">
+        <label className="span2">Bot token (from @BotFather)<input type="password" autoComplete="off" value={val} onChange={(e) => setVal(e.target.value)} /></label>
+      </div>
+      <div className="modal-actions"><button onClick={save} disabled={!val}>Save token</button></div>
+    </>
   );
 }

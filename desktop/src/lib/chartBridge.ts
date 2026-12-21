@@ -185,3 +185,6 @@ export function setChartSymbol(symbol: string, timeframe?: string) {
   setState({ activeSymbol: symbol, ...(timeframe ? { activeTimeframe: timeframe } : {}) });
   if (ws) (ws.chart as any).setMarket({ symbol, ...(timeframe ? { timeframe } : {}) }).catch(() => {});
 }
+
+/** The active chart workspace of this window (null when no chart panel is open). */
+export function getWorkspace(): VelaWorkspace | null { return ws; }
