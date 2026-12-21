@@ -18,7 +18,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from . import journal, secrets
+from . import conditions as cnd, journal, secrets
+from .alerts import AlertRule
+from .backtest import StrategySpec
 from .ai.agent import Agent, BudgetExceeded
 from .ai.providers import ProviderError
 from .config import Settings, save_settings
@@ -55,6 +57,22 @@ class GroupBody(BaseModel):
 class SecretBody(BaseModel):
     ref: str
     value: str
+
+
+class BacktestBody(BaseModel):
+    account_id: str
+    symbol: str
+    timeframe: str = "15"
+    from_ms: int
+    to_ms: int
+    strategy: StrategySpec
+
+
+class ScreenBody(BaseModel):
+    account_id: str
+    symbols: list[str]
+    timeframe: str = "60"
+    condition: Optional[dict[str, Any]] = None
 
 
 class ChatBody(BaseModel):
@@ -281,6 +299,62 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     @app.get("/secrets/{ref}", dependencies=A)
     async def has_secret(ref: str):
         return {"exists": secrets.has_secret(ref)}
+
+    # ----- alerts ------------------------------------------------------------------------------
+    @app.get("/alerts", dependencies=A)
+    async def list_alerts():
+        return engine.alerts.list()
+
+    @app.post("/alerts", dependencies=A)
+    async def save_alert(rule: AlertRule):
+        engine.rt(rule.account_id)  # 404 on an unknown account
+        try:
+            return engine.alerts.save(rule).model_dump()
+        except cnd.ConditionError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/alerts/{alert_id}/active", dependencies=A)
+    async def alert_active(alert_id: str, active: bool = Body(..., embed=True)):
+        engine.alerts.set_active(alert_id, active)
+        return {"ok": True}
+
+    @app.delete("/alerts/{alert_id}", dependencies=A)
+    async def delete_alert(alert_id: str):
+        engine.alerts.delete(alert_id)
+        return {"ok": True}
+
+    @app.get("/alerts/log", dependencies=A)
+    async def alert_log(limit: int = 100):
+        return engine.alerts.log(min(limit, 500))
+
+    # ----- research ----------------------------------------------------------------------------
+    @app.post("/backtest", dependencies=A)
+    async def run_backtest(body: BacktestBody):
+        if body.to_ms <= body.from_ms:
+            raise HTTPException(400, "to must be after from")
+        try:
+            return await engine.backtest(body.account_id, body.symbol, body.timeframe, body.strategy, body.from_ms, body.to_ms)
+        except cnd.ConditionError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/screener", dependencies=A)
+    async def screener(body: ScreenBody):
+        try:
+            return await engine.screen(body.account_id, body.symbols, body.timeframe, body.condition)
+        except cnd.ConditionError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/strength/{account_id}", dependencies=A)
+    async def strength(account_id: str, timeframe: str = "1D"):
+        return await engine.strength(account_id, timeframe)
+
+    @app.get("/calendar", dependencies=A)
+    async def calendar(force: bool = False):
+        return await engine.market.calendar(force)
+
+    @app.get("/news", dependencies=A)
+    async def news(force: bool = False):
+        return await engine.market.news(force)
 
     # ----- event stream ------------------------------------------------------------------------
     @app.websocket("/ws")

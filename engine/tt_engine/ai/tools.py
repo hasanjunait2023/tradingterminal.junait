@@ -54,6 +54,24 @@ TOOL_SPECS: list[dict[str, Any]] = [
                          "tp": N, "risk_pct": N, "rationale": S}, ["symbol", "side", "order_type", "sl", "rationale"])},
     {"name": "query_journal", "description": "Recent closed trades with R multiple and notes, plus summary stats.",
      "parameters": _obj({"limit": I}, [])},
+    {"name": "backtest_strategy", "description": "Backtest a rule strategy on this account's data with a 1-minute bar "
+     "magnifier and the same 1%-risk sizing as live orders. strategy: {name, long?, short?, exit_long?, exit_short? "
+     "(conditions), stop: {atr|points|pct|swing}, target?: {r|atr|points}, risk_pct, spread, commission_per_lot, "
+     "max_trades_per_day}. A condition is {left: series, op: >|<|>=|<=|crosses_above|crosses_below, right: series} or "
+     "{all:[...]}/{any:[...]}/{not:...}/{session: London}. A series is {src: close} or {ind: ema|sma|rsi|atr|macd|bb|stoch|"
+     "supertrend|vwap|donchian|cci|roc, len, out?} or {value: 70}. days: how far back (max 365).",
+     "parameters": _obj({"symbol": S, "timeframe": S, "days": I, "strategy": {"type": "object"}}, ["symbol", "timeframe", "strategy"])},
+    {"name": "create_alert", "description": "Create an alert (never an order) that notifies the trader in the app when the "
+     "condition becomes true. trigger: tick (as it happens) or bar_close.",
+     "parameters": _obj({"symbol": S, "timeframe": S, "name": S, "condition": {"type": "object"}, "trigger": S}, ["symbol", "condition"])},
+    {"name": "screen_symbols", "description": "Scan symbols: last, change %, ATR %, RSI, technical rating, and whether an "
+     "optional condition matches on the latest bar.",
+     "parameters": _obj({"symbols": {"type": "array", "items": S}, "timeframe": S, "condition": {"type": "object"}}, ["symbols"])},
+    {"name": "economic_calendar", "description": "This week's economic calendar (time UTC, currency, impact, forecast, "
+     "previous, actual). Optional currency filter like USD.",
+     "parameters": _obj({"currency": S, "impact": S}, [])},
+    {"name": "currency_strength", "description": "Average % move of the 8 major currencies across 20 pairs.",
+     "parameters": _obj({"timeframe": S}, [])},
 ]
 
 
@@ -160,6 +178,38 @@ class ToolBox:
         return {"proposal_id": pid, "allowed": decision.allowed, "volume": decision.volume,
                 "risk_money": decision.risk_money, "reward_risk": decision.reward_risk, "blocked_because": decision.reasons,
                 "note": "shown to the trader as a card; nothing was sent"}
+
+    async def t_backtest_strategy(self, a):
+        import time as _t
+
+        from ..backtest import StrategySpec
+
+        days = max(1, min(int(a.get("days") or 30), 365))
+        spec = StrategySpec.model_validate(a["strategy"])
+        now = int(_t.time() * 1000)
+        res = await self.engine.backtest(self._acc(a), a["symbol"], a.get("timeframe") or "15", spec, now - days * 86_400_000, now)
+        res["trades"] = res["trades"][-20:]  # the model needs the stats, not every trade
+        res["equity"] = res["equity"][:: max(1, len(res["equity"]) // 40)]
+        return res
+
+    async def t_create_alert(self, a):
+        from ..alerts import AlertRule
+
+        rule = AlertRule(account_id=self._acc(a), symbol=a["symbol"], timeframe=a.get("timeframe") or "1",
+                         name=a.get("name") or "", condition=a["condition"], trigger=a.get("trigger") or "tick", delivery=["app"])
+        saved = self.engine.alerts.save(rule)
+        return {"created": saved.id, "description": saved.text()}
+
+    async def t_screen_symbols(self, a):
+        return await self.engine.screen(self._acc(a), list(a["symbols"])[:50], a.get("timeframe") or "60", a.get("condition"))
+
+    async def t_economic_calendar(self, a):
+        cal = await self.engine.market.calendar()
+        cur, imp = (a.get("currency") or "").upper(), (a.get("impact") or "").lower()
+        return [e for e in cal if (not cur or e["currency"] == cur) and (not imp or e["impact"].lower() == imp)][:80]
+
+    async def t_currency_strength(self, a):
+        return await self.engine.strength(self._acc(a), a.get("timeframe") or "1D")
 
     async def t_query_journal(self, a):
         trades = journal.list_trades(self.engine.store, self.default_account, int(a.get("limit") or 30))

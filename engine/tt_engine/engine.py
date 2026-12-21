@@ -14,7 +14,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from . import journal, risk
+from . import backtest as bt, journal, market, risk
+from .alerts import AlertService
 from .brokers.base import BrokerError, BrokerOrder
 from .brokers.sim import SimBroker
 from .brokers.worker import InProcessWorker, ProcessWorker
@@ -93,6 +94,8 @@ class Engine:
         self._tasks: list[asyncio.Task] = []
         self._order_locks: dict[str, asyncio.Lock] = {}
         self.news: list[risk.NewsEvent] = []
+        self.alerts = AlertService(store, self._alert_bars, self.emit)
+        self.market = market.MarketData()
 
     # ----- lifecycle -------------------------------------------------------------
     async def start(self, poll: bool = True) -> None:
@@ -110,6 +113,8 @@ class Engine:
             self._tasks.append(asyncio.create_task(self._poll_loop()))
             self._tasks.append(asyncio.create_task(self._tick_loop()))
             self._tasks.append(asyncio.create_task(self._journal_loop()))
+            self._tasks.append(asyncio.create_task(self._alert_loop()))
+            self._tasks.append(asyncio.create_task(self._calendar_loop()))
 
     async def stop(self) -> None:
         for t in self._tasks:
@@ -527,6 +532,77 @@ class Engine:
                     pass
             await asyncio.sleep(0.1)
 
+    async def _alert_bars(self, account_id: str, symbol: str, timeframe: str, limit: int) -> list[dict[str, Any]]:
+        return await self.bars(account_id, symbol, timeframe, None, None, limit)
+
+    async def _alert_loop(self) -> None:
+        while True:
+            try:
+                await self.alerts.check_all()
+            except Exception as e:  # noqa: BLE001
+                log.warning("alert pass failed: %s", e)
+            await asyncio.sleep(2.0)
+
+    async def _calendar_loop(self) -> None:
+        """Keep the calendar fresh and the risk engine's news lock fed with high-impact events."""
+        while True:
+            try:
+                cal = await self.market.calendar()
+                syms = sorted({rt.canonical(s) for rt in self.accounts.values() for s in rt.instruments} | {s for (_, s) in self._tick_subs})
+                self.news = market.news_events(cal, syms or ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY"])
+            except Exception as e:  # noqa: BLE001
+                log.warning("calendar loop: %s", e)
+            await asyncio.sleep(600)
+
+    # ----- research: backtests and screener ----------------------------------------------------
+    async def history(self, account_id: str, symbol: str, timeframe: str, from_ms: int, to_ms: int, max_bars: int = 200_000) -> list[dict[str, Any]]:
+        """Bars between two times, fetched backwards in pages of 5000."""
+        out: list[dict[str, Any]] = []
+        end = to_ms
+        while len(out) < max_bars:
+            raw = await self.bars(account_id, symbol, timeframe, from_ms, end, 5000)
+            page = [b for b in raw if b["time"] < end] if out else raw
+            if not page:
+                break
+            out = page + out
+            if page[0]["time"] <= from_ms or len(raw) < 5000:
+                break
+            end = page[0]["time"]
+        return [b for b in out if from_ms <= b["time"] <= to_ms]
+
+    async def backtest(self, account_id: str, symbol: str, timeframe: str, spec: bt.StrategySpec, from_ms: int, to_ms: int) -> dict[str, Any]:
+        rt = self.rt(account_id)
+        inst = await self.instrument(rt, rt.broker_symbol(symbol))
+        t0 = time.perf_counter()
+        bars = await self.history(account_id, symbol, timeframe, from_ms, to_ms)
+        minute = None
+        if spec.magnifier and bt_minutes(timeframe) > 1:
+            minute = await self.history(account_id, symbol, "1", from_ms, to_ms + bt_minutes(timeframe) * 60_000, max_bars=600_000)
+        res = await asyncio.to_thread(bt.run, spec, bars, inst, minute, bt_minutes(timeframe) * 60_000)
+        eq = res.equity
+        step = max(1, len(eq) // 1500)  # keep the curve light for the UI
+        return {
+            "symbol": symbol, "timeframe": timeframe, "bars": len(bars), "minute_bars": len(minute or []),
+            "metrics": res.metrics(), "trades": [t.as_dict() for t in res.trades][-2000:],
+            "equity": [{"time": t, "equity": round(v, 2)} for t, v in eq[::step]] + ([{"time": eq[-1][0], "equity": round(eq[-1][1], 2)}] if eq else []),
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000),
+        }
+
+    async def screen(self, account_id: str, symbols: list[str], timeframe: str, condition: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
+        async def one(sym: str) -> dict[str, Any]:
+            try:
+                return market.screen_row(sym, await self.bars(account_id, sym, timeframe, None, None, 300), condition)
+            except Exception as e:  # noqa: BLE001
+                return {"symbol": sym, "error": str(e)}
+        return list(await asyncio.gather(*(one(s) for s in symbols[:200])))
+
+    async def strength(self, account_id: str, timeframe: str = "1D") -> dict[str, Any]:
+        pairs = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "USDCHF", "EURGBP", "EURJPY", "GBPJPY",
+                 "AUDJPY", "EURAUD", "EURCHF", "GBPCHF", "CADJPY", "AUDNZD", "EURCAD", "GBPAUD", "NZDJPY", "CHFJPY"]
+        rows = await self.screen(account_id, pairs, timeframe)
+        changes = {r["symbol"]: r["change_pct"] for r in rows if "change_pct" in r}
+        return {"pairs": changes, "currencies": market.currency_strength(changes)}
+
     async def _journal_loop(self) -> None:
         while True:
             for rt in list(self.accounts.values()):
@@ -551,3 +627,9 @@ def new_client_order_id() -> str:
 
 def dumps(obj: Any) -> str:
     return json.dumps(obj, default=str)
+
+
+def bt_minutes(timeframe: str) -> int:
+    from .brokers.base import TIMEFRAME_MINUTES, normalize_timeframe
+
+    return TIMEFRAME_MINUTES.get(normalize_timeframe(timeframe), 1)

@@ -142,6 +142,10 @@ class Store:
         with self._lock:
             return self._conn.execute(sql, params if isinstance(params, dict) else tuple(params))
 
+    def executescript(self, sql: str) -> None:
+        with self._lock:
+            self._conn.executescript(sql)
+
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(r) for r in self._conn.execute(sql, tuple(params)).fetchall()]
