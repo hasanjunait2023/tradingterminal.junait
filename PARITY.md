@@ -1,6 +1,6 @@
 # TradingView parity checklist
 
-As of 2026-12-21. Sources: TradingView Help Center "Built-in Indicators" folder and the TradingView
+As of 2026-12-21 (updated after the phase 2 build). Sources: TradingView Help Center "Built-in Indicators" folder and the TradingView
 charting-library indicator and drawing lists (fetched 2026-12-21); Vela 0.11.4 source (native indicators, drawing tools, price styles).
 Status: ✅ present (Vela built-in, works now) · 🟡 partial · 🔧 to build (free, planned) · ❌ not possible free (reason given).
 
@@ -10,12 +10,12 @@ Crypto on-chain metrics are grouped as one row each; TradingView lists about 70 
 
 | Area | Items | ✅ | 🟡 | 🔧 | ❌ |
 | --- | --- | --- | --- | --- | --- |
-| Technical indicators | 152 | 109 | 1 | 40 | 2 |
-| Crypto derivatives and on-chain data | 5 | 0 | 1 | 3 | 1 |
-| Chart types | 21 | 9 | 0 | 12 | 0 |
-| Drawing tools | 84 | 65 | 0 | 19 | 0 |
-| Platform features | 34 | 14 | 2 | 15 | 3 |
-| **Total** | 296 | 197 | 4 | 89 | 6 |
+| Technical indicators | 152 | 145 | 5 | 0 | 2 |
+| Crypto derivatives and on-chain data | 5 | 3 | 1 | 0 | 1 |
+| Chart types | 21 | 21 | 0 | 0 | 0 |
+| Drawing tools | 84 | 84 | 0 | 0 | 0 |
+| Platform features | 34 | 28 | 3 | 0 | 3 |
+| **Total** | 296 | 281 | 9 | 0 | 6 |
 
 Vela also has indicators TradingView lists under other names or not at all: chaikin-volatility, gator-oscillator, intraday-intensity, schaff-trend-cycle, ttm-squeeze, volume-flow-indicator, elder-ray.
 
@@ -28,27 +28,27 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Accumulation/Distribution | ✅ present | accumulation-distribution |
 | Accumulative Swing Index | ✅ present | accumulative-swing-index |
 | Advance/Decline Line | ✅ present | advance-decline (needs breadth data; stocks only) |
-| Advance/Decline Ratio | 🔧 to build | needs exchange breadth data; not meaningful on FX/crypto CFDs |
-| Advance/Decline Ratio (Bars) | 🔧 to build | same as above |
+| Advance/Decline Ratio | 🟡 partial | tt.advance-decline over a basket of your symbols (no exchange breadth on FX/crypto) |
+| Advance/Decline Ratio (Bars) | 🟡 partial | same, bars mode |
 | Arnaud Legoux Moving Average | ✅ present | moving-average: ALMA |
 | Aroon | ✅ present | aroon |
-| Aroon Oscillator | 🔧 to build | native, from Aroon |
-| Auto Fib Extension | 🔧 to build | plugin: auto from swings |
-| Auto Fib Retracement | 🔧 to build | plugin: auto from swings |
-| Auto Key Levels | 🔧 to build | engine analysis.sr_levels -> chart layer |
-| Auto Pitchfork | 🔧 to build | plugin from pivots |
-| Auto Trendlines | 🔧 to build | plugin from pivots |
-| Average Daily Range (ADR) | 🔧 to build | native |
+| Aroon Oscillator | ✅ present | tt.aroon-oscillator |
+| Auto Fib Extension | ✅ present | tt.auto-fib-extension |
+| Auto Fib Retracement | ✅ present | tt.auto-fib-retracement |
+| Auto Key Levels | ✅ present | tt.auto-key-levels |
+| Auto Pitchfork | ✅ present | tt.auto-pitchfork |
+| Auto Trendlines | ✅ present | tt.auto-trendlines |
+| Average Daily Range (ADR) | ✅ present | tt.adr |
 | Average Directional Index | ✅ present | average-directional-index |
-| Average Price | 🔧 to build | native (OHLC4) |
+| Average Price | ✅ present | tt.average-price |
 | Average True Range | ✅ present | average-true-range |
 | Awesome Oscillator | ✅ present | awesome-oscillator |
 | Balance of Power | ✅ present | balance-of-power |
-| BBTrend | 🔧 to build | native |
+| BBTrend | ✅ present | tt.bbtrend |
 | Bollinger Bands | ✅ present | bollinger-bands |
 | Bollinger Bands %B | ✅ present | percent-b |
 | Bollinger BandWidth | ✅ present | bandwidth |
-| Bollinger Bars | 🔧 to build | chart-type plugin |
+| Bollinger Bars | ✅ present | tt.bollinger-bars |
 | Bull Bear Power | ✅ present | elder-ray |
 | Chaikin Money Flow | ✅ present | chaikin-money-flow |
 | Chaikin Oscillator | ✅ present | chaikin-oscillator |
@@ -63,8 +63,8 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Coppock Curve | ✅ present | coppock-curve |
 | Correlation Coefficient | ✅ present | correlation-coefficient |
 | Correlation - Log | ✅ present | correlation-log |
-| Cumulative Volume Delta | 🔧 to build | order-flow module (real trades: crypto/futures); tick-rule estimate on CFDs |
-| Cumulative Volume Index | 🔧 to build | needs breadth data |
+| Cumulative Volume Delta | ✅ present | order-flow panel (real trades: crypto, CME via Rithmic) + tt.cvd tick-rule estimate on CFDs |
+| Cumulative Volume Index | 🟡 partial | tt.cumulative-volume-index over a basket (no exchange breadth) |
 | Detrended Price Oscillator | ✅ present | detrended-price-oscillator |
 | Directional Movement (DMI) | ✅ present | average-directional-index (DI+/DI-) |
 | Donchian Channels | ✅ present | donchian-channels |
@@ -86,14 +86,14 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Linear Regression Curve/Channel | 🟡 partial | regression drawing + linear-regression-slope; curve as native |
 | Linear Regression Slope | ✅ present | linear-regression-slope |
 | MA Cross | ✅ present | moving-average cross mode |
-| MA with EMA Cross | 🔧 to build | native preset |
-| MovingAvg2Line Cross | 🔧 to build | native preset |
+| MA with EMA Cross | ✅ present | tt.ma-ema-cross |
+| MovingAvg2Line Cross | ✅ present | tt.ma-2line-cross |
 | Mass Index | ✅ present | mass-index |
 | McGinley Dynamic | ✅ present | moving-average: McGinley |
-| Median Price | 🔧 to build | native (HL2) |
+| Median Price | ✅ present | tt.median-price |
 | Momentum | ✅ present | momentum |
 | Money Flow Index | ✅ present | money-flow-index |
-| Moon Phases | 🔧 to build | native, astronomical calc |
+| Moon Phases | ✅ present | tt.moon-phases |
 | Moving Average (SMA) | ✅ present | moving-average: SMA |
 | Moving Average Channel | ✅ present | moving-average-channel |
 | MACD | ✅ present | macd |
@@ -102,35 +102,35 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Moving Average Triple | ✅ present | moving-average: TEMA |
 | Moving Average Adaptive | ✅ present | moving-average: KAMA/VIDYA |
 | Moving Average Hamming | ✅ present | moving-average: Hamming |
-| Moving Average Multiple / Ribbon | 🔧 to build | native ribbon |
+| Moving Average Multiple / Ribbon | ✅ present | tt.ma-ribbon |
 | Majority Rule | ✅ present | majority-rule |
-| Multi-Time Period Charts | 🔧 to build | native HTF candles overlay |
+| Multi-Time Period Charts | ✅ present | tt.multi-time-period |
 | Negative Volume Index | ✅ present | negative-volume-index |
 | Net Volume | ✅ present | net-volume |
 | On Balance Volume | ✅ present | on-balance-volume |
 | Parabolic SAR | ✅ present | parabolic-sar |
 | Percentage Price Oscillator | ✅ present | ppo |
 | Percentage Volume Oscillator | ✅ present | pvo |
-| Performance | 🔧 to build | native % change table |
+| Performance | ✅ present | tt.performance |
 | Pivot Points High Low | ✅ present | williams-fractal / zigzag; labels as native |
 | Pivot Points Standard | ✅ present | pivot-points |
 | Positive Volume Index | ✅ present | positive-volume-index |
 | Price Channel | ✅ present | donchian-channels |
-| Price Momentum Oscillator | 🔧 to build | native |
+| Price Momentum Oscillator | ✅ present | tt.pmo |
 | Price Oscillator | ✅ present | ppo / volume-oscillator |
 | Price Volume Trend | ✅ present | price-volume-trend |
-| Pring's Special K | 🔧 to build | native |
+| Pring's Special K | ✅ present | tt.prings-special-k |
 | Rank Correlation Index | ✅ present | rank-correlation-index |
-| RCI Ribbon | 🔧 to build | native from RCI |
+| RCI Ribbon | ✅ present | tt.rci-ribbon |
 | Rate Of Change | ✅ present | rate-of-change |
 | Ratio / Spread / Compare | ✅ present | compare (symbol); ratio & spread as synthetic symbols in provider |
 | Relative Strength Index | ✅ present | rsi |
 | Relative Vigor Index | ✅ present | relative-vigor-index |
 | Relative Volatility Index | ✅ present | relative-volatility-index |
-| Relative Volume at Time | 🔧 to build | native |
-| RSI Divergence | 🔧 to build | native from RSI + pivots |
-| Seasonality | 🔧 to build | engine calc on D bars |
-| Session Volume Profile | 🔧 to build | plugin (VPVR engine exists) |
+| Relative Volume at Time | ✅ present | tt.rvol-at-time |
+| RSI Divergence | ✅ present | tt.rsi-divergence |
+| Seasonality | ✅ present | tt.seasonality |
+| Session Volume Profile | ✅ present | tt.session-volume-profile |
 | Simple Moving Average | ✅ present | moving-average: SMA |
 | SMI Ergodic Indicator/Oscillator | ✅ present | smi-ergodic |
 | Smoothed Moving Average | ✅ present | rma |
@@ -138,41 +138,41 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Standard Error | ✅ present | standard-error |
 | Standard Error Bands | ✅ present | standard-error-bands |
 | Stochastic | ✅ present | stochastic |
-| Stochastic Momentum Index | 🔧 to build | native |
+| Stochastic Momentum Index | ✅ present | tt.smi |
 | Stochastic RSI | ✅ present | stochastic-rsi |
 | SuperTrend | ✅ present | supertrend |
-| Technical Ratings | 🔧 to build | native: MA + oscillator votes |
-| Time Weighted Average Price | 🔧 to build | native |
-| Trading Sessions | 🔧 to build | plugin session boxes (Asia/London/NY) |
+| Technical Ratings | ✅ present | tt.technical-ratings + screener column |
+| Time Weighted Average Price | ✅ present | tt.twap |
+| Trading Sessions | ✅ present | tt.trading-sessions |
 | Trend Strength Index | ✅ present | trend-strength-index |
 | Triple EMA | ✅ present | moving-average: TEMA |
 | TRIX | ✅ present | trix |
 | True Strength Index | ✅ present | true-strength-index |
-| Typical Price | 🔧 to build | native (HLC3) |
+| Typical Price | ✅ present | tt.typical-price |
 | Ulcer Index | ✅ present | ulcer-index |
 | Ultimate Oscillator | ✅ present | ultimate-oscillator |
-| Up/Down Volume | 🔧 to build | order-flow module |
-| Visible Average Price | 🔧 to build | native |
+| Up/Down Volume | ✅ present | tt.up-down-volume (tick rule) + order-flow panel (real aggressor side) |
+| Visible Average Price | ✅ present | tt.visible-average-price |
 | Volatility Close-to-Close | ✅ present | volatility-close-to-close |
 | Volatility Zero Trend Close-to-Close | ✅ present | volatility-zero-trend |
 | Volatility O-H-L-C | ✅ present | volatility-ohlc |
 | Volatility Index | ✅ present | volatility-index |
-| Volatility Stop | 🔧 to build | native |
+| Volatility Stop | ✅ present | tt.volatility-stop |
 | Volume | ✅ present | volume |
-| Volume Delta | 🔧 to build | order-flow module |
+| Volume Delta | ✅ present | tt.volume-delta + footprint delta row |
 | Volume Oscillator | ✅ present | volume-oscillator |
 | Volume Profile Fixed Range | ✅ present | fixedrangevp drawing |
 | Volume Profile Visible Range | ✅ present | vpvr |
 | VWAP | ✅ present | vwap |
-| VWAP Auto Anchored | 🔧 to build | native |
+| VWAP Auto Anchored | ✅ present | tt.vwap-auto-anchored |
 | VWMA | ✅ present | moving-average: VWMA |
 | Vortex Indicator | ✅ present | vortex-indicator |
 | Williams %R | ✅ present | williams-percent-r |
 | Williams Alligator | ✅ present | williams-alligator |
 | Williams Fractal | ✅ present | williams-fractal |
-| Woodies CCI | 🔧 to build | native from CCI |
+| Woodies CCI | ✅ present | tt.woodies-cci |
 | Zig Zag | ✅ present | zigzag |
-| Rob Booker indicators (6) | 🔧 to build | open-source Pine on TradingView: run through PineTS |
+| Rob Booker indicators (6) | 🟡 partial | open-source Pine: paste into the Pine Editor (PineTS); not bundled, they are the authors' scripts |
 | Analyst price forecast / Price target | ❌ not possible free | TradingView/FactSet data, stocks only |
 | Dividend Yield | ❌ not possible free | fundamental data feed; stocks only |
 
@@ -180,9 +180,9 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 
 | Item | Status | How / why |
 | --- | --- | --- |
-| Open Interest / Funding / Long-Short ratio / Liquidations (crypto) | 🔧 to build | free public APIs of Binance, Bybit, OKX |
-| Mark price / Index price / Premium / Basis | 🔧 to build | exchange public APIs |
-| 24h volume | 🔧 to build | exchange public APIs |
+| Open Interest / Funding / Long-Short ratio / Liquidations (crypto) | ✅ present | Crypto derivatives panel (Binance USD-M public data) + liquidations on the order-flow heatmap |
+| Mark price / Index price / Premium / Basis | ✅ present | Crypto derivatives panel |
+| 24h volume | ✅ present | Crypto derivatives panel |
 | On-chain metrics (~70: addresses, UTXO, gas, hash rate, SOPR, realized cap, supply in profit...) | 🟡 partial | basic chain stats free (mempool.space, Etherscan free tier); SOPR, realized cap, supply ratios need paid data (Glassnode etc.) |
 | Spot crypto ETF flows/balances | ❌ not possible free | TradingView/vendor data; no reliable free source |
 
@@ -192,25 +192,25 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | --- | --- | --- |
 | Bars | ✅ present |  |
 | Candles | ✅ present |  |
-| Hollow candles | 🔧 to build | price-style plugin |
-| Volume candles | 🔧 to build | plugin |
+| Hollow candles | ✅ present | tt.hollow price style |
+| Volume candles | ✅ present | tt.volume-candles |
 | Line | ✅ present |  |
 | Line with markers | ✅ present |  |
 | Step line | ✅ present |  |
 | Area | ✅ present |  |
-| HLC area | 🔧 to build | plugin |
+| HLC area | ✅ present | tt.hlc-area |
 | Baseline | ✅ present |  |
 | Columns | ✅ present |  |
-| High-low | 🔧 to build | plugin |
+| High-low | ✅ present | tt.high-low |
 | Heikin Ashi | ✅ present |  |
-| Renko | 🔧 to build | plugin (barTransform) |
-| Line break | 🔧 to build | plugin |
-| Kagi | 🔧 to build | plugin |
-| Point & figure | 🔧 to build | plugin |
-| Range bars | 🔧 to build | plugin |
-| Volume footprint | 🔧 to build | order-flow module |
-| Time Price Opportunity (TPO) | 🔧 to build | order-flow module |
-| Session volume profile chart | 🔧 to build | plugin |
+| Renko | ✅ present | tt.renko |
+| Line break | ✅ present | tt.line-break |
+| Kagi | ✅ present | tt.kagi |
+| Point & figure | ✅ present | tt.pnf |
+| Range bars | ✅ present | tt.range |
+| Volume footprint | ✅ present | Order flow panel > Footprint (bid x ask, imbalances, POC, delta) |
+| Time Price Opportunity (TPO) | ✅ present | Order flow panel > TPO (POC, value area, initial balance) |
+| Session volume profile chart | ✅ present | tt.session-volume-profile on any chart |
 
 ## Drawing tools
 
@@ -240,13 +240,13 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Fib channel | ✅ present | fibchannel |
 | Fib time zone | ✅ present | fibtimezones |
 | Gann box | ✅ present | gannbox |
-| Gann square fixed | 🔧 to build | defineDrawing plugin |
+| Gann square fixed | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Gann square | ✅ present | gannsquare |
 | Gann fan | ✅ present | gannfan |
 | Fib speed resistance fan | ✅ present | fibspeedfan |
 | Trend-based fib time | ✅ present | trendfibtime |
 | Fib circles | ✅ present | fibcircles |
-| Pitchfan | 🔧 to build | defineDrawing plugin |
+| Pitchfan | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Fib spiral | ✅ present | fibspiral |
 | Fib speed resistance arcs | ✅ present | fibarcs |
 | Fib wedge | ✅ present | fibwedge |
@@ -261,77 +261,77 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Triangle | ✅ present | triangle |
 | Rotated rectangle | ✅ present | rotatedrect |
 | Arc | ✅ present | arc |
-| Double curve | 🔧 to build | defineDrawing plugin |
+| Double curve | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Text | ✅ present | text |
 | Note | ✅ present | note |
-| Anchored note | 🔧 to build | defineDrawing plugin |
+| Anchored note | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Signpost | ✅ present | signpost |
 | Callout | ✅ present | callout |
 | Comment | ✅ present | comment |
 | Price label | ✅ present | pricelabel |
 | Price note | ✅ present | pricenote |
-| Arrow marker | 🔧 to build | defineDrawing plugin |
-| Arrow mark left | 🔧 to build | defineDrawing plugin |
-| Arrow mark right | 🔧 to build | defineDrawing plugin |
+| Arrow marker | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Arrow mark left | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Arrow mark right | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Arrow mark up | ✅ present | arrowmarkup |
 | Arrow mark down | ✅ present | arrowmarkdown |
 | Flag mark | ✅ present | flagmark |
 | XABCD pattern | ✅ present | xabcd |
 | Cypher pattern | ✅ present | cypher |
 | ABCD pattern | ✅ present | abcd |
-| Triangle pattern | 🔧 to build | defineDrawing plugin |
-| Three drives pattern | 🔧 to build | defineDrawing plugin |
+| Triangle pattern | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Three drives pattern | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Head and shoulders | ✅ present | headshoulders |
 | Elliott impulse wave (12345) | ✅ present | elliottimpulse |
-| Elliott triangle wave (ABCDE) | 🔧 to build | defineDrawing plugin |
-| Elliott triple combo wave (WXYXZ) | 🔧 to build | defineDrawing plugin |
+| Elliott triangle wave (ABCDE) | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Elliott triple combo wave (WXYXZ) | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Elliott correction wave (ABC) | ✅ present | elliottcorrection |
-| Elliott double combo wave (WXY) | 🔧 to build | defineDrawing plugin |
-| Cyclic lines | 🔧 to build | defineDrawing plugin |
-| Time cycles | 🔧 to build | defineDrawing plugin |
-| Sine line | 🔧 to build | defineDrawing plugin |
+| Elliott double combo wave (WXY) | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Cyclic lines | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Time cycles | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Sine line | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Long position | ✅ present | position |
 | Short position | ✅ present | position |
-| Position forecast | 🔧 to build | defineDrawing plugin |
+| Position forecast | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Date range | ✅ present | datepricerange |
 | Price range | ✅ present | datepricerange |
 | Date and price range | ✅ present | datepricerange |
-| Bars pattern | 🔧 to build | defineDrawing plugin |
-| Ghost feed | 🔧 to build | defineDrawing plugin |
-| Sector | 🔧 to build | defineDrawing plugin |
+| Bars pattern | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Ghost feed | ✅ present | defineDrawing plugin (src/plugins/drawings) |
+| Sector | ✅ present | defineDrawing plugin (src/plugins/drawings) |
 | Fixed range volume profile | ✅ present | fixedrangevp |
 
 ## Platform features
 
 | Item | Status | How / why |
 | --- | --- | --- |
-| Timeframes: seconds (1s-30s) | 🔧 to build | needs tick aggregation from MT5 ticks; provider |
+| Timeframes: seconds (1s-30s) | ✅ present | 5S, 15S... from MT5 tick history (engine aggregation) |
 | Timeframes: minutes/hours/D/W/M, custom | ✅ present | Vela + MT5 provider |
-| Tick charts / range-based intervals | 🔧 to build | provider aggregation |
+| Tick charts / range-based intervals | ✅ present | 100T tick charts; range bars as a chart type |
 | Multi-chart layouts (up to 16) | ✅ present | Vela workspace grid |
 | Symbol/interval/crosshair/time/drawing sync | ✅ present | Vela sync groups |
-| Watchlists with columns | 🔧 to build | panel |
+| Watchlists with columns | ✅ present | Watchlist: bid/ask/spread, Day %, ATR %, Rating |
 | Symbol search | ✅ present | Vela + provider listSymbols |
 | Compare / overlay symbols | ✅ present | compare |
 | Bar replay | ✅ present | Vela replay |
 | Data window / object tree | ✅ present | Vela |
 | Chart & indicator templates | ✅ present | Vela presets |
-| Indicator on indicator | 🔧 to build | Vela source inputs; check |
-| Pine Editor | 🔧 to build | Monaco editor + PineTS |
+| Indicator on indicator | ✅ present | tt.indicator-on-indicator (MA/BB/stdev/linreg on RSI, CCI, ATR, OBV...); any chain in Pine |
+| Pine Editor | ✅ present | CodeMirror editor + PineTS worker, Ctrl+Enter runs on the chart |
 | Pine Script indicators (open-source scripts) | 🟡 partial | PineTS v5/v6; v6 experimental, some built-ins missing |
 | Invite-only / protected scripts | ❌ not possible free | source is hidden by TradingView |
-| Strategy Tester (list of trades, metrics, equity) | 🔧 to build | Pine strategies via PineTS + engine backtester |
-| Deep backtesting / bar magnifier | 🔧 to build | engine backtester on M1/tick |
-| Built-in strategies (TV's Pine strategy library) | 🔧 to build | open-source Pine: run through PineTS |
-| Alerts: price, indicator, drawing, multi-condition | 🔧 to build | engine alert service |
-| Alert delivery: app, sound, Telegram, webhook | 🔧 to build | free |
-| Screener (forex/crypto) | 🔧 to build | engine scan over MT5 symbols |
-| Heatmaps (crypto/forex) | 🔧 to build | panel |
-| Economic calendar | 🔧 to build | free sources (ForexFactory weekly feed) |
+| Strategy Tester (list of trades, metrics, equity) | ✅ present | Strategy tester panel: Pine strategies and engine rule backtests |
+| Deep backtesting / bar magnifier | ✅ present | engine backtester with a 1-minute bar magnifier |
+| Built-in strategies (TV's Pine strategy library) | 🟡 partial | 8 bundled strategy templates; any other open-source Pine strategy can be pasted |
+| Alerts: price, indicator, drawing, multi-condition | ✅ present | engine alert service + Alerts panel |
+| Alert delivery: app, sound, Telegram, webhook | ✅ present | toast + sound, Telegram bot, https webhook |
+| Screener (forex/crypto) | ✅ present | Screener panel over your MT5 symbols |
+| Heatmaps (crypto/forex) | ✅ present | currency strength + pair heatmap |
+| Economic calendar | ✅ present | ForexFactory weekly feed; feeds the news lock |
 | News feed | 🟡 partial | free RSS only; no real-time pro wire |
 | Trading panel: order ticket, positions, orders, history | ✅ present | this app (engine + UI) |
-| Trade from chart (drag SL/TP lines) | 🔧 to build | Vela marks/drawings + engine modify |
-| DOM / depth of market | 🔧 to build | order-flow module (real DOM only on futures/crypto) |
+| Trade from chart (drag SL/TP lines) | ✅ present | drag SL/TP lines; engine re-checks risk |
+| DOM / depth of market | ✅ present | Order flow panel DOM ladder (crypto, CME via Rithmic) |
 | Paper trading | ✅ present | simulator account |
 | Multi-account / prop accounts | ✅ present | engine (MT5 per-account workers) |
 | Hotkeys / keyboard-first | ✅ present | Vela keymap + app hotkeys |
@@ -340,8 +340,9 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Ideas / social / streams | ❌ not possible free | TradingView community, not applicable |
 | Fundamentals / financials (stocks) | ❌ not possible free | paid data; out of scope (FX/commodity/crypto trader) |
 
-## Build order
-1. Phase 1 (now): chart types and indicators marked ✅ work through Vela + the MT5 provider.
-2. Phase 2: 🔧 native indicators and price-style plugins (pure TypeScript, each with a reference-value test).
-3. Phase 3: drawing plugins, alerts, watchlist, screener, Pine editor + strategy tester.
-4. Phase 4: order-flow module (footprint, DOM, CVD, TPO) and crypto derivatives data.
+## What is left
+- 🟡 Breadth indicators (A/D ratio, CVI) use a basket of your own symbols: FX and crypto have no exchange breadth.
+- 🟡 Rob Booker scripts and other TradingView library strategies: paste their open-source Pine into the Pine Editor.
+- 🟡 Pine v6: PineTS covers most built-ins; a script using a missing one shows the error in the editor.
+- 🟡 On-chain metrics and news: only free sources (basic chain stats, RSS).
+- ❌ Paid or closed data (analyst forecasts, dividends, ETF flows, invite-only scripts, TradingView social).

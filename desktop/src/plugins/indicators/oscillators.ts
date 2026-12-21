@@ -4,6 +4,7 @@ import {
   atr, cci, closes, ema, extremeOffset, highest, highs, hl2, hlc3, lowest, lows, ma, ohlc4, pivots, rci, roc, rsi,
   sma, source, stdev, linreg, type Num,
 } from './math.ts';
+import { vols } from './math.ts';
 
 const SRC = { key: 'source', title: 'Source', type: 'source' as const, defval: 'close', options: ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4'] };
 const MA_TYPES = ['SMA', 'EMA', 'WMA', 'RMA'];
@@ -313,7 +314,62 @@ export const bollingerBars: Spec = {
   },
 };
 
-export const OSCILLATOR_SPECS: Spec[] = [bollingerBars, 
+
+/** Indicator on indicator (TradingView lets one indicator's output feed another's source):
+ *  a base series (RSI, CCI, ...) with a smoothing, band or regression applied on top. */
+export const indicatorOnIndicator: Spec = {
+  type: 'tt.indicator-on-indicator', title: 'Indicator on Indicator', short: 'Ind on Ind', overlay: false, multi: true,
+  inputs: [
+    { key: 'base', title: 'Base indicator', type: 'string', defval: 'RSI', options: ['RSI', 'CCI', 'Momentum', 'ROC', 'ATR', 'Stdev', 'Volume', 'OBV', 'Price'] },
+    SRC,
+    { key: 'baseLen', title: 'Base length', type: 'int', defval: 14, min: 1, max: 500 },
+    { key: 'apply', title: 'Apply', type: 'string', defval: 'EMA', options: [...MA_TYPES, 'Bollinger Bands', 'Stdev', 'Linear regression'] },
+    { key: 'applyLen', title: 'Apply length', type: 'int', defval: 9, min: 1, max: 500 },
+    { key: 'mult', title: 'Band multiplier', type: 'float', defval: 2, min: 0.1, max: 10, step: 0.1 },
+  ],
+  compute: (b, i) => {
+    const src = source(b, str(i.source, 'close'));
+    const n = num(i.baseLen, 14), m = num(i.applyLen, 9), k = num(i.mult, 2);
+    const kind = str(i.base, 'RSI');
+    let base: Num[];
+    switch (kind) {
+      case 'CCI': base = cci(src, n); break;
+      case 'Momentum': base = src.map((v, j) => (j >= n ? v - src[j - n] : null)); break;
+      case 'ROC': base = roc(src, n); break;
+      case 'ATR': base = atr(b, n); break;
+      case 'Stdev': base = stdev(src, n); break;
+      case 'Volume': base = vols(b); break;
+      case 'OBV': {
+        let acc = 0;
+        base = b.map((x, j) => { if (j > 0) acc += x.close > b[j - 1].close ? (x.volume ?? 0) : x.close < b[j - 1].close ? -(x.volume ?? 0) : 0; return acc; });
+        break;
+      }
+      case 'Price': base = src; break;
+      default: base = rsi(src, n);
+    }
+    const apply = str(i.apply, 'EMA');
+    const plots: NonNullable<ReturnType<Spec['compute']>['plots']> = [{ title: kind, values: base, color: C.purple }];
+    const out: ReturnType<Spec['compute']> = { plots };
+    if (apply === 'Bollinger Bands') {
+      const mid = sma(base, m), sd = stdev(base, m);
+      const up = mid.map((v, j) => (v == null || sd[j] == null ? null : v + k * (sd[j] as number)));
+      const lo = mid.map((v, j) => (v == null || sd[j] == null ? null : v - k * (sd[j] as number)));
+      plots.push({ title: 'Basis', values: mid, color: C.orange }, { title: 'Upper', values: up, color: C.blue }, { title: 'Lower', values: lo, color: C.blue });
+      out.fills = [{ a: 2, b: 3, color: 'rgba(41,98,255,0.08)' }];
+    } else if (apply === 'Stdev') {
+      plots.push({ title: `Stdev(${m})`, values: stdev(base, m), color: C.orange });
+    } else if (apply === 'Linear regression') {
+      plots.push({ title: `LinReg(${m})`, values: linreg(base, m), color: C.orange });
+    } else {
+      plots.push({ title: `${apply}(${m})`, values: ma(apply, base, m), color: C.orange });
+    }
+    if (kind === 'RSI') out.levels = [{ price: 70, style: 'dashed' }, { price: 50, style: 'dotted' }, { price: 30, style: 'dashed' }];
+    if (kind === 'CCI') out.levels = [{ price: 100, style: 'dashed' }, { price: 0, style: 'dotted' }, { price: -100, style: 'dashed' }];
+    return out;
+  },
+};
+
+export const OSCILLATOR_SPECS: Spec[] = [indicatorOnIndicator, bollingerBars, 
   averagePrice, medianPrice, typicalPrice, aroonOscillator, bbTrend, maEmaCross, ma2LineCross, maRibbon,
   priceMomentumOscillator, pringsSpecialK, rciRibbon, rsiDivergence, stochMomentumIndex, volatilityStop, woodiesCci,
   linRegCurve,

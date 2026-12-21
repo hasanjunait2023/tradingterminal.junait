@@ -1,6 +1,6 @@
 # STATUS: Trading Terminal
 
-Updated 2026-12-21 14:15 UTC. Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md`.
+Updated 2026-12-21 14:15 UTC. Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (281 of 296 items present, 9 partial, 6 impossible without paid/closed data).
 
 ## Phase 1: done in this container
 | Area | What works | Verified how |
@@ -24,6 +24,7 @@ Updated 2026-12-21 14:15 UTC. Repo: github.com/hasanjunait2023/tradingterminal.j
 | Workspaces | Chart, Market (Bloomberg-style), Quant, Order flow | browser tests |
 | Rithmic | CME futures order flow through async_rithmic (market data only), settings + Credential Manager password | parsing tests; live login VERIFY-ON-PC |
 | Remote + PWA | gateway on 127.0.0.1 for Tailscale Serve: TOTP sign-in with replay and rate limits, new devices approved on the PC, HttpOnly/SameSite cookies, origin checks, settings/secrets never writable remotely, trading off unless allowed, kill switch always; service worker app shell | 5 pytest + phone-size browser test (login, approve, app loads, order refused) |
+| More parity | seconds (5S) and tick (100T) charts from MT5 tick history, indicator on indicator, crypto derivatives panel (funding, OI, long/short, taker ratio, basis), liquidations on the heatmap, TPO market profile | 85 pytest + 28 unit tests + browser tests |
 | PC tools | `tt_engine.verify` (read-only checks), `tt_engine.bench` (demo-only latency), agent runbook for any coding agent (AGENTS.md, docs/PC_SETUP_AGENT.md) | pytest + simulator runs |
 
 ## Measured here (simulator, headless Chrome with software GL)

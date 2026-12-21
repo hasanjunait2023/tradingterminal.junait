@@ -193,3 +193,17 @@ test('technical rating is +1 on a steady uptrend', () => {
   const r = technicalRating(b);
   close(r.ma[299], 1);
 });
+
+test('indicator on indicator: EMA of RSI and Bollinger Bands on RSI', async () => {
+  const { indicatorOnIndicator } = await import('../src/plugins/indicators/oscillators.ts');
+  const { rsi, ema, sma, stdev } = await import('../src/plugins/indicators/math.ts');
+  const bars = Array.from({ length: 200 }, (_, i) => { const c = 100 + Math.sin(i / 7) * 5 + i * 0.05; return { time: i * 60000, open: c, high: c + 1, low: c - 1, close: c, volume: 100 + i }; });
+  const closes = bars.map((b) => b.close);
+  const out = indicatorOnIndicator.compute(bars, { base: 'RSI', source: 'close', baseLen: 14, apply: 'EMA', applyLen: 9, mult: 2 }, { series: {}, timeframe: '1' });
+  const want = ema(rsi(closes, 14), 9);
+  assert.equal(out.plots![1].values[150], want[150]);
+  const bb = indicatorOnIndicator.compute(bars, { base: 'RSI', source: 'close', baseLen: 14, apply: 'Bollinger Bands', applyLen: 20, mult: 2 }, { series: {}, timeframe: '1' });
+  const mid = sma(rsi(closes, 14), 20)[150] as number, sd = stdev(rsi(closes, 14), 20)[150] as number;
+  assert.ok(Math.abs((bb.plots![2].values[150] as number) - (mid + 2 * sd)) < 1e-9);
+  assert.equal(bb.fills?.length, 1);
+});
