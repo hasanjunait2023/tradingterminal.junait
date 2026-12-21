@@ -1,0 +1,319 @@
+"""Local API for the desktop UI: REST + one WebSocket event stream.
+
+Binds to 127.0.0.1 only, and every call needs the random token created at start-up (the
+Electron app reads it from the engine's first stdout line). Without the token nothing can
+place an order, even from this PC.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets as pysecrets
+import uuid
+from contextlib import asynccontextmanager
+from typing import Any, Optional
+
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from . import journal, secrets
+from .ai.agent import Agent, BudgetExceeded
+from .ai.providers import ProviderError
+from .config import Settings, save_settings
+from .db import now_ms
+from .engine import Engine
+from .models import AccountConfig, OrderRequest, OrderSource, RiskProfile
+
+
+class ModifyBody(BaseModel):
+    sl: Optional[float] = None
+    tp: Optional[float] = None
+
+
+class CloseBody(BaseModel):
+    volume: Optional[float] = None
+
+
+class KillBody(BaseModel):
+    on: bool
+    close_positions: bool = False
+
+
+class WatchBody(BaseModel):
+    account_id: str
+    symbol: str
+    on: bool = True
+
+
+class GroupBody(BaseModel):
+    group: str
+    order: OrderRequest
+
+
+class SecretBody(BaseModel):
+    ref: str
+    value: str
+
+
+class ChatBody(BaseModel):
+    text: str
+    provider_id: Optional[str] = None
+    account_id: Optional[str] = None
+    session_id: Optional[str] = None
+    image_b64: Optional[str] = None
+    chart: dict[str, Any] = {}
+
+
+# Electron loads file:// (Origin "null"); the Vite dev server runs on 5173. Any other web page is refused.
+ALLOWED_ORIGINS = ["null", "file://", "http://localhost:5173", "http://127.0.0.1:5173"]
+
+
+def create_app(engine: Engine, token: str, settings_file: Any = None, start_engine: bool = True) -> FastAPI:
+    ui_waiters: dict[str, asyncio.Future] = {}
+    agents: dict[str, Agent] = {}
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if start_engine:
+            await engine.start()
+        yield
+        if start_engine:
+            await engine.stop()
+
+    app = FastAPI(title="Trading Terminal engine", lifespan=lifespan)
+    app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS,
+                       allow_methods=["*"], allow_headers=["*"])
+
+    def auth(x_tt_token: str = Header(default="")) -> None:
+        if not pysecrets.compare_digest(x_tt_token, token):
+            raise HTTPException(401, "bad token")
+
+    A = [Depends(auth)]
+
+    async def ui_call(method: str, params: dict[str, Any], timeout: float) -> Any:
+        rid = uuid.uuid4().hex
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        ui_waiters[rid] = fut
+        engine.emit({"type": "ui_request", "id": rid, "method": method, "params": params})
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            return {"error": f"the chart window did not answer {method} in {timeout:g}s"}
+        finally:
+            ui_waiters.pop(rid, None)
+
+    @app.get("/health")
+    async def health():
+        return {"ok": True, "time_ms": now_ms()}
+
+    @app.get("/accounts", dependencies=A)
+    async def accounts():
+        return [engine.account_view(rt) for rt in engine.accounts.values()]
+
+    @app.get("/accounts/{account_id}/positions", dependencies=A)
+    async def positions(account_id: str):
+        rt = await engine.refresh(account_id)
+        return {"positions": [p.model_dump() for p in rt.positions], "pendings": [o.model_dump() for o in rt.pendings]}
+
+    @app.post("/orders/preview", dependencies=A)
+    async def preview(req: OrderRequest):
+        return (await engine.preview(req)).model_dump()
+
+    @app.post("/orders", dependencies=A)
+    async def place(req: OrderRequest):
+        if req.source is OrderSource.AI_PROPOSAL:
+            raise HTTPException(400, "AI orders go through /proposals/{id}/accept")
+        return await engine.place(req)
+
+    @app.post("/orders/group", dependencies=A)
+    async def place_group(body: GroupBody):
+        if body.order.source is OrderSource.AI_PROPOSAL:
+            raise HTTPException(400, "AI orders go through /proposals/{id}/accept")
+        try:
+            return await engine.place_group(body.group, body.order)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/positions/{account_id}/{ticket}/modify", dependencies=A)
+    async def modify(account_id: str, ticket: int, body: ModifyBody):
+        # a field left out of the body keeps its current value; an explicit null removes it
+        sl = body.sl if "sl" in body.model_fields_set else "keep"
+        tp = body.tp if "tp" in body.model_fields_set else "keep"
+        return await engine.modify(account_id, ticket, sl, tp)
+
+    @app.post("/positions/{account_id}/{ticket}/close", dependencies=A)
+    async def close(account_id: str, ticket: int, body: CloseBody = Body(default=CloseBody())):
+        return await engine.close(account_id, ticket, body.volume)
+
+    @app.post("/orders/{account_id}/{ticket}/cancel", dependencies=A)
+    async def cancel(account_id: str, ticket: int):
+        return await engine.cancel(account_id, ticket)
+
+    @app.post("/accounts/{account_id}/close_all", dependencies=A)
+    async def close_all(account_id: str):
+        return await engine.close_all(account_id)
+
+    @app.post("/accounts/{account_id}/kill", dependencies=A)
+    async def kill(account_id: str, body: KillBody):
+        return await engine.set_kill_switch(account_id, body.on, body.close_positions)
+
+    @app.get("/symbols/{account_id}", dependencies=A)
+    async def symbols(account_id: str):
+        return await engine.symbols(account_id)
+
+    @app.get("/bars", dependencies=A)
+    async def bars(account_id: str, symbol: str, timeframe: str = "60", from_ms: Optional[int] = Query(None, alias="from"),
+                   to_ms: Optional[int] = Query(None, alias="to"), limit: int = 1000):
+        return await engine.bars(account_id, symbol, timeframe, from_ms, to_ms, min(limit, 5000))
+
+    @app.post("/watch", dependencies=A)
+    async def watch(body: WatchBody):
+        engine.watch_symbol(body.account_id, body.symbol, body.on)
+        return {"ok": True}
+
+    # ----- journal ---------------------------------------------------------------------
+    @app.get("/journal/trades", dependencies=A)
+    async def trades(account_id: Optional[str] = None, limit: int = 500):
+        rows = journal.list_trades(engine.store, account_id, limit)
+        return {"trades": rows, "stats": journal.stats(rows)}
+
+    @app.put("/journal/{account_id}/{position_id}", dependencies=A)
+    async def journal_entry(account_id: str, position_id: int, fields: dict[str, Any]):
+        journal.upsert_entry(engine.store, account_id, position_id, fields)
+        return {"ok": True}
+
+    @app.post("/journal/sync", dependencies=A)
+    async def journal_sync():
+        return {aid: await engine.sync_deals(aid) for aid, rt in engine.accounts.items() if rt.status == "connected"}
+
+    # ----- AI proposals: the only way an AI idea becomes an order is this click ------------
+    @app.get("/proposals", dependencies=A)
+    async def proposals(status: str = "shown"):
+        return [dict(r, body=json.loads(r["body"])) for r in
+                engine.store.query("SELECT * FROM proposals WHERE status=? ORDER BY created_ms DESC LIMIT 50", (status,))]
+
+    @app.post("/proposals/{pid}/accept", dependencies=A)
+    async def accept(pid: str):
+        row = engine.store.one("SELECT * FROM proposals WHERE id=?", (pid,))
+        if not row:
+            raise HTTPException(404, "no such proposal")
+        if row["status"] not in ("shown",):
+            raise HTTPException(409, f"proposal is {row['status']}")
+        if now_ms() - row["created_ms"] > 30 * 60_000:
+            engine.store.execute("UPDATE proposals SET status='expired' WHERE id=?", (pid,))
+            raise HTTPException(409, "proposal is older than 30 minutes; ask for a fresh one")
+        b = json.loads(row["body"])
+        req = OrderRequest(client_order_id=f"ai-{pid}", account_id=b["account_id"], symbol=b["symbol"], side=b["side"],
+                           type=b["order_type"], price=b.get("entry") if b["order_type"] != "market" else None,
+                           sl=b.get("sl"), tp=b.get("tp"), risk_pct=b.get("risk_pct"), source="ai_proposal",
+                           proposal_id=pid, comment="ai proposal")
+        res = await engine.place(req)
+        status = "accepted" if (res.get("ok") or res.get("duplicate")) else "failed"
+        engine.store.execute("UPDATE proposals SET status=?, decided_ms=?, client_order_id=? WHERE id=?",
+                             (status, now_ms(), req.client_order_id, pid))
+        return res
+
+    @app.post("/proposals/{pid}/reject", dependencies=A)
+    async def reject(pid: str):
+        engine.store.execute("UPDATE proposals SET status='rejected', decided_ms=? WHERE id=? AND status='shown'",
+                             (now_ms(), pid))
+        return {"ok": True}
+
+    # ----- AI chat (NDJSON stream) ----------------------------------------------------------
+    @app.post("/ai/chat", dependencies=A)
+    async def ai_chat(body: ChatBody):
+        cfg = engine.settings.ai
+        agent = agents.get(body.session_id or "")
+        if agent is None:
+            pid = body.provider_id or cfg.default_provider
+            pcfg = next((p for p in cfg.providers if p.id == pid), None)
+            if pcfg is None:
+                raise HTTPException(400, f"no AI provider {pid}")
+            agent = Agent(engine, cfg, pcfg, ui_call=ui_call, account_id=body.account_id or "", chart=body.chart)
+            agents[agent.session_id] = agent
+        else:
+            agent.tools.chart.update(body.chart)
+
+        async def stream():
+            try:
+                async for ev in agent.ask(body.text, body.image_b64):
+                    yield json.dumps({**ev, "session_id": agent.session_id}, default=str) + "\n"
+            except (ProviderError, BudgetExceeded) as e:
+                yield json.dumps({"type": "error", "message": str(e), "session_id": agent.session_id}) + "\n"
+
+        return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+    @app.post("/ui/response/{rid}", dependencies=A)
+    async def ui_response(rid: str, result: Any = Body(default=None)):
+        fut = ui_waiters.get(rid)
+        if fut and not fut.done():
+            fut.set_result(result)
+        return {"ok": True}
+
+    # ----- settings & secrets (secrets are write-only) ------------------------------------------
+    @app.get("/settings", dependencies=A)
+    async def get_settings():
+        s = engine.settings.model_dump()
+        for p in s["ai"]["providers"]:
+            p["has_key"] = secrets.has_secret(p["key_ref"]) if p["key_ref"] else None
+        for a in s["accounts"]:
+            a["has_password"] = secrets.has_secret(a["credential_ref"]) if a["credential_ref"] else None
+        return s
+
+    @app.put("/settings/accounts", dependencies=A)
+    async def put_account(acc: AccountConfig):
+        ceiling: RiskProfile = engine.settings.risk_ceiling
+        if not acc.risk.is_not_looser_than(ceiling):
+            raise HTTPException(400, "risk settings above the ceiling in settings.json can only be changed in that file")
+        accs = [a for a in engine.settings.accounts if a.id != acc.id] + [acc]
+        engine.settings.accounts = accs
+        if settings_file is not None:
+            save_settings(engine.settings, settings_file)
+        return {"ok": True, "note": "restart the engine to connect a new or changed account"}
+
+    @app.post("/secrets", dependencies=A)
+    async def put_secret(body: SecretBody):
+        secrets.set_secret(body.ref, body.value)
+        return {"ok": True}
+
+    @app.get("/secrets/{ref}", dependencies=A)
+    async def has_secret(ref: str):
+        return {"exists": secrets.has_secret(ref)}
+
+    # ----- event stream ------------------------------------------------------------------------
+    @app.websocket("/ws")
+    async def ws(socket: WebSocket, token_q: str = Query("", alias="token")):
+        origin = socket.headers.get("origin", "null")
+        if not pysecrets.compare_digest(token_q, token) or origin not in ALLOWED_ORIGINS:
+            await socket.close(code=4401)
+            return
+        await socket.accept()
+        q = engine.subscribe_events()
+        watched: list[tuple[str, str]] = []
+
+        async def reader():
+            while True:
+                msg = json.loads(await socket.receive_text())
+                if msg.get("type") == "watch":
+                    engine.watch_symbol(msg["account_id"], msg["symbol"], msg.get("on", True))
+                    key = (msg["account_id"], msg["symbol"])
+                    watched.append(key) if msg.get("on", True) else (watched.remove(key) if key in watched else None)
+
+        rtask = asyncio.create_task(reader())
+        try:
+            for rt in engine.accounts.values():
+                engine._emit_account(rt)
+            while True:
+                ev = await q.get()
+                await socket.send_text(json.dumps(ev, default=str))
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            rtask.cancel()
+            engine.unsubscribe_events(q)
+            for acc, sym in watched:
+                engine.watch_symbol(acc, sym, False)
+
+    return app

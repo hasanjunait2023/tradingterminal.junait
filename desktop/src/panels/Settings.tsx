@@ -1,0 +1,81 @@
+import { useEffect, useState } from 'react';
+import { api } from '../lib/api';
+import { toast } from '../lib/store';
+
+// Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
+// the engine (/secrets is write-only); they are never stored in settings.json or shown again.
+export function Settings({ onClose }: { onClose: () => void }) {
+  const [s, setS] = useState<any>(null);
+  const [form, setForm] = useState({ id: '', name: '', kind: 'demo', platform: 'mt5', broker: 'Exness', server: '', login: '', terminal_path: '', color: '#4c8dff', password: '', symbol_map: '' });
+  const [keyFor, setKeyFor] = useState('');
+  const [keyVal, setKeyVal] = useState('');
+
+  const load = () => api('/settings').then(setS).catch((e) => toast(e.message, 'bad'));
+  useEffect(() => { load(); }, []);
+
+  async function saveAccount() {
+    const id = form.id.trim() || form.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    if (!id || !form.login || !form.server || !form.terminal_path) { toast('Name, login, server and terminal path are required', 'bad'); return; }
+    const ref = `mt5:${id}`;
+    try {
+      if (form.password) await api('/secrets', { json: { ref, value: form.password } });
+      const symbol_map: Record<string, string> = {};
+      for (const pair of form.symbol_map.split(',').map((x) => x.trim()).filter(Boolean)) {
+        const [canon, broker] = pair.split('=').map((x) => x.trim());
+        if (canon && broker) symbol_map[canon.toUpperCase()] = broker;
+      }
+      await api('/settings/accounts', { method: 'PUT', json: {
+        id, name: form.name || id, kind: form.kind, platform: 'mt5', broker: form.broker, server: form.server,
+        login: Number(form.login), terminal_path: form.terminal_path, color: form.color, credential_ref: ref, symbol_map,
+      } });
+      setForm({ ...form, password: '' });
+      toast('Account saved. Restart the app to connect it.', 'good');
+      load();
+    } catch (e: any) { toast(e.message, 'bad'); }
+  }
+
+  async function saveKey() {
+    const p = s?.ai.providers.find((x: any) => x.id === keyFor);
+    if (!p?.key_ref || !keyVal) return;
+    try { await api('/secrets', { json: { ref: p.key_ref, value: keyVal } }); setKeyVal(''); toast(`Key saved for ${p.label}`, 'good'); load(); }
+    catch (e: any) { toast(e.message, 'bad'); }
+  }
+
+  const f = (k: keyof typeof form) => ({ value: form[k], onChange: (e: any) => setForm({ ...form, [k]: e.target.value }) });
+  return (
+    <div className="modal" onClick={onClose}>
+      <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+        <h3>Accounts</h3>
+        <table><tbody>
+          {s?.accounts.map((a: any) => (
+            <tr key={a.id}><td style={{ color: a.color }}>{a.name}</td><td>{a.kind}</td><td>{a.platform}</td><td>{a.login || ''}</td><td>{a.server}</td>
+              <td>{a.platform === 'mt5' ? (a.has_password ? 'password saved' : 'no password') : ''}</td></tr>
+          ))}
+        </tbody></table>
+        <h4>Add or update an MT5 account (Exness or prop firm)</h4>
+        <div className="form-grid">
+          <label>Name<input {...f('name')} placeholder="Exness Pro 1" /></label>
+          <label>Type<select {...f('kind')}><option value="demo">demo</option><option value="live">live</option><option value="prop">prop</option></select></label>
+          <label>Broker / firm<input {...f('broker')} /></label>
+          <label>Server<input {...f('server')} placeholder="Exness-MT5Real8" /></label>
+          <label>Login<input {...f('login')} inputMode="numeric" /></label>
+          <label>Password<input type="password" autoComplete="new-password" {...f('password')} placeholder="kept in Windows Credential Manager" /></label>
+          <label className="span2">Portable terminal path<input {...f('terminal_path')} placeholder="C:\MT5\exness-1\terminal64.exe" /></label>
+          <label className="span2">Symbol map (chart=broker)<input {...f('symbol_map')} placeholder="XAUUSD=XAUUSDm, EURUSD=EURUSDm" /></label>
+          <label>Color<input type="color" {...f('color')} /></label>
+        </div>
+        <div className="modal-actions"><button className="primary" onClick={saveAccount}>Save account</button></div>
+        <h4>AI provider keys</h4>
+        <div className="form-grid">
+          <label>Provider<select value={keyFor} onChange={(e) => setKeyFor(e.target.value)}>
+            <option value="">choose…</option>
+            {s?.ai.providers.filter((p: any) => p.key_ref).map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.has_key ? ' (key saved)' : ''}</option>)}
+          </select></label>
+          <label>API key<input type="password" autoComplete="off" value={keyVal} onChange={(e) => setKeyVal(e.target.value)} /></label>
+        </div>
+        <div className="muted">Base URL and model of each provider (OpenAI, OpenRouter, Ollama, your proxy, Claude CLI) are in settings.json in the data folder.</div>
+        <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button><button onClick={onClose}>Close</button></div>
+      </div>
+    </div>
+  );
+}

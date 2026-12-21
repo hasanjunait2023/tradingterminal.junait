@@ -1,0 +1,116 @@
+// Engine client: REST with the per-start token, plus one WebSocket event stream with reconnect.
+export interface EngineInfo { port: number; token: string; data_dir?: string; error?: string }
+
+declare global {
+  interface Window {
+    tt?: {
+      engine: () => Promise<EngineInfo | null>;
+      newWindow: (opts?: { workspace?: string; display?: number; fullscreen?: boolean }) => Promise<boolean>;
+      displays: () => Promise<{ index: number; label: string }[]>;
+      onEngineExit: (cb: (info: { code: number; err: string }) => void) => void;
+    };
+  }
+}
+
+export type EngineEvent = { type: string; [k: string]: any };
+
+let info: EngineInfo | null = null;
+const listeners = new Set<(e: EngineEvent) => void>();
+let socket: WebSocket | null = null;
+const watched = new Map<string, number>();
+
+export async function connectEngine(): Promise<EngineInfo> {
+  if (info) return info;
+  if (window.tt) {
+    const got = await window.tt.engine();
+    if (!got || got.error) throw new Error(got?.error || 'engine is not running');
+    info = got;
+  } else {
+    // browser dev mode: http://localhost:5173/?port=8765&token=dev
+    const q = new URLSearchParams(location.search);
+    info = { port: Number(q.get('port') || 8765), token: q.get('token') || 'dev' };
+  }
+  openSocket();
+  return info;
+}
+
+function base() {
+  if (!info) throw new Error('engine not connected');
+  return `http://127.0.0.1:${info.port}`;
+}
+
+export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const { json, ...rest } = init;
+  const res = await fetch(base() + path, {
+    ...rest,
+    method: rest.method || (json !== undefined ? 'POST' : 'GET'),
+    headers: { 'X-TT-Token': info!.token, ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(rest.headers || {}) },
+    body: json !== undefined ? JSON.stringify(json) : rest.body,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new Error(data?.detail ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : `HTTP ${res.status}`);
+  return data as T;
+}
+
+export async function* apiStream(path: string, json: unknown): AsyncGenerator<EngineEvent> {
+  const res = await fetch(base() + path, {
+    method: 'POST', headers: { 'X-TT-Token': info!.token, 'Content-Type': 'application/json' }, body: JSON.stringify(json),
+  });
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line) yield JSON.parse(line);
+    }
+  }
+}
+
+function openSocket() {
+  if (!info) return;
+  socket = new WebSocket(`ws://127.0.0.1:${info.port}/ws?token=${encodeURIComponent(info.token)}`);
+  socket.onopen = () => {
+    for (const key of watched.keys()) {
+      const [account_id, symbol] = key.split('|');
+      socket?.send(JSON.stringify({ type: 'watch', account_id, symbol, on: true }));
+    }
+    emitLocal({ type: 'engine_connected' });
+  };
+  socket.onmessage = (m) => emitLocal(JSON.parse(m.data));
+  socket.onclose = () => {
+    emitLocal({ type: 'engine_disconnected' });
+    setTimeout(openSocket, 1000);
+  };
+}
+
+function emitLocal(e: EngineEvent) {
+  for (const l of listeners) {
+    try { l(e); } catch (err) { console.error(err); }
+  }
+}
+
+export function onEvent(cb: (e: EngineEvent) => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
+export function watch(account_id: string, symbol: string, on = true) {
+  const key = `${account_id}|${symbol}`;
+  const n = (watched.get(key) || 0) + (on ? 1 : -1);
+  if (n <= 0) watched.delete(key); else watched.set(key, n);
+  if (socket?.readyState === WebSocket.OPEN && (on ? n === 1 : n <= 0)) {
+    socket.send(JSON.stringify({ type: 'watch', account_id, symbol, on }));
+  }
+}
+
+export function newOrderId(prefix = 'ui') {
+  return `${prefix}-${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+}

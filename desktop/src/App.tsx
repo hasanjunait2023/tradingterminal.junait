@@ -1,0 +1,124 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react';
+import 'dockview-react/dist/styles/dockview.css';
+import { TopBar } from './panels/TopBar';
+import { ChartPanel } from './panels/ChartPanel';
+import { OrderTicket } from './panels/OrderTicket';
+import { Positions } from './panels/Positions';
+import { Journal } from './panels/Journal';
+import { AIChat } from './panels/AIChat';
+import { Watchlist } from './panels/Watchlist';
+import { CommandBar } from './panels/CommandBar';
+import { useApp } from './lib/store';
+
+const components: Record<string, React.FC<IDockviewPanelProps>> = {
+  chart: () => <ChartPanel />,
+  grid4: () => <ChartPanel layout="4" />,
+  ticket: () => <OrderTicket />,
+  positions: () => <Positions />,
+  journal: () => <Journal />,
+  ai: () => <AIChat />,
+  watchlist: () => <Watchlist />,
+  calendar: () => <Placeholder what="Economic calendar (free ForexFactory feed): next phase" />,
+  news: () => <Placeholder what="News (free RSS, central banks): next phase" />,
+  backtest: () => <Placeholder what="Strategy tester (PineTS + engine backtester): next phase" />,
+};
+
+function Placeholder({ what }: { what: string }) {
+  return <div className="placeholder">{what}</div>;
+}
+
+// Preset layouts. The user's own arrangement of each workspace is saved and restored.
+function preset(api: DockviewApi, ws: string) {
+  api.clear();
+  if (ws === 'market') {
+    api.addPanel({ id: 'grid4', component: 'grid4', title: 'Charts' });
+    api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'grid4', direction: 'left' }, initialWidth: 300 });
+    api.addPanel({ id: 'calendar', component: 'calendar', title: 'Calendar', position: { referencePanel: 'grid4', direction: 'below' }, initialHeight: 240 });
+    api.addPanel({ id: 'news', component: 'news', title: 'News', position: { referencePanel: 'calendar', direction: 'within' } });
+    return;
+  }
+  if (ws === 'quant') {
+    api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester' });
+    api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'backtest', direction: 'right' } });
+    api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'backtest', direction: 'below' }, initialHeight: 260 });
+    api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 360 });
+    return;
+  }
+  api.addPanel({ id: 'chart', component: 'chart', title: 'Chart' });
+  api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 300 });
+  api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'ticket', direction: 'within' } });
+  api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' } });
+  api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 220 });
+  api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' } });
+  api.getPanel('ticket')?.api.setActive();
+  api.getPanel('positions')?.api.setActive();
+}
+
+export function App() {
+  const [workspace, setWorkspace] = useState(() => new URLSearchParams(location.search).get('workspace') || localStorage.getItem('tt.ws') || 'chart');
+  const apiRef = useRef<DockviewApi | null>(null);
+  const toasts = useApp((s) => s.toasts);
+  const narrow = useNarrow();
+
+  const load = useCallback((ws: string) => {
+    const api = apiRef.current;
+    if (!api) return;
+    const saved = localStorage.getItem(`tt.layout.${ws}`);
+    try {
+      if (saved) api.fromJSON(JSON.parse(saved)); else preset(api, ws);
+    } catch { preset(api, ws); }
+  }, []);
+
+  const onReady = (e: DockviewReadyEvent) => {
+    apiRef.current = e.api;
+    load(workspace);
+    e.api.onDidLayoutChange(() => localStorage.setItem(`tt.layout.${workspaceRef.current}`, JSON.stringify(e.api.toJSON())));
+  };
+  const workspaceRef = useRef(workspace);
+  useEffect(() => { workspaceRef.current = workspace; localStorage.setItem('tt.ws', workspace); }, [workspace]);
+
+  const switchWs = (w: string) => { if (w !== workspace) { setWorkspace(w); queueMicrotask(() => load(w)); } };
+  const resetLayout = () => { localStorage.removeItem(`tt.layout.${workspace}`); if (apiRef.current) preset(apiRef.current, workspace); };
+
+  return (
+    <div className={`app ${narrow ? 'narrow' : ''}`}>
+      <TopBar workspace={workspace} onWorkspace={switchWs} />
+      {narrow ? <MobileView /> : (
+        <div className="dock">
+          <DockviewReact className="dockview-theme-abyss" components={components} onReady={onReady} />
+        </div>
+      )}
+      <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
+      <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}</div>
+      <a className="vela-mark" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
+    </div>
+  );
+}
+
+// Phone / small screen: one panel at a time with a bottom tab bar (the PWA layout).
+function MobileView() {
+  const [tab, setTab] = useState('chart');
+  const tabs: [string, string, React.ReactNode][] = [
+    ['chart', 'Chart', <ChartPanel />], ['ticket', 'Order', <OrderTicket />], ['positions', 'Positions', <Positions />],
+    ['ai', 'AI', <AIChat />], ['journal', 'Journal', <Journal />],
+  ];
+  return (
+    <div className="mobile">
+      <div className="mobile-body">{tabs.find((t) => t[0] === tab)![2]}</div>
+      <nav className="mobile-tabs">{tabs.map(([id, label]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>)}</nav>
+    </div>
+  );
+}
+
+function useNarrow() {
+  const q = '(max-width: 820px)';
+  const [n, setN] = useState(() => matchMedia(q).matches);
+  useEffect(() => {
+    const m = matchMedia(q);
+    const f = () => setN(m.matches);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
+  return n;
+}

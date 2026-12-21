@@ -1,0 +1,27 @@
+import { chromium } from 'playwright';
+const exe = process.env.CHROME_PATH; // optional: a local Chrome; empty = Playwright's own
+const browser = await chromium.launch({ executablePath: exe, args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
+const page = await browser.newPage({ viewport: { width: 1600, height: 950 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('dialog', (d) => d.accept());
+await page.goto('http://localhost:5173/?port=8765&token=dev');
+await page.waitForSelector('canvas', { timeout: 30000 });
+await page.waitForTimeout(2000);
+console.error(await page.$$eval('[class*=tab]', (t) => t.slice(0,12).map((x) => x.className + '=' + x.textContent.slice(0,20))));
+await page.getByText('AI', { exact: true }).first().click();
+await page.selectOption('.ai select', 'custom');
+await page.fill('.ai-input textarea', 'gold দেখো');
+await page.click('.ai-input button');
+await page.waitForSelector('.proposal', { timeout: 20000 });
+const log = await page.$$eval('.ai-log .msg', (m) => m.map((x) => x.textContent));
+const card = await page.$eval('.proposal', (el) => el.textContent);
+const drawings = await page.evaluate(() => document.querySelectorAll('canvas').length);
+await page.screenshot({ path: '/tmp/ui_ai.png' });
+const before = await (await fetch('http://127.0.0.1:8765/accounts/paper/positions', { headers: { 'X-TT-Token': 'dev' } })).json();
+await page.click('.proposal button.primary');
+await page.waitForTimeout(2000);
+const after = await (await fetch('http://127.0.0.1:8765/accounts/paper/positions', { headers: { 'X-TT-Token': 'dev' } })).json();
+console.log(JSON.stringify({ log, card, positionsBefore: before.positions.length, positionsAfter: after.positions.length, errors }, null, 1));
+await browser.close();

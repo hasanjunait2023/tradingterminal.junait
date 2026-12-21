@@ -1,0 +1,236 @@
+"""Core data types shared by the engine, brokers, risk engine and API."""
+from __future__ import annotations
+
+from enum import Enum
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class Side(str, Enum):
+    BUY = "buy"
+    SELL = "sell"
+
+    @property
+    def sign(self) -> int:
+        return 1 if self is Side.BUY else -1
+
+
+class OrderType(str, Enum):
+    MARKET = "market"
+    LIMIT = "limit"
+    STOP = "stop"
+    STOP_LIMIT = "stop_limit"
+
+
+class OrderSource(str, Enum):
+    MANUAL = "manual"
+    AI_PROPOSAL = "ai_proposal"
+    ALGO = "algo"
+
+
+AccountKind = Literal["live", "demo", "prop"]
+Platform = Literal["mt5", "sim", "rithmic", "ctrader"]
+
+
+class Instrument(BaseModel):
+    """Contract facts needed to size and price an order (MT5 symbol_info equivalents)."""
+
+    broker_symbol: str
+    canonical: str
+    digits: int = 5
+    tick_size: float = Field(gt=0)
+    tick_value: float = Field(gt=0, description="P/L in account currency per 1 tick per 1 lot (loss side)")
+    contract_size: float = 1.0
+    min_lot: float = 0.01
+    lot_step: float = 0.01
+    max_lot: float = 100.0
+    stops_level_points: int = 0  # minimum SL/TP distance in points (MT5 trade_stops_level)
+
+    @property
+    def point(self) -> float:
+        return 10 ** (-self.digits)
+
+
+class Tick(BaseModel):
+    symbol: str
+    bid: float
+    ask: float
+    time_ms: int
+
+    @property
+    def spread(self) -> float:
+        return self.ask - self.bid
+
+
+class Position(BaseModel):
+    ticket: int
+    symbol: str
+    side: Side
+    volume: float
+    open_price: float
+    sl: Optional[float] = None
+    tp: Optional[float] = None
+    profit: float = 0.0  # floating P/L in account currency incl. swap
+    open_time_ms: int = 0
+    magic: int = 0
+    comment: str = ""
+
+
+class PendingOrder(BaseModel):
+    ticket: int
+    symbol: str
+    side: Side
+    type: OrderType
+    volume: float
+    price: float
+    stop_limit_price: Optional[float] = None
+    sl: Optional[float] = None
+    tp: Optional[float] = None
+    time_ms: int = 0
+    comment: str = ""
+
+
+class Deal(BaseModel):
+    """A broker deal (fill). Broker history is the source of truth for the journal."""
+
+    deal_id: int
+    position_id: int
+    order_ticket: int
+    symbol: str
+    side: Side
+    entry: Literal["in", "out", "inout"]
+    volume: float
+    price: float
+    time_ms: int
+    commission: float = 0.0
+    swap: float = 0.0
+    profit: float = 0.0
+    comment: str = ""
+
+
+class AccountInfo(BaseModel):
+    login: int = 0
+    server: str = ""
+    currency: str = "USD"
+    balance: float
+    equity: float
+    margin: float = 0.0
+    margin_free: float = 0.0
+    leverage: int = 0
+
+
+class RiskProfile(BaseModel):
+    """Junait's rules as defaults: 1%/trade, 5% daily, 20% max drawdown."""
+
+    risk_per_trade_pct: float = Field(1.0, gt=0, le=100)
+    daily_loss_pct: float = Field(5.0, gt=0, le=100)
+    max_dd_pct: float = Field(20.0, gt=0, le=100)
+    max_open_risk_pct: float = Field(3.0, gt=0, le=100)
+    require_sl: bool = True
+    warn_at_fraction: float = Field(0.8, gt=0, le=1)
+    close_positions_on_daily_limit: bool = False
+
+    def is_not_looser_than(self, ceiling: "RiskProfile") -> bool:
+        return (
+            self.risk_per_trade_pct <= ceiling.risk_per_trade_pct
+            and self.daily_loss_pct <= ceiling.daily_loss_pct
+            and self.max_dd_pct <= ceiling.max_dd_pct
+            and self.max_open_risk_pct <= ceiling.max_open_risk_pct
+            and (self.require_sl or not ceiling.require_sl)
+        )
+
+
+class PropRules(BaseModel):
+    firm: str = ""
+    phase: str = ""
+    daily_loss_pct: Optional[float] = Field(None, gt=0, le=100)
+    daily_loss_basis: Literal["balance", "equity", "max_of_both"] = "max_of_both"
+    max_loss_pct: Optional[float] = Field(None, gt=0, le=100)
+    max_loss_type: Literal["static", "trailing"] = "static"
+    initial_balance: Optional[float] = None
+    profit_target_pct: Optional[float] = None
+    min_trading_days: Optional[int] = None
+    news_lock_minutes: int = 0
+    allow_group_orders: bool = False
+    buffer_fraction: float = Field(0.8, gt=0, le=1, description="block at this share of the firm limit")
+
+
+class AccountConfig(BaseModel):
+    id: str
+    name: str
+    color: str = "#4c8dff"
+    platform: Platform = "mt5"
+    kind: AccountKind = "demo"
+    broker: str = ""
+    server: str = ""
+    login: int = 0
+    terminal_path: str = ""  # portable MT5 terminal64.exe for this account
+    credential_ref: str = ""  # key in the OS credential store, never the password itself
+    day_reset_utc_hour: int = Field(0, ge=0, le=23)  # Exness server day = UTC 00:00
+    symbol_map: dict[str, str] = Field(default_factory=dict)  # canonical -> broker symbol
+    risk: RiskProfile = Field(default_factory=RiskProfile)
+    prop: Optional[PropRules] = None
+    enabled: bool = True
+
+
+class OrderRequest(BaseModel):
+    client_order_id: str = Field(min_length=8, max_length=64)
+    account_id: str
+    symbol: str  # canonical (XAUUSD); mapped to broker symbol per account
+    side: Side
+    type: OrderType = OrderType.MARKET
+    volume: Optional[float] = Field(None, gt=0)
+    risk_pct: Optional[float] = Field(None, gt=0, le=100)
+    max_volume: Optional[float] = Field(None, gt=0, description="with risk_pct: never size above the lot the trader saw")
+    price: Optional[float] = None  # required for pending orders
+    stop_limit_price: Optional[float] = None
+    sl: Optional[float] = None
+    tp: Optional[float] = None
+    deviation_points: int = 20
+    comment: str = ""
+    source: OrderSource = OrderSource.MANUAL
+    proposal_id: Optional[str] = None
+    t_ui_ms: Optional[int] = None
+
+    @field_validator("symbol")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        return v.strip()
+
+    @model_validator(mode="after")
+    def _check(self) -> "OrderRequest":
+        if self.volume is None and self.risk_pct is None:
+            raise ValueError("give volume or risk_pct")
+        if self.type is not OrderType.MARKET and self.price is None:
+            raise ValueError("pending orders need a price")
+        if self.type is OrderType.STOP_LIMIT and self.stop_limit_price is None:
+            raise ValueError("stop-limit needs stop_limit_price")
+        if self.source is OrderSource.AI_PROPOSAL and not self.proposal_id:
+            raise ValueError("an AI order must come from an accepted proposal")
+        return self
+
+
+class OrderResult(BaseModel):
+    ok: bool
+    retcode: int = 0
+    message: str = ""
+    order_ticket: Optional[int] = None
+    deal_id: Optional[int] = None
+    position_ticket: Optional[int] = None
+    fill_price: Optional[float] = None
+    volume: Optional[float] = None
+    t_engine_ms: Optional[int] = None
+    t_broker_ack_ms: Optional[int] = None
+
+
+class RiskDecision(BaseModel):
+    allowed: bool
+    volume: float = 0.0
+    entry_price: Optional[float] = None
+    risk_money: float = 0.0
+    risk_pct: float = 0.0
+    reward_risk: Optional[float] = None
+    reasons: list[str] = Field(default_factory=list)  # why blocked
+    warnings: list[str] = Field(default_factory=list)
+    limits: dict[str, float] = Field(default_factory=dict)  # remaining room, for the top bar

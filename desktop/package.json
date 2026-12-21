@@ -1,0 +1,32 @@
+{
+  "name": "trading-terminal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Junait's personal trading terminal (Electron + Vela + Python engine)",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "start": "electron .",
+    "dist": "npm run build && electron-builder --win portable"
+  },
+  "dependencies": {
+    "@luxalgo/vela": "0.11.4",
+    "@luxalgo/vela-pinets": "0.3.6",
+    "dockview-react": "8.11.1",
+    "pinets": "0.13.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "electron": "45.8.2",
+    "electron-builder": "^26",
+    "typescript": "^5.9",
+    "vite": "^7"
+  }
+}
