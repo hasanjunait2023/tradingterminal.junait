@@ -21,6 +21,7 @@ let syncing = false;
 
 export function attachWorkspace(w: VelaWorkspace) {
   ws = w;
+  if (import.meta.env.DEV) (window as any).__ttWorkspace = w; // test hook, dev builds only
   const chart = w.chart as any;
   // drop lines left over from a previous session (they are rebuilt from live positions)
   try {

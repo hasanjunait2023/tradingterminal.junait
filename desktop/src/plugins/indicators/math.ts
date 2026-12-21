@@ -1,0 +1,248 @@
+// Pure series math for the native indicators. Every function returns one value per input bar,
+// `null` where the value is not defined yet (warm-up), matching Pine's `na`.
+export type Num = number | null;
+export interface Bar { time: number; open: number; high: number; low: number; close: number; volume?: number }
+
+export const closes = (b: readonly Bar[]) => b.map((x) => x.close);
+export const highs = (b: readonly Bar[]) => b.map((x) => x.high);
+export const lows = (b: readonly Bar[]) => b.map((x) => x.low);
+export const vols = (b: readonly Bar[]) => b.map((x) => x.volume ?? 0);
+export const hl2 = (b: readonly Bar[]) => b.map((x) => (x.high + x.low) / 2);
+export const hlc3 = (b: readonly Bar[]) => b.map((x) => (x.high + x.low + x.close) / 3);
+export const ohlc4 = (b: readonly Bar[]) => b.map((x) => (x.open + x.high + x.low + x.close) / 4);
+
+export function source(b: readonly Bar[], name: string): number[] {
+  switch (name) {
+    case 'open': return b.map((x) => x.open);
+    case 'high': return highs(b);
+    case 'low': return lows(b);
+    case 'hl2': return hl2(b);
+    case 'hlc3': return hlc3(b);
+    case 'ohlc4': return ohlc4(b);
+    default: return closes(b);
+  }
+}
+
+/** Simple moving average over the last `n` defined values (a null resets the window). */
+export function sma(src: readonly Num[], n: number): Num[] {
+  const out: Num[] = new Array(src.length).fill(null);
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < src.length; i++) {
+    const v = src[i];
+    if (v == null || !Number.isFinite(v)) { sum = 0; count = 0; continue; }
+    sum += v;
+    count++;
+    if (count > n) { sum -= src[i - n] as number; count = n; }
+    if (count === n) out[i] = sum / n;
+  }
+  return out;
+}
+
+/** Exponential average with smoothing alpha; seeded with the SMA of the first `n` values (Pine ta.ema). */
+function expAvg(src: readonly Num[], n: number, alpha: number): Num[] {
+  const out: Num[] = new Array(src.length).fill(null);
+  let prev: number | null = null;
+  let seed = 0;
+  let seen = 0;
+  for (let i = 0; i < src.length; i++) {
+    const v = src[i];
+    if (v == null || !Number.isFinite(v)) { if (prev != null) out[i] = prev; continue; }
+    if (prev == null) {
+      seed += v;
+      seen++;
+      if (seen === n) { prev = seed / n; out[i] = prev; }
+      continue;
+    }
+    prev = alpha * v + (1 - alpha) * prev;
+    out[i] = prev;
+  }
+  return out;
+}
+
+export const ema = (src: readonly Num[], n: number) => expAvg(src, n, 2 / (n + 1));
+/** Wilder's moving average (Pine ta.rma), used by RSI and ATR. */
+export const rma = (src: readonly Num[], n: number) => expAvg(src, n, 1 / n);
+
+export function wma(src: readonly Num[], n: number): Num[] {
+  const out: Num[] = new Array(src.length).fill(null);
+  const den = (n * (n + 1)) / 2;
+  for (let i = n - 1; i < src.length; i++) {
+    let s = 0;
+    let ok = true;
+    for (let k = 0; k < n; k++) {
+      const v = src[i - k];
+      if (v == null) { ok = false; break; }
+      s += v * (n - k);
+    }
+    if (ok) out[i] = s / den;
+  }
+  return out;
+}
+
+export function ma(kind: string, src: readonly Num[], n: number): Num[] {
+  switch (kind) {
+    case 'EMA': return ema(src, n);
+    case 'WMA': return wma(src, n);
+    case 'RMA': case 'SMMA': return rma(src, n);
+    default: return sma(src, n);
+  }
+}
+
+/** Population standard deviation over `n` bars (Pine ta.stdev, biased). */
+export function stdev(src: readonly Num[], n: number): Num[] {
+  const out: Num[] = new Array(src.length).fill(null);
+  for (let i = n - 1; i < src.length; i++) {
+    let s = 0;
+    let ok = true;
+    for (let k = 0; k < n; k++) { const v = src[i - k]; if (v == null) { ok = false; break; } s += v; }
+    if (!ok) continue;
+    const m = s / n;
+    let q = 0;
+    for (let k = 0; k < n; k++) q += ((src[i - k] as number) - m) ** 2;
+    out[i] = Math.sqrt(q / n);
+  }
+  return out;
+}
+
+export function highest(src: readonly Num[], n: number): Num[] {
+  return window(src, n, (a, b) => (a > b ? a : b));
+}
+export function lowest(src: readonly Num[], n: number): Num[] {
+  return window(src, n, (a, b) => (a < b ? a : b));
+}
+function window(src: readonly Num[], n: number, pick: (a: number, b: number) => number): Num[] {
+  const out: Num[] = new Array(src.length).fill(null);
+  for (let i = n - 1; i < src.length; i++) {
+    let best: number | null = null;
+    for (let k = 0; k < n; k++) {
+      const v = src[i - k];
+      if (v == null) { best = null; break; }
+      best = best == null ? v : pick(best, v);
+    }
+    out[i] = best;
+  }
+  return out;
+}
+
+/** Bars since the highest (or lowest) value in the last `n`+1 bars, as Pine ta.highestbars (<= 0). */
+export function extremeOffset(src: readonly number[], n: number, high: boolean): Num[] {
+  const out: Num[] = new Array(src.length).fill(null);
+  for (let i = n; i < src.length; i++) {
+    let bi = i;
+    for (let k = i - n; k <= i; k++) {
+      if (high ? src[k]! >= src[bi]! : src[k]! <= src[bi]!) bi = k;
+    }
+    out[i] = bi - i;
+  }
+  return out;
+}
+
+export function trueRange(b: readonly Bar[]): number[] {
+  return b.map((x, i) => (i === 0 ? x.high - x.low : Math.max(x.high - x.low, Math.abs(x.high - b[i - 1]!.close), Math.abs(x.low - b[i - 1]!.close))));
+}
+export const atr = (b: readonly Bar[], n: number) => rma(trueRange(b), n);
+
+export function change(src: readonly Num[], n = 1): Num[] {
+  return src.map((v, i) => (i < n || v == null || src[i - n] == null ? null : v - (src[i - n] as number)));
+}
+/** Rate of change in percent: 100 * (x - x[n]) / x[n]. */
+export function roc(src: readonly Num[], n: number): Num[] {
+  return src.map((v, i) => {
+    const p = i >= n ? src[i - n] : null;
+    return v == null || p == null || p === 0 ? null : (100 * (v - p)) / p;
+  });
+}
+
+export function rsi(src: readonly Num[], n: number): Num[] {
+  const ch = change(src);
+  const up = rma(ch.map((d) => (d == null ? null : Math.max(d, 0))), n);
+  const dn = rma(ch.map((d) => (d == null ? null : Math.max(-d, 0))), n);
+  return up.map((u, i) => {
+    const d = dn[i];
+    if (u == null || d == null) return null;
+    if (d === 0) return 100;
+    if (u === 0) return 0;
+    return 100 - 100 / (1 + u / d);
+  });
+}
+
+export function cci(src: readonly Num[], n: number): Num[] {
+  const m = sma(src, n);
+  return src.map((v, i) => {
+    const mi = m[i];
+    if (v == null || mi == null) return null;
+    let dev = 0;
+    for (let k = 0; k < n; k++) dev += Math.abs((src[i - k] as number) - mi);
+    dev /= n;
+    return dev === 0 ? 0 : (v - mi) / (0.015 * dev);
+  });
+}
+
+/** Least-squares line through the last `n` values, evaluated at the newest bar minus `offset` (Pine ta.linreg). */
+export function linreg(src: readonly Num[], n: number, offset = 0): Num[] {
+  const out: Num[] = new Array(src.length).fill(null);
+  for (let i = n - 1; i < src.length; i++) {
+    let sx = 0, sy = 0, sxy = 0, sxx = 0, ok = true;
+    for (let k = 0; k < n; k++) {
+      const v = src[i - n + 1 + k];
+      if (v == null) { ok = false; break; }
+      sx += k; sy += v; sxy += k * v; sxx += k * k;
+    }
+    if (!ok) continue;
+    const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1);
+    const icpt = (sy - slope * sx) / n;
+    out[i] = icpt + slope * (n - 1 - offset);
+  }
+  return out;
+}
+
+/** Pivot highs/lows: index of a bar whose value is the extreme of `left` bars before and `right` after. */
+export function pivots(src: readonly number[], left: number, right: number, high: boolean): number[] {
+  const out: number[] = [];
+  for (let i = left; i < src.length - right; i++) {
+    const v = src[i]!;
+    let ok = true;
+    for (let k = i - left; k <= i + right && ok; k++) {
+      if (k === i) continue;
+      if (high ? src[k]! > v || (k > i && src[k]! === v) : src[k]! < v || (k > i && src[k]! === v)) ok = false;
+    }
+    if (ok) out.push(i);
+  }
+  return out;
+}
+
+/** Spearman rank correlation between time and price over `n` bars, scaled to ±100 (RCI). */
+export function rci(src: readonly Num[], n: number): Num[] {
+  const out: Num[] = new Array(src.length).fill(null);
+  for (let i = n - 1; i < src.length; i++) {
+    const win: number[] = [];
+    for (let k = 0; k < n; k++) { const v = src[i - k]; if (v == null) break; win.push(v); }
+    if (win.length < n) continue;
+    // time rank: newest bar = 1; price rank: highest price = 1, ties get the average rank
+    const order = win.map((v, k) => ({ v, k })).sort((a, b) => b.v - a.v);
+    const pr = new Array<number>(n);
+    for (let a = 0; a < n;) {
+      let b = a;
+      while (b + 1 < n && order[b + 1]!.v === order[a]!.v) b++;
+      const r = (a + b) / 2 + 1;
+      for (let c = a; c <= b; c++) pr[order[c]!.k] = r;
+      a = b + 1;
+    }
+    let d2 = 0;
+    for (let k = 0; k < n; k++) d2 += (k + 1 - pr[k]!) ** 2;
+    out[i] = (1 - (6 * d2) / (n * (n * n - 1))) * 100;
+  }
+  return out;
+}
+
+/** Group bars into calendar buckets in UTC ('D' day, 'W' ISO week from Monday, 'M' month); returns a key per bar. */
+export function bucketKeys(b: readonly Bar[], unit: 'D' | 'W' | 'M', utcOffsetMin = 0): number[] {
+  return b.map((x) => {
+    const d = new Date(x.time + utcOffsetMin * 60_000);
+    if (unit === 'M') return d.getUTCFullYear() * 12 + d.getUTCMonth();
+    const day = Math.floor((x.time + utcOffsetMin * 60_000) / 86_400_000);
+    if (unit === 'D') return day;
+    return Math.floor((day + 3) / 7); // 1970-01-01 was a Thursday; +3 makes weeks start on Monday
+  });
+}

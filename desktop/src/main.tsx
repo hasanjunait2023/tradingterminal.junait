@@ -3,6 +3,7 @@ import { App } from './App';
 import { connectEngine } from './lib/api';
 import './lib/store';
 import './styles.css';
+import './plugins';
 
 const root = createRoot(document.getElementById('root')!);
 connectEngine()

@@ -10,7 +10,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "start": "electron .",
-    "dist": "npm run build && electron-builder --win portable"
+    "dist": "npm run build && electron-builder --win portable",
+    "test": "node --experimental-strip-types --no-warnings --test \"test/**/*.test.ts\""
   },
   "dependencies": {
     "@luxalgo/vela": "0.11.4",

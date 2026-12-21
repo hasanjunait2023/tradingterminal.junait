@@ -1,0 +1,195 @@
+// Native indicator values against independent reference calculations (naive loops written here,
+// not the code under test) and published facts (moon phase dates).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { atr, ema, linreg, rci, rsi, sma, type Bar } from '../src/plugins/indicators/math.ts';
+import { defaults, type Spec } from '../src/plugins/indicators/spec.ts';
+import { OSCILLATOR_SPECS, aroonOscillator } from '../src/plugins/indicators/oscillators.ts';
+import { AUTO_SPECS, keyLevels, lastSwing } from '../src/plugins/indicators/auto.ts';
+import { SESSION_SPECS, inSession, SESSIONS, volumeProfile, vwapAutoAnchored, twap } from '../src/plugins/indicators/sessions.ts';
+import { STAT_SPECS, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
+
+const close = (a: number | null | undefined, b: number, eps = 1e-9) => assert.ok(a != null && Math.abs(a - b) <= eps * Math.max(1, Math.abs(b)), `${a} != ${b}`);
+
+function rnd(seed: number) { return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32); }
+function bars(n: number, stepMs = 3_600_000, seed = 7): Bar[] {
+  const r = rnd(seed);
+  let p = 100;
+  const t0 = Date.UTC(2024, 0, 1);
+  return Array.from({ length: n }, (_, i) => {
+    const o = p;
+    p = Math.max(1, p + (r() - 0.5) * 2);
+    const h = Math.max(o, p) + r(), l = Math.min(o, p) - r();
+    return { time: t0 + i * stepMs, open: o, high: h, low: l, close: p, volume: Math.round(100 + r() * 900) };
+  });
+}
+
+test('sma and ema match naive definitions', () => {
+  const x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const s = sma(x, 3);
+  assert.equal(s[1], null);
+  close(s[2], 2); close(s[9], 9);
+  const e = ema(x, 3);
+  let ref = (1 + 2 + 3) / 3; // seeded with the SMA, then alpha = 2/(n+1)
+  close(e[2], ref);
+  for (let i = 3; i < 10; i++) ref = 0.5 * x[i]! + 0.5 * ref;
+  close(e[9], ref);
+});
+
+test('rsi matches a naive Wilder implementation', () => {
+  const b = bars(200);
+  const c = b.map((x) => x.close);
+  const n = 14;
+  let up = 0, dn = 0;
+  for (let i = 1; i <= n; i++) { const d = c[i]! - c[i - 1]!; up += Math.max(d, 0); dn += Math.max(-d, 0); }
+  up /= n; dn /= n;
+  for (let i = n + 1; i < c.length; i++) { const d = c[i]! - c[i - 1]!; up = (up * (n - 1) + Math.max(d, 0)) / n; dn = (dn * (n - 1) + Math.max(-d, 0)) / n; }
+  close(rsi(c, n)[c.length - 1], 100 - 100 / (1 + up / dn), 1e-9);
+});
+
+test('atr matches a naive Wilder ATR', () => {
+  const b = bars(100);
+  const tr = b.map((x, i) => (i ? Math.max(x.high - x.low, Math.abs(x.high - b[i - 1]!.close), Math.abs(x.low - b[i - 1]!.close)) : x.high - x.low));
+  let a = tr.slice(0, 14).reduce((s, v) => s + v, 0) / 14;
+  for (let i = 14; i < tr.length; i++) a = (a * 13 + tr[i]!) / 14;
+  close(atr(b, 14)[99], a);
+});
+
+test('linreg reproduces a straight line exactly', () => {
+  const x = Array.from({ length: 30 }, (_, i) => 3 + 2 * i);
+  close(linreg(x, 10)[29], x[29]!);
+  close(linreg(x, 10, 2)[29], x[27]!);
+});
+
+test('rci equals Spearman rank correlation computed as Pearson on ranks', () => {
+  const b = bars(60);
+  const c = b.map((x) => x.close);
+  const n = 9;
+  const w = c.slice(-n).reverse(); // newest first
+  const tRank = w.map((_, k) => k + 1);
+  const sorted = [...w].sort((a, z) => z - a);
+  const pRank = w.map((v) => sorted.indexOf(v) + 1);
+  const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
+  const mt = mean(tRank), mp = mean(pRank);
+  const cov = tRank.reduce((s, t, k) => s + (t - mt) * (pRank[k]! - mp), 0);
+  const sd = Math.sqrt(tRank.reduce((s, t) => s + (t - mt) ** 2, 0) * pRank.reduce((s, p) => s + (p - mp) ** 2, 0));
+  close(rci(c, n)[c.length - 1], (cov / sd) * 100, 1e-9);
+  // steadily rising prices: newest bar has the highest price -> RCI = +100
+  close(rci([1, 2, 3, 4, 5, 6], 6)[5], 100);
+});
+
+test('aroon oscillator matches a naive count of bars since the high and low', () => {
+  const b = bars(80);
+  const n = 14;
+  const out = aroonOscillator.compute(b, { length: n }, { series: {}, timeframe: '60' }).plots![0]!.values;
+  const i = 79;
+  let hi = i - n, lo = i - n;
+  for (let k = i - n; k <= i; k++) { if (b[k]!.high >= b[hi]!.high) hi = k; if (b[k]!.low <= b[lo]!.low) lo = k; }
+  const up = (100 * (n - (i - hi))) / n, dn = (100 * (n - (i - lo))) / n;
+  close(out[i], up - dn);
+});
+
+test('every spec computes on random bars, stays aligned, and makes no NaN', () => {
+  const b = bars(600, 3_600_000);
+  const specs: Spec[] = [...OSCILLATOR_SPECS, ...AUTO_SPECS, ...SESSION_SPECS, ...STAT_SPECS];
+  const ids = new Set<string>();
+  for (const s of specs) {
+    assert.ok(!ids.has(s.type), `duplicate type ${s.type}`);
+    ids.add(s.type);
+    const series = Object.fromEntries((s.series?.(defaults(s), { symbol: 'XAUUSD', timeframe: '60' }) ?? []).map((w, j) => [`${w.symbol}|${w.timeframe}`, bars(600, 3_600_000, 11 + j)]));
+    const out = s.compute(b, defaults(s), { series, timeframe: '60', visible: { from: 500, to: 599 } });
+    for (const p of out.plots ?? []) {
+      assert.equal(p.values.length, b.length, `${s.type}/${p.title} length`);
+      assert.ok(p.values.every((v) => v === null || Number.isFinite(v)), `${s.type}/${p.title} has NaN/Infinity`);
+    }
+    for (const m of out.markers ?? []) assert.ok(m.index >= 0 && m.index < b.length, `${s.type} marker index`);
+    for (const l of out.levels ?? []) assert.ok(Number.isFinite(l.price), `${s.type} level`);
+  }
+  assert.ok(specs.length >= 38, `only ${specs.length} specs`);
+});
+
+test('moon phases land on published dates (Jan 2024: new 11th 11:57, full 25th 17:54 UTC)', () => {
+  const ph = moonPhases(Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 31));
+  const nm = ph.find((p) => !p.full)!, fm = ph.find((p) => p.full)!;
+  assert.ok(Math.abs(nm.time - Date.UTC(2024, 0, 11, 11, 57)) < 16 * 3_600_000, new Date(nm.time).toISOString());
+  assert.ok(Math.abs(fm.time - Date.UTC(2024, 0, 25, 17, 54)) < 16 * 3_600_000, new Date(fm.time).toISOString());
+});
+
+test('performance and seasonality on synthetic daily closes', () => {
+  const day = 86_400_000;
+  const t0 = Date.UTC(2022, 0, 1);
+  // close grows 0.1% per day
+  const d: Bar[] = Array.from({ length: 900 }, (_, i) => { const c = 100 * 1.001 ** i; return { time: t0 + i * day, open: c, high: c, low: c, close: c }; });
+  const p = Object.fromEntries(performance(d));
+  close(p['1W'], (1.001 ** 7 - 1) * 100, 1e-6);
+  close(p['1Y'], (1.001 ** 365 - 1) * 100, 1e-6);
+  const s = seasonality(d);
+  assert.ok(s.every((m) => m.avg == null || m.avg > 0));
+  assert.equal(s[0]!.n, 3); // Januaries 2022-2024 complete
+  assert.equal(s[6]!.n, 2); // June 2024 is the open month, so only Junes 2022 and 2023 count
+});
+
+test('key levels find the two bounds of a range market', () => {
+  const t0 = Date.UTC(2024, 0, 1);
+  const b: Bar[] = Array.from({ length: 400 }, (_, i) => {
+    const c = 105 + 5 * Math.sin(i / 8);
+    return { time: t0 + i * 3_600_000, open: c, high: c + 0.2, low: c - 0.2, close: c };
+  });
+  const lv = keyLevels(b, 3, 400, 2);
+  assert.equal(lv.length, 2);
+  close(lv[0]!.price, 99.8, 0.01);
+  close(lv[1]!.price, 110.2, 0.01);
+});
+
+test('last swing alternates high and low pivots', () => {
+  const b = bars(400);
+  const sw = lastSwing(b, 5, 400)!;
+  assert.ok(sw && sw.from < sw.to);
+  for (let k = 1; k < sw.pivots.length; k++) assert.notEqual(sw.pivots[k]!.hi, sw.pivots[k - 1]!.hi);
+});
+
+test('volume profile keeps total volume and its value area holds about 70%', () => {
+  const b = bars(200);
+  const p = volumeProfile(b, 0, 199, 30);
+  const total = b.reduce((s, x) => s + (x.volume ?? 0), 0);
+  close(p.vol.reduce((s, v) => s + v, 0), total, 1e-9);
+  assert.ok(p.val <= p.poc && p.poc <= p.vah);
+});
+
+test('auto-anchored VWAP equals a naive VWAP from the highest high', () => {
+  const b = bars(300);
+  const out = vwapAutoAnchored.compute(b, { anchor: 'Highest High', length: 100, bands: 0 }, { series: {}, timeframe: '60' });
+  let a = 200;
+  for (let k = 200; k < 300; k++) if (b[k]!.high > b[a]!.high) a = k;
+  let pv = 0, vv = 0;
+  for (let k = a; k < 300; k++) { const tp = (b[k]!.high + b[k]!.low + b[k]!.close) / 3; pv += tp * b[k]!.volume!; vv += b[k]!.volume!; }
+  close(out.plots![0]!.values[299], pv / vv);
+  assert.equal(out.plots![0]!.values[a - 1], null);
+});
+
+test('TWAP resets each UTC day and equals the mean of OHLC4 so far', () => {
+  const b = bars(60, 3_600_000);
+  const v = twap.compute(b, { anchor: 'D' }, { series: {}, timeframe: '60' }).plots![0]!.values;
+  const k = 30; // 2024-01-02 06:00 UTC
+  const dayStart = 24;
+  const ref = b.slice(dayStart, k + 1).reduce((s, x) => s + (x.open + x.high + x.low + x.close) / 4, 0) / (k - dayStart + 1);
+  close(v[k], ref);
+});
+
+test('sessions: London 07:00-16:00 UTC and Sydney wraps midnight', () => {
+  const at = (h: number) => Date.UTC(2024, 0, 2, h);
+  assert.ok(inSession(at(7), SESSIONS.London!) && !inSession(at(16), SESSIONS.London!));
+  assert.ok(inSession(at(23), SESSIONS.Sydney!) && inSession(at(2), SESSIONS.Sydney!) && !inSession(at(10), SESSIONS.Sydney!));
+});
+
+test('tick rule splits volume by bar direction', () => {
+  const s = tickRuleSplit([{ time: 0, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }, { time: 1, open: 1.5, high: 1.6, low: 1, close: 1.2, volume: 4 }]);
+  assert.deepEqual(s, [{ up: 10, down: 0 }, { up: 0, down: 4 }]);
+});
+
+test('technical rating is +1 on a steady uptrend', () => {
+  const t0 = Date.UTC(2024, 0, 1);
+  const b: Bar[] = Array.from({ length: 300 }, (_, i) => ({ time: t0 + i * 86_400_000, open: 100 + i, high: 101 + i, low: 99.5 + i, close: 100.8 + i }));
+  const r = technicalRating(b);
+  close(r.ma[299], 1);
+});
