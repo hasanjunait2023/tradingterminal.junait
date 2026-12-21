@@ -1,4 +1,7 @@
-# PC setup and verification runbook (for Claude Code on Junait's Windows PC)
+# PC setup and verification runbook (for any coding agent on Junait's Windows PC)
+
+Works with any agent that can run PowerShell commands and edit files (Codex, Claude Code, Cursor,
+Gemini CLI, Copilot, Aider), or a person following it by hand.
 
 Follow the steps in order. Each step has a command and a PASS check. Write every result into
 `docs/VERIFY_LOG.md` (one row per check) as you go. On a FAIL: fix, re-test, log both (see "Fix loop").
@@ -40,6 +43,8 @@ Copy `docs/VERIFY_LOG.md`'s header block, fill date, commit and versions.
 🛑 **STOP if anything is missing.** Ask: "PC-তে <tool> নেই। আমি `winget install <id>` দিয়ে install করব?"
 (ids: `Python.Python.3.12`, `OpenJS.NodeJS.LTS`, `Git.Git`). MetaTrader 5 comes from Exness's site; ask Junait
 to install it himself if missing.
+
+If your tool cannot run a command itself, show Junait the exact command, let him run it, and read the output he pastes.
 
 ## 3. Install and test (V-INSTALL)
 ```powershell
