@@ -11,7 +11,7 @@ import { Watchlist } from './panels/Watchlist';
 import { CommandBar } from './panels/CommandBar';
 import { Alerts } from './panels/Alerts';
 import { StrategyTester } from './panels/StrategyTester';
-import { Calendar, News, Screener, Strength } from './panels/MarketPanels';
+import { Calendar, CryptoDerivs, News, Screener, Strength } from './panels/MarketPanels';
 import { OrderFlowPanel } from './orderflow/OrderFlow';
 import { useApp } from './lib/store';
 
@@ -30,6 +30,7 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   screener: () => <Screener />,
   strength: () => <Strength />,
   orderflow: () => <OrderFlowPanel />,
+  derivs: () => <CryptoDerivs />,
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -42,6 +43,7 @@ function preset(api: DockviewApi, ws: string) {
     api.addPanel({ id: 'strength', component: 'strength', title: 'Strength', position: { referencePanel: 'watchlist', direction: 'below' }, initialHeight: 320 });
     api.addPanel({ id: 'calendar', component: 'calendar', title: 'Calendar', position: { referencePanel: 'grid4', direction: 'below' }, initialHeight: 260 });
     api.addPanel({ id: 'screener', component: 'screener', title: 'Screener', position: { referencePanel: 'calendar', direction: 'right' } });
+    api.addPanel({ id: 'derivs', component: 'derivs', title: 'Crypto derivatives', position: { referencePanel: 'screener', direction: 'within' } });
     api.addPanel({ id: 'news', component: 'news', title: 'News', position: { referencePanel: 'grid4', direction: 'right' }, initialWidth: 360 });
     api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'news', direction: 'within' } });
     api.getPanel('news')?.api.setActive();
@@ -62,6 +64,7 @@ function preset(api: DockviewApi, ws: string) {
     api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'orderflow', direction: 'right' }, initialWidth: 520 });
     api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 360 });
     api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'ticket', direction: 'within' } });
+    api.addPanel({ id: 'derivs', component: 'derivs', title: 'Crypto derivatives', position: { referencePanel: 'orderflow', direction: 'below' }, initialHeight: 220 });
     api.getPanel('ticket')?.api.setActive();
     return;
   }

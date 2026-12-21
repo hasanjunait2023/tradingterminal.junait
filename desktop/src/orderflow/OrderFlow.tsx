@@ -4,9 +4,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, onEvent, watchOrderFlow } from '../lib/api';
 import { toast } from '../lib/store';
-import { OrderFlowModel, decimalsFor, fmtQty, heatPalette, imbalances, percentile, type FpBar } from './model';
+import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, imbalances, percentile, tpoProfiles, type FpBar } from './model';
 
-type Mode = 'heatmap' | 'footprint';
+type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
 const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 34, RIGHT_PAD = 36;
 const LUT = heatPalette();
@@ -105,7 +105,7 @@ export function OrderFlowPanel() {
       const v = view.current, f = e.deltaY > 0 ? 1 / 1.12 : 1.12;
       if (e.shiftKey || e.ctrlKey) {
         if (ui.current.mode === 'heatmap') v.msPerPx = Math.min(60000, Math.max(20, v.msPerPx / f));
-        else v.barW = Math.min(260, Math.max(24, v.barW * f));
+        else if (ui.current.mode === 'footprint') v.barW = Math.min(260, Math.max(24, v.barW * f));
       } else v.rowH = Math.min(48, Math.max(3, v.rowH * f));
       ui.current.dirty = true;
     };
@@ -157,6 +157,7 @@ export function OrderFlowPanel() {
         <div className="ws-switch">
           <button className={mode === 'heatmap' ? 'on' : ''} onClick={() => setMode('heatmap')}>Heatmap</button>
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
+          <button className={mode === 'tpo' ? 'on' : ''} onClick={() => setMode('tpo')} title="Market profile: one letter per 30 minutes at each price traded">TPO</button>
         </div>
         <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder">DOM</button>
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
@@ -208,6 +209,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mainW, y); ctx.stroke();
   }
   if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, mainW, mainH, m, v, topRow, nRows, rowY);
+  else if (mode === 'tpo') drawTpo(ctx, mainW, mainH, m, v, rowY);
   else drawFootprint(ctx, mainW, mainH, m, v, rowY, dec);
   // last price line
   const ly = Math.round(yOf(m.last)) + 0.5;
@@ -282,6 +284,18 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     ctx.fill();
     if (d.qty >= ref) { ctx.strokeStyle = '#ffffffc0'; ctx.lineWidth = 1; ctx.stroke(); }
   }
+  // liquidations: diamonds, orange = longs liquidated (forced sells), violet = shorts liquidated
+  if (m.liqs.length) {
+    const lref = percentile(m.liqs.slice(-300).map((l) => l.qty), 0.9);
+    for (const l of m.liqs) {
+      const x = xOf(l.t);
+      if (x < -20 || x > mainW) continue;
+      const y = rowY(m.rowOf(l.price)) + v.rowH / 2, r = Math.max(4, Math.min(16, 5 + 9 * Math.sqrt(l.qty / lref)));
+      ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+      ctx.fillStyle = l.side === 'SELL' ? '#ff9800d0' : '#c158ffd0'; ctx.fill();
+      ctx.strokeStyle = '#000000a0'; ctx.stroke();
+    }
+  }
   // time labels
   ctx.fillStyle = C.muted; ctx.textAlign = 'center';
   const span = mainW * v.msPerPx, tick = niceTime(span / 6);
@@ -345,6 +359,43 @@ function drawFootprint(ctx: CanvasRenderingContext2D, mainW: number, mainH: numb
     ctx.fillText(new Date(bar.t).toTimeString().slice(0, 5), x + bw / 2, mainH - 8);
   }
   void dec;
+}
+
+function drawTpo(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View, rowY: (p: number) => number) {
+  const profiles = tpoProfiles(m.bars, m.step);
+  const lw = Math.max(5, Math.min(9, v.rowH * 0.7));
+  ctx.font = `${Math.max(8, Math.min(12, v.rowH - 2))}px "JetBrains Mono", Consolas, monospace`;
+  ctx.textAlign = 'left';
+  let right = mainW - RIGHT_PAD / 2 + v.barOff * 120;
+  for (let k = profiles.length - 1; k >= 0 && right > 0; k--) {
+    const p = profiles[k];
+    let widest = 1;
+    for (const l of p.rows.values()) widest = Math.max(widest, l.length);
+    const w = widest * lw + 24, x0 = right - w;
+    // value area and initial balance
+    if (p.vaLow != null && p.vaHigh != null) {
+      ctx.fillStyle = '#3d8bfd18';
+      ctx.fillRect(x0, rowY(p.vaHigh), w - 12, rowY(p.vaLow) + v.rowH - rowY(p.vaHigh));
+    }
+    if (p.ibLow != null && p.ibHigh != null) {
+      ctx.fillStyle = '#f0a020'; ctx.fillRect(x0 + 2, rowY(p.ibHigh), 3, rowY(p.ibLow) + v.rowH - rowY(p.ibHigh));
+    }
+    for (const [price, pers] of p.rows) {
+      const y = rowY(price);
+      if (y > mainH || y + v.rowH < 0) continue;
+      if (price === p.poc) { ctx.fillStyle = '#f0c04040'; ctx.fillRect(x0, y, w - 12, v.rowH); }
+      pers.sort((a, b) => a - b).forEach((per, i) => {
+        const hue = 200 + (per / Math.max(1, p.periods - 1)) * 140;
+        if (v.rowH >= 9) { ctx.fillStyle = `hsl(${hue} 70% 65%)`; ctx.fillText(TPO_LETTERS[per % TPO_LETTERS.length], x0 + 8 + i * lw, y + v.rowH / 2); }
+        else { ctx.fillStyle = `hsl(${hue} 60% 50%)`; ctx.fillRect(x0 + 8 + i * lw, y + 0.5, lw - 1, Math.max(1, v.rowH - 1)); }
+      });
+    }
+    ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = '10px Inter, system-ui, sans-serif';
+    ctx.fillText(new Date(p.day).toISOString().slice(5, 10), x0 + w / 2, mainH - 8);
+    ctx.textAlign = 'left'; ctx.font = `${Math.max(8, Math.min(12, v.rowH - 2))}px "JetBrains Mono", Consolas, monospace`;
+    ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(x0 - 0.5, 0); ctx.lineTo(x0 - 0.5, mainH); ctx.stroke();
+    right = x0 - 6;
+  }
 }
 
 function drawAxis(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View, nRows: number,

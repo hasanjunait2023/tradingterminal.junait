@@ -185,3 +185,20 @@ def test_engine_seconds_bars_on_simulator(tmp_path):
     assert len(sec) == 200 and all(b["time"] % 15_000 == 0 for b in sec)
     assert all(sec[i]["time"] < sec[i + 1]["time"] for i in range(len(sec) - 1))
     assert len(tick) == 50 and all(b["volume"] == 10 for b in tick[:-1])
+
+
+def test_liquidation_and_derivs_parsing():
+    from tt_engine.crypto import summarize
+    from tt_engine.orderflow.sources import parse_force_order
+    liq = parse_force_order({"e": "forceOrder", "E": 1568014460893, "o": {"s": "BTCUSDT", "S": "SELL", "q": "0.014", "p": "9910", "ap": "9910", "z": "0.014", "T": 1568014460893}})
+    assert liq == [1568014460893, 9910.0, 0.014, "SELL"]
+    assert parse_force_order({"o": {"p": "x"}}) is None
+    row = summarize("BTCUSDT",
+                    {"markPrice": "100.5", "indexPrice": "100.0", "lastFundingRate": "0.0001", "nextFundingTime": 1700000000000},
+                    {"openInterest": "1000"}, {"quoteVolume": "5e9", "priceChangePercent": "-1.5"},
+                    [{"timestamp": 1, "sumOpenInterestValue": "100000"}, {"timestamp": 2, "sumOpenInterestValue": "110000"}],
+                    [{"longShortRatio": "1.8"}], [{"buySellRatio": "0.9"}])
+    assert abs(row["premium_pct"] - 0.5) < 1e-9 and abs(row["funding_pct"] - 0.01) < 1e-12
+    assert abs(row["funding_apr_pct"] - 10.95) < 1e-9
+    assert row["open_interest_usd"] == 100500 and abs(row["oi_change_pct"] - 10) < 1e-9
+    assert row["long_short_ratio"] == 1.8 and row["taker_buy_sell_ratio"] == 0.9 and row["volume_24h_usd"] == 5e9

@@ -34,11 +34,22 @@ class Source(Protocol):
     symbol: str
 
     async def backfill(self, minutes: int) -> list[Trade]: ...
-    async def run(self, on_trades: OnTrades, on_book: OnBook, on_status: OnStatus) -> None: ...
+    async def run(self, on_trades: OnTrades, on_book: OnBook, on_status: OnStatus, on_liq=None) -> None: ...
 
 
 def _levels(raw) -> list[tuple[float, float]]:
     return [(float(p), float(q)) for p, q in raw]
+
+
+def parse_force_order(data: dict) -> Optional[list]:
+    """Binance futures liquidation (forceOrder) -> [time_ms, price, qty, side]; side 'SELL' means a long was liquidated."""
+    o = data.get("o") or {}
+    try:
+        price = float(o.get("ap") or o.get("p"))
+        qty = float(o.get("z") or o.get("q"))
+        return [int(o.get("T") or data.get("E")), price, qty, str(o.get("S", "")).upper()]
+    except (TypeError, ValueError):
+        return None
 
 
 class BookSyncError(Exception):
@@ -119,11 +130,11 @@ class BinanceSource:
         r.raise_for_status()
         return r.json()
 
-    async def run(self, on_trades: OnTrades, on_book: OnBook, on_status: OnStatus) -> None:
+    async def run(self, on_trades: OnTrades, on_book: OnBook, on_status: OnStatus, on_liq=None) -> None:
         import websockets  # uvicorn[standard] ships it
 
         s = self.symbol.lower()
-        url = f"{self.ws}{s}@aggTrade/{s}@depth@100ms"
+        url = f"{self.ws}{s}@aggTrade/{s}@depth@100ms" + (f"/{s}@forceOrder" if self.futures else "")
         backoff = 1.0
         while True:
             sync = BinanceSync(self.futures)
@@ -138,6 +149,11 @@ class BinanceSource:
                         data, stream = msg.get("data", {}), msg.get("stream", "")
                         if stream.endswith("@aggTrade"):
                             on_trades([Trade(int(data["T"]), float(data["p"]), float(data["q"]), not data["m"])])
+                            continue
+                        if stream.endswith("@forceOrder"):
+                            liq = parse_force_order(data)
+                            if liq and on_liq:
+                                on_liq(liq)
                             continue
                         if snap_task is not None:
                             buffered.append(data)
@@ -213,7 +229,7 @@ class SimSource:
             t += 250
         return out
 
-    async def run(self, on_trades: OnTrades, on_book: OnBook, on_status: OnStatus) -> None:
+    async def run(self, on_trades: OnTrades, on_book: OnBook, on_status: OnStatus, on_liq=None) -> None:
         on_status("live", "simulated data")
         bids, asks = self._book()
         on_book(bids, asks, True)
@@ -221,6 +237,8 @@ class SimSource:
             await asyncio.sleep(0.1 / self.speed)
             now = int(time.time() * 1000)
             on_trades(self._trades(now, self.rng.randint(0, 8)))
+            if on_liq and self.rng.random() < 0.02:
+                on_liq([now, round(self.price, 2), round(self.rng.uniform(0.5, 5), 3), self.rng.choice(["BUY", "SELL"])])
             bids, asks = self._book()
             on_book(bids, asks, True)
 

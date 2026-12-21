@@ -24,6 +24,9 @@ await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.4);
 for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -120); // zoom in rows to show numbers
 await page.waitForTimeout(800);
 await page.screenshot({ path: '/tmp/of-footprint.png' });
+await page.click('.of-panel button:has-text("TPO")');
+await page.waitForTimeout(1200);
+await page.screenshot({ path: '/tmp/of-tpo.png' });
 const status = await page.$eval('.of-panel .panel-bar', (e) => e.textContent);
 console.log(JSON.stringify({ perf, status }, null, 1));
 console.log(errors.length ? errors.join('\n') : 'NO ERRORS');

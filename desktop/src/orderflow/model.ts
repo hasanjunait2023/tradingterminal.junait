@@ -9,6 +9,7 @@ export interface FpBar {
 export interface HeatCol { t: number; base: number; step: number; sizes: number[] }
 export interface Dot { t: number; price: number; qty: number; buy: boolean }
 export interface BookSide { prices: number[]; sizes: number[] }
+export interface Liq { t: number; price: number; qty: number; side: 'BUY' | 'SELL' } // SELL: a long was liquidated
 
 export class OrderFlowModel {
   key = '';
@@ -18,6 +19,7 @@ export class OrderFlowModel {
   heat: HeatCol[] = [];
   heatEveryMs = 500;
   dots: Dot[] = [];
+  liqs: Liq[] = [];
   bids: BookSide = { prices: [], sizes: [] };
   asks: BookSide = { prices: [], sizes: [] };
   profile = new Map<number, [number, number]>(); // session traded volume at price
@@ -53,6 +55,7 @@ export class OrderFlowModel {
     this.heat = (st.heatmap || []).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: c[3] }));
     this.setBook(st.book);
     this.dots = [];
+    this.liqs = (st.liquidations || []).map((l: any[]) => ({ t: l[0], price: l[1], qty: l[2], side: l[3] }));
     this.version++;
   }
 
@@ -76,6 +79,8 @@ export class OrderFlowModel {
       if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
     }
     if (ev.trades?.length) this.addTrades(ev.trades);
+    for (const l of ev.liq || []) this.liqs.push({ t: l[0], price: l[1], qty: l[2], side: l[3] });
+    if (this.liqs.length > 2000) this.liqs.splice(0, this.liqs.length - 2000);
     for (const b of ev.closed || []) this.upsertBar(b);
     if (ev.bar) this.upsertBar(ev.bar);
     if (typeof ev.cvd === 'number') {
@@ -185,3 +190,55 @@ export function fmtQty(q: number): string {
 export function decimalsFor(step: number) {
   return Math.max(0, Math.min(8, Math.ceil(-Math.log10(step) - 1e-9)));
 }
+
+export interface TpoProfile {
+  day: number;                          // UTC day start, ms
+  rows: Map<number, number[]>;          // row price -> period indexes that traded there
+  periods: number;                      // number of periods in this day so far
+  poc: number | null;
+  vaLow: number | null; vaHigh: number | null; // 70% value area (by TPO count)
+  ibLow: number | null; ibHigh: number | null; // initial balance: the first two periods
+}
+
+/** Market profile (TPO) per UTC day from footprint bars: each period marks every row it traded at. */
+export function tpoProfiles(bars: FpBar[], step: number, periodMs = 30 * 60_000, dayMs = 86_400_000): TpoProfile[] {
+  const byDay = new Map<number, TpoProfile>();
+  for (const b of bars) {
+    const day = b.t - (b.t % dayMs);
+    const per = Math.floor((b.t - day) / periodMs);
+    let p = byDay.get(day);
+    if (!p) { p = { day, rows: new Map(), periods: 0, poc: null, vaLow: null, vaHigh: null, ibLow: null, ibHigh: null }; byDay.set(day, p); }
+    p.periods = Math.max(p.periods, per + 1);
+    for (let i = 0; i + 2 < b.rows.length; i += 3) {
+      if (b.rows[i + 1] + b.rows[i + 2] <= 0) continue;
+      const price = b.rows[i];
+      const list = p.rows.get(price) || [];
+      if (!list.includes(per)) list.push(per);
+      p.rows.set(price, list);
+      if (per < 2) { p.ibLow = p.ibLow == null ? price : Math.min(p.ibLow, price); p.ibHigh = p.ibHigh == null ? price : Math.max(p.ibHigh, price); }
+    }
+  }
+  for (const p of byDay.values()) {
+    const prices = [...p.rows.keys()].sort((a, b) => a - b);
+    if (!prices.length) continue;
+    const mid = (prices[0] + prices[prices.length - 1]) / 2;
+    // POC: most TPOs; ties go to the row nearest the middle of the range
+    let poc = prices[0];
+    for (const x of prices) {
+      const n = p.rows.get(x)!.length, best = p.rows.get(poc)!.length;
+      if (n > best || (n === best && Math.abs(x - mid) < Math.abs(poc - mid))) poc = x;
+    }
+    const total = prices.reduce((a, x) => a + p.rows.get(x)!.length, 0);
+    let lo = prices.indexOf(poc), hi = lo, acc = p.rows.get(poc)!.length;
+    while (acc < total * 0.7 && (lo > 0 || hi < prices.length - 1)) {
+      const up = hi < prices.length - 1 ? p.rows.get(prices[hi + 1])!.length : -1;
+      const dn = lo > 0 ? p.rows.get(prices[lo - 1])!.length : -1;
+      if (up >= dn) { hi++; acc += up; } else { lo--; acc += dn; }
+    }
+    p.poc = poc; p.vaLow = prices[lo]; p.vaHigh = prices[hi];
+    void step;
+  }
+  return [...byDay.values()].sort((a, b) => a.day - b.day);
+}
+
+export const TPO_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';

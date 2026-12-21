@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 
 from . import backtest as bt, journal, market, risk
 from .brokers.base import bars_from_ticks, sub_minute
+from .crypto import CryptoDerivs
 from .orderflow import OrderFlowService
 from .orderflow.sources import make_source
 from .alerts import AlertService
@@ -99,6 +100,7 @@ class Engine:
         self.news: list[risk.NewsEvent] = []
         self.alerts = AlertService(store, self._alert_bars, self.emit)
         self.market = market.MarketData()
+        self.crypto = CryptoDerivs()
         self.orderflow = OrderFlowService(self.emit, lambda kind, sym: make_source(kind, sym, self.settings))
 
     # ----- lifecycle -------------------------------------------------------------

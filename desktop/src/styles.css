@@ -88,3 +88,4 @@ th.clickable { cursor:pointer; }
 .of-canvas canvas { display:block; }
 .of-hint { font-size:11px; margin-left:auto; }
 button.on { background:#24303f; border-color:#3a4a60; }
+.spark { vertical-align: middle; }

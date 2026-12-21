@@ -119,7 +119,7 @@ class RithmicSource:
     async def backfill(self, minutes: int) -> list[Trade]:
         return []  # live only for now; history needs Rithmic's history plant (docs/RITHMIC.md)
 
-    async def run(self, on_trades, on_book, on_status) -> None:
+    async def run(self, on_trades, on_book, on_status, on_liq=None) -> None:
         cfg = self.cfg
         problem = None
         try:

@@ -44,6 +44,8 @@ class Stream:
     pending: list[Trade] = field(default_factory=list)
     out_trades: list[list[Any]] = field(default_factory=list)
     out_closed: list[dict[str, Any]] = field(default_factory=list)
+    out_liq: list[list[Any]] = field(default_factory=list)
+    liqs: list[list[Any]] = field(default_factory=list)  # recent liquidations, for new windows
     book_dirty: bool = False
     status_dirty: bool = True
     last_bar_push: int = 0
@@ -78,6 +80,7 @@ class Stream:
             "big_trade": agg.big_trade if agg else 0,
             "book": self.book.top(80), "best_bid": b, "best_ask": a,
             "heatmap": self.heat.snapshot(),
+            "liquidations": self.liqs[-500:],
             "heat_every_ms": self.heat.every_ms,
         }
 
@@ -165,7 +168,12 @@ class OrderFlowService:
         def on_status(state: str, detail: str) -> None:
             st.status, st.detail, st.status_dirty = state, detail, True
 
-        live = asyncio.create_task(st.source.run(on_trades, on_book, on_status))
+        def on_liq(liq: list) -> None:
+            st.liqs.append(liq)
+            del st.liqs[:-2000]
+            st.out_liq.append(liq)
+
+        live = asyncio.create_task(st.source.run(on_trades, on_book, on_status, on_liq))
         st.tasks.append(live)
         history: list[Trade] = []
         if backfill_min > 0:
@@ -208,6 +216,8 @@ class OrderFlowService:
                     ev["trades"], st.out_trades = st.out_trades[-MAX_TRADES_PER_PUSH:], []
                 if st.out_closed:
                     ev["closed"], st.out_closed = st.out_closed, []
+                if st.out_liq:
+                    ev["liq"], st.out_liq = st.out_liq, []
                 if st.book_dirty:
                     ev["book"] = st.book.top(80)
                     st.book_dirty = False

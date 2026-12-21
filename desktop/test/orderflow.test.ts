@@ -50,3 +50,29 @@ test('helpers', () => {
   assert.equal(fmtQty(12345), '12K');
   assert.equal(fmtQty(0.0123), '0.012');
 });
+
+import { tpoProfiles } from '../src/orderflow/model.ts';
+
+test('TPO profile: letters per period, POC, value area, initial balance', () => {
+  const day = 1_700_006_400_000 - (1_700_006_400_000 % 86_400_000);
+  const P = 30 * 60_000;
+  const mk = (t: number, prices: number[]) => bar(prices.flatMap((p) => [p, 1, 1]), { t });
+  const bars = [
+    mk(day, [100, 101, 102]),          // A
+    mk(day + 60_000, [103]),           // A again (same period)
+    mk(day + P, [101, 102]),           // B
+    mk(day + 2 * P, [101, 102, 104]),  // C
+    mk(day + 3 * P, [99]),             // D
+  ];
+  const [p] = tpoProfiles(bars, 1);
+  assert.equal(p.periods, 4);
+  assert.deepEqual(p.rows.get(101), [0, 1, 2]);
+  assert.deepEqual(p.rows.get(103), [0]);
+  assert.ok(p.poc === 101 || p.poc === 102);
+  assert.equal(p.ibLow, 100); assert.equal(p.ibHigh, 103);
+  assert.ok(p.vaLow! <= p.poc! && p.vaHigh! >= p.poc!);
+  const total = [...p.rows.values()].reduce((a, l) => a + l.length, 0);
+  let inside = 0;
+  for (const [price, l] of p.rows) if (price >= p.vaLow! && price <= p.vaHigh!) inside += l.length;
+  assert.ok(inside >= 0.7 * total);
+});

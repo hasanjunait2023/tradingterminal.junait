@@ -131,3 +131,51 @@ export function Strength() {
     </div>
   );
 }
+
+// Crypto derivatives (Binance USD-M public data): funding, basis, open interest, positioning.
+const usd = (v: number | null | undefined) => (v == null ? '—' : v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${v.toFixed(0)}`);
+const pct = (v: number | null | undefined, d = 2) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(d)}%`);
+
+function Spark({ pts }: { pts: number[][] }) {
+  if (!pts || pts.length < 2) return null;
+  const vs = pts.map((p) => p[1]);
+  const lo = Math.min(...vs), hi = Math.max(...vs), w = 70, h = 18;
+  const d = vs.map((v, i) => `${i ? 'L' : 'M'}${((i / (vs.length - 1)) * w).toFixed(1)},${(h - ((v - lo) / (hi - lo || 1)) * h).toFixed(1)}`).join('');
+  return <svg width={w} height={h} className="spark"><path d={d} fill="none" stroke={vs[vs.length - 1] >= vs[0] ? 'var(--good)' : 'var(--bad)'} strokeWidth="1.3" /></svg>;
+}
+
+export function CryptoDerivs() {
+  const [symbols, setSymbols] = useState(() => localStorage.getItem('tt.derivs.s') || 'BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT,BNBUSDT,DOGEUSDT');
+  const [period, setPeriod] = useState('1h');
+  const [rows, setRows] = useState<any[]>([]);
+  const [now, setNow] = useState(Date.now());
+  const load = () => api<any[]>(`/crypto/derivs?${new URLSearchParams({ symbols, period })}`).then(setRows).catch((e) => toast(`Derivatives: ${e.message}`, 'bad'));
+  useEffect(() => { localStorage.setItem('tt.derivs.s', symbols); load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [symbols, period]);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const left = (ms: number | null) => { if (!ms) return '—'; const s = Math.max(0, Math.floor((ms - now) / 1000)); return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  return (
+    <div className="table-panel">
+      <div className="panel-bar wrap">
+        <input value={symbols} onChange={(e) => setSymbols(e.target.value.toUpperCase())} style={{ flex: 1, minWidth: 200 }} title="Binance USD-M symbols, comma separated" />
+        <select value={period} onChange={(e) => setPeriod(e.target.value)} title="Period for open-interest change and ratios">{['5m', '15m', '1h', '4h', '1d'].map((p) => <option key={p}>{p}</option>)}</select>
+        <span className="muted">Binance USD-M · free public data</span>
+      </div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Mark</th><th>24h</th><th>Premium</th><th title="last 8h funding rate; APR in brackets">Funding</th><th>Next</th><th>Open interest</th><th>OI Δ</th><th /><th title="accounts long / short">L/S</th><th title="taker buy / sell volume">Taker B/S</th><th>24h vol</th></tr></thead>
+        <tbody>{rows.map((r) => r.error ? (
+          <tr key={r.symbol}><td>{r.symbol}</td><td colSpan={11} className="bad">{r.error}</td></tr>
+        ) : (
+          <tr key={r.symbol}>
+            <td>{r.symbol}</td><td>{r.mark?.toPrecision(6)}</td><td className={r.change_24h_pct >= 0 ? 'good' : 'bad'}>{pct(r.change_24h_pct)}</td>
+            <td className={r.premium_pct >= 0 ? 'good' : 'bad'}>{pct(r.premium_pct, 3)}</td>
+            <td className={r.funding_pct >= 0 ? 'good' : 'bad'}>{pct(r.funding_pct, 4)} <span className="muted">({pct(r.funding_apr_pct, 1)})</span></td>
+            <td>{left(r.next_funding_ms)}</td><td>{usd(r.open_interest_usd)}</td>
+            <td className={r.oi_change_pct >= 0 ? 'good' : 'bad'}>{pct(r.oi_change_pct, 1)}</td><td><Spark pts={r.oi_history} /></td>
+            <td className={r.long_short_ratio >= 1 ? 'good' : 'bad'}>{r.long_short_ratio?.toFixed(2) ?? '—'}</td>
+            <td className={r.taker_buy_sell_ratio >= 1 ? 'good' : 'bad'}>{r.taker_buy_sell_ratio?.toFixed(2) ?? '—'}</td><td>{usd(r.volume_24h_usd)}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  );
+}

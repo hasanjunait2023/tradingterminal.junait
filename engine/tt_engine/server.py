@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets as pysecrets
 import uuid
 from contextlib import asynccontextmanager
@@ -18,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import conditions as cnd, journal, secrets
+from . import conditions as cnd, crypto, journal, secrets
 from .alerts import AlertRule
 from .backtest import StrategySpec
 from .ai.agent import Agent, BudgetExceeded
@@ -415,6 +416,11 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         return await engine.market.news(force)
 
     # ----- order flow (read-only market data) ----------------------------------------------------
+    @app.get("/crypto/derivs", dependencies=A)
+    async def crypto_derivs(symbols: str = "", period: str = Query("1h", pattern=r"^(5m|15m|30m|1h|2h|4h|6h|12h|1d)$")):
+        syms = [s.strip().upper() for s in symbols.split(",") if re.fullmatch(r"[A-Za-z0-9]{3,20}", s.strip())][:20]
+        return await engine.crypto.snapshot(syms or crypto.DEFAULT_SYMBOLS, period)
+
     @app.get("/orderflow/sources", dependencies=A)
     async def of_sources():
         return engine.orderflow.sources()
