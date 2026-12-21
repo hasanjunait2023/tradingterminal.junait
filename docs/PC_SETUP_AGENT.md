@@ -139,7 +139,7 @@ balance (compare with MT5's History for that day). Log both numbers.
 | V-CLI | only if he uses the Claude Code subscription provider | `claude -p --help` lists `--tools`; AI panel answers with that provider |
 | V-TELEGRAM | "Telegram bot token ⚙-এ নিজে দাও, আর তোমার chat id বলো" | create a price alert with Telegram delivery near the current price; the message arrives |
 | V-RITHMIC | "Rithmic login আছে? ⚙ > Rithmic-এ নিজে দাও। `async_rithmic` install করব?" | follow docs/RITHMIC.md "First run" |
-| V-REMOTE | only when `docs/REMOTE.md` exists | follow that doc |
+| V-REMOTE | "phone থেকে app চালাতে চাও? Tailscale install করব (PC), আর তুমি phone-এ Tailscale install করে একই account-এ login করবে?" | follow `docs/REMOTE.md` (Junait sets up the authenticator and approves the phone himself) |
 
 ## Fix loop
 1. Read the error, find the cause (`engine/tt_engine/...` for the engine, `desktop/src/...` for the UI,

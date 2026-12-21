@@ -122,6 +122,11 @@ def _settings() -> list[Check]:
             out.append(Check("rithmic", "WARN", "no password stored", "Junait types it in ⚙ > Rithmic"))
         else:
             out.append(Check("rithmic", "OK", f"{r.system_name} via {r.url}, password stored"))
+    if s.remote.enabled:
+        if not has_secret("remote:totp"):
+            out.append(Check("remote", "WARN", "enabled but no authenticator set", "Junait: ⚙ > Remote access > Set up authenticator"))
+        else:
+            out.append(Check("remote", "OK", f"gateway on 127.0.0.1:{s.remote.port}, trading {'allowed' if s.remote.allow_trading else 'off'}"))
     if not has_secret("telegram:bot"):
         out.append(Check("telegram", "OK", "no bot token (Telegram alerts off; optional)"))
     return out

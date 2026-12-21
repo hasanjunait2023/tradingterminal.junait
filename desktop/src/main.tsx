@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { connectEngine } from './lib/api';
+import { connectEngine, isRemote } from './lib/api';
 import './lib/store';
 import './styles.css';
 import './plugins';
@@ -13,3 +13,6 @@ connectEngine()
 window.tt?.onEngineExit((info) => {
   document.body.insertAdjacentHTML('afterbegin', `<div class="fatal-bar">Engine stopped (code ${info.code}). Restart the app. Open positions keep their broker-side SL/TP.</div>`);
 });
+
+// Phone/browser through the remote gateway: cache the app shell so it opens fast (never API data).
+if (isRemote() && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

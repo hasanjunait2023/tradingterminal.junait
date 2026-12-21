@@ -57,5 +57,9 @@ a bar length and a row size (`auto` picks about 1/1000 of price).
 Forex and gold CFDs have no central order book, so they have no real footprint. For gold order flow
 use CME gold futures (GC/MGC) through Rithmic (coming next, `docs/RITHMIC.md`).
 
+## 7. Phone and other computers
+See `docs/REMOTE.md`: Tailscale (free, private), authenticator code, each new device approved on the PC.
+Remote devices cannot change settings, and can only trade if you allow it on the PC.
+
 ## Data folder
 `%LOCALAPPDATA%\TradingTerminal`: settings.json, terminal.db (orders, deals, journal), engine.log.

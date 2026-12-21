@@ -1,6 +1,6 @@
 // App state fed by engine events. Tiny external store + React hook, no library needed.
 import { useSyncExternalStore } from 'react';
-import { onEvent, type EngineEvent } from './api';
+import { api, isRemote, onEvent, type EngineEvent } from './api';
 
 export interface AccountView {
   id: string; name: string; color: string; kind: 'live' | 'demo' | 'prop'; platform: string; broker: string;
@@ -60,6 +60,20 @@ export function toast(text: string, tone: 'info' | 'good' | 'bad' = 'info') {
 onEvent((e: EngineEvent) => {
   switch (e.type) {
     case 'engine_connected': setState({ connected: true }); break;
+    case 'remote_device_pending': {
+      // New phone/browser signed in with the authenticator code: approve it here, on the PC only.
+      const d = e.device || {};
+      const key = `tt.remote.asked.${d.id}`;
+      if (isRemote() || !d.id || localStorage.getItem(key)) break; // one prompt across all PC windows
+      localStorage.setItem(key, '1');
+      setTimeout(() => {
+        const ok = window.confirm(`New remote device wants access:\n\n${d.name}\nfrom ${d.ip}\n\nApprove it? Only approve a device you are signing in with right now.`);
+        api(`/remote/devices/${d.id}/${ok ? 'approve' : 'revoke'}`, { method: 'POST' })
+          .then(() => toast(ok ? 'Remote device approved' : 'Remote device refused', ok ? 'good' : 'info'))
+          .catch((err) => toast(`Remote device: ${err.message}`, 'bad'));
+      }, 0);
+      break;
+    }
     case 'engine_disconnected': setState({ connected: false }); break;
     case 'account': {
       const a: AccountView = e.account;

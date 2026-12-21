@@ -13,6 +13,8 @@ import socket
 import sys
 from pathlib import Path
 
+import asyncio
+
 import uvicorn
 
 from .config import data_dir, load_settings, settings_path
@@ -47,7 +49,20 @@ def main() -> None:
     app = create_app(engine, token, settings_file=sfile)
     sys.stdout.write(json.dumps({"port": port, "token": token, "data_dir": str(base)}) + "\n")
     sys.stdout.flush()
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", ws_ping_interval=20)
+    servers = [uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", ws_ping_interval=20))]
+    if settings.remote.enabled:
+        from . import remote, secrets as sec
+        static = Path(__file__).resolve().parents[2] / "desktop" / "dist"
+        gw = remote.Gateway(app, token, store, lambda: engine.settings, sec.get_secret, engine.emit, static)
+        # 127.0.0.1 only: Tailscale Serve publishes it inside Junait's tailnet (docs/REMOTE.md)
+        servers.append(uvicorn.Server(uvicorn.Config(gw, host="127.0.0.1", port=settings.remote.port, log_level="warning",
+                                                     lifespan="off", ws_ping_interval=20, proxy_headers=False)))
+        logging.getLogger(__name__).info("remote gateway on 127.0.0.1:%s", settings.remote.port)
+
+    async def serve_all() -> None:
+        await asyncio.gather(*(s.serve() for s in servers))
+
+    asyncio.run(serve_all())
 
 
 if __name__ == "__main__":

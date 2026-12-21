@@ -26,6 +26,9 @@ export async function connectEngine(): Promise<EngineInfo> {
     const got = await window.tt.engine();
     if (!got || got.error) throw new Error(got?.error || 'engine is not running');
     info = got;
+  } else if (isRemote()) {
+    // phone/browser through the remote gateway: same origin, the gateway adds the engine token
+    info = { port: 0, token: '' };
   } else {
     // browser dev mode: http://localhost:5173/?port=8765&token=dev
     const q = new URLSearchParams(location.search);
@@ -35,9 +38,22 @@ export async function connectEngine(): Promise<EngineInfo> {
   return info;
 }
 
+/** Served by the remote gateway (Tailscale), not by Electron (window.tt) or the dev server (?port=). */
+export function isRemote() {
+  return !window.tt && !new URLSearchParams(location.search).get('port');
+}
+
 function base() {
   if (!info) throw new Error('engine not connected');
-  return `http://127.0.0.1:${info.port}`;
+  return isRemote() ? `${location.origin}/api` : `http://127.0.0.1:${info.port}`;
+}
+
+function authHeaders(): Record<string, string> {
+  return isRemote() ? { 'X-TT-Remote': '1' } : { 'X-TT-Token': info!.token };
+}
+
+function checkSignedIn(res: Response) {
+  if (isRemote() && res.status === 401) location.href = '/login';
 }
 
 export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
@@ -45,9 +61,10 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   const res = await fetch(base() + path, {
     ...rest,
     method: rest.method || (json !== undefined ? 'POST' : 'GET'),
-    headers: { 'X-TT-Token': info!.token, ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(rest.headers || {}) },
+    headers: { ...authHeaders(), ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(rest.headers || {}) },
     body: json !== undefined ? JSON.stringify(json) : rest.body,
   });
+  checkSignedIn(res);
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) throw new Error(data?.detail ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : `HTTP ${res.status}`);
@@ -56,8 +73,9 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
 
 export async function* apiStream(path: string, json: unknown): AsyncGenerator<EngineEvent> {
   const res = await fetch(base() + path, {
-    method: 'POST', headers: { 'X-TT-Token': info!.token, 'Content-Type': 'application/json' }, body: JSON.stringify(json),
+    method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(json),
   });
+  checkSignedIn(res);
   if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
   const reader = res.body.getReader();
   const dec = new TextDecoder();
@@ -77,7 +95,7 @@ export async function* apiStream(path: string, json: unknown): AsyncGenerator<En
 
 function openSocket() {
   if (!info) return;
-  socket = new WebSocket(`ws://127.0.0.1:${info.port}/ws?token=${encodeURIComponent(info.token)}`);
+  socket = new WebSocket(isRemote() ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws` : `ws://127.0.0.1:${info.port}/ws?token=${encodeURIComponent(info.token)}`);
   socket.onopen = () => {
     for (const [key, n] of ofWatched) {
       for (let i = 0; i < n; i++) socket?.send(JSON.stringify({ type: 'of_watch', key, on: true }));

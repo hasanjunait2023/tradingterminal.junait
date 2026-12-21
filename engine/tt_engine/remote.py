@@ -248,8 +248,13 @@ class Gateway:
         return b"".join(chunks)
 
     def _same_origin(self, scope: dict) -> bool:
-        origin, host = _header(scope, b"origin"), _header(scope, b"host")
-        return origin is not None and host is not None and origin in (f"https://{host}", f"http://{host}")
+        """The browser's Origin must be this gateway's own address (Host, X-Forwarded-Host from Tailscale,
+        or the configured remote.host). No wildcards: other *.ts.net sites are someone else's."""
+        origin = _header(scope, b"origin")
+        if not origin:
+            return False
+        hosts = {h for h in (_header(scope, b"host"), _header(scope, b"x-forwarded-host"), self.get_settings().remote.host) if h}
+        return any(origin in (f"https://{h}", f"http://{h}") for h in hosts)
 
     def _device(self, scope: dict) -> Optional[dict[str, Any]]:
         return self.devices.by_token(_cookies(scope).get(COOKIE))

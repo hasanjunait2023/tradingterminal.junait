@@ -23,7 +23,8 @@ from .alerts import AlertRule
 from .backtest import StrategySpec
 from .ai.agent import Agent, BudgetExceeded
 from .ai.providers import ProviderError
-from .config import RithmicConfig, Settings, save_settings
+from .config import RemoteConfig, RithmicConfig, Settings, save_settings
+from . import remote as rmt
 from .db import now_ms
 from .engine import Engine
 from .models import AccountConfig, OrderRequest, OrderSource, RiskProfile
@@ -305,6 +306,47 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         engine.settings.rithmic = cfg
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
+        return {"ok": True}
+
+    # ----- remote access (devices are managed here; the gateway itself lives in remote.py) ------------
+    devices = rmt.Devices(engine.store)
+    app.state.devices = devices
+
+    @app.get("/remote/status", dependencies=A)
+    async def remote_status():
+        cfg = engine.settings.remote
+        return {**cfg.model_dump(), "totp_set": secrets.has_secret(rmt.TOTP_REF), "devices": devices.list()}
+
+    @app.put("/settings/remote", dependencies=A)
+    async def put_remote(cfg: RemoteConfig):
+        engine.settings.remote = cfg
+        if settings_file is not None:
+            save_settings(engine.settings, settings_file)
+        return {"ok": True, "note": "restart the app to start or stop the gateway"}
+
+    @app.post("/remote/setup", dependencies=A)
+    async def remote_setup(rotate: bool = False):
+        """Creates (or replaces) the authenticator secret and returns it once, for Junait to scan on the PC."""
+        if secrets.has_secret(rmt.TOTP_REF) and not rotate:
+            raise HTTPException(409, "already set up; rotate to replace it (signs every device out)")
+        sec = rmt.new_totp_secret()
+        secrets.set_secret(rmt.TOTP_REF, sec)
+        if rotate:
+            for d in devices.list():
+                devices.revoke(d["id"])
+        return {"secret": sec, "otpauth": rmt.otpauth_uri(sec)}
+
+    @app.post("/remote/devices/{did}/approve", dependencies=A)
+    async def remote_approve(did: str):
+        if not devices.approve(did):
+            raise HTTPException(404, "no pending device with that id")
+        engine.emit({"type": "remote_device_approved", "id": did})
+        return {"ok": True}
+
+    @app.post("/remote/devices/{did}/revoke", dependencies=A)
+    async def remote_revoke(did: str):
+        if not devices.revoke(did):
+            raise HTTPException(404, "no such device")
         return {"ok": True}
 
     @app.post("/secrets", dependencies=A)

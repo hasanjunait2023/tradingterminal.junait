@@ -24,3 +24,4 @@ Never put a password, key or token here.
 | V-AI | | | |
 | V-TELEGRAM | | | |
 | V-RITHMIC | | | |
+| V-REMOTE | | phone loads, trading refused when off | |

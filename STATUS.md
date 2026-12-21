@@ -22,6 +22,9 @@ Updated 2026-12-21 14:15 UTC. Repo: github.com/hasanjunait2023/tradingterminal.j
 | Market | screener with technical rating, ForexFactory calendar feeding the news lock, RSS news, currency strength + pair heatmap | parser tests; live feeds VERIFY-ON-PC |
 | Order flow | Binance spot/USD-M futures public streams (free), documented diff-depth sync with gap resync, footprint bid x ask with diagonal imbalances and POC, depth heatmap with trade bubbles, DOM ladder with traded volume, delta, CVD, simulator source; "Order flow" workspace | 7 pytest + 3 unit tests + browser test (worst frame 17 ms) |
 | Workspaces | Chart, Market (Bloomberg-style), Quant, Order flow | browser tests |
+| Rithmic | CME futures order flow through async_rithmic (market data only), settings + Credential Manager password | parsing tests; live login VERIFY-ON-PC |
+| Remote + PWA | gateway on 127.0.0.1 for Tailscale Serve: TOTP sign-in with replay and rate limits, new devices approved on the PC, HttpOnly/SameSite cookies, origin checks, settings/secrets never writable remotely, trading off unless allowed, kill switch always; service worker app shell | 5 pytest + phone-size browser test (login, approve, app loads, order refused) |
+| PC tools | `tt_engine.verify` (read-only checks), `tt_engine.bench` (demo-only latency), agent runbook for any coding agent (AGENTS.md, docs/PC_SETUP_AGENT.md) | pytest + simulator runs |
 
 ## Measured here (simulator, headless Chrome with software GL)
 - Order API round trip (risk check + send + refresh): 3-5 ms. Chart first paint after load: 0.7-0.9 s. Idle frame rate 55-58 fps on software rendering (a real GPU will be higher).
@@ -39,6 +42,7 @@ Updated 2026-12-21 14:15 UTC. Repo: github.com/hasanjunait2023/tradingterminal.j
 9. Calendar and news feeds (also blocked here): `python -m tt_engine.verify feeds`.
 10. Packaged exe on Windows (`npm run dist`). The app:// loading, engine start and Pine worker were checked here in Electron on Linux.
 11. Rithmic live data with his login (docs/RITHMIC.md).
+12. Remote access through Tailscale from his phone (docs/REMOTE.md).
 The agent runbook with exact commands and PASS checks for all of these: `docs/PC_SETUP_AGENT.md`.
 
 ## Review pass (fresh-context subagent, 15 findings)
@@ -49,5 +53,5 @@ Known: the simulator resets its balance on restart while the stored peak equity 
 ## Next
 1. Phase 2 (MT5 on his PC): run the setup guide, connect an Exness demo, run the VERIFY-ON-PC list, fix finding 11.
 2. Done: Rithmic connector (market data only), settings, `verify`/`bench` tools, packaging config, agent runbook.
-3. Remote access + PWA: engine serves the web UI behind a separate gateway (passkey/TOTP, device approval) reached through Tailscale.
+3. Done: remote access + PWA (docs/REMOTE.md).
 4. Seconds/tick timeframes on the main chart, packaging config, final review pass.

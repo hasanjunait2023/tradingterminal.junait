@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, isRemote } from '../lib/api';
 import { toast } from '../lib/store';
 
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
@@ -77,6 +77,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button></div>
         <TelegramKey />
         <RithmicSettings />
+        <RemoteSettings />
         <div className="modal-actions"><button onClick={onClose}>Close</button></div>
       </div>
     </div>
@@ -84,6 +85,57 @@ export function Settings({ onClose }: { onClose: () => void }) {
 }
 
 /** Telegram bot token for alert delivery (create a bot with @BotFather; the chat id goes in each alert). */
+function RemoteSettings() {
+  const [st, setSt] = useState<any>(null);
+  const [setup, setSetup] = useState<{ secret: string; otpauth: string } | null>(null);
+  const load = () => api<any>('/remote/status').then(setSt).catch(() => {});
+  useEffect(() => { load(); }, []);
+  if (!st || isRemote()) return null; // remote access is managed on the PC only
+  const save = async (patch: any) => {
+    const { totp_set, devices, ...cfg } = { ...st, ...patch };
+    try { await api('/settings/remote', { method: 'PUT', json: cfg }); setSt({ ...st, ...patch }); toast('Saved. Restart the app to apply.', 'good'); }
+    catch (e: any) { toast(e.message, 'bad'); }
+  };
+  const makeSecret = async (rotate: boolean) => {
+    if (rotate && !window.confirm('Replace the authenticator secret? Every remote device is signed out.')) return;
+    try { setSetup(await api(`/remote/setup${rotate ? '?rotate=true' : ''}`, { method: 'POST' })); load(); }
+    catch (e: any) { toast(e.message, 'bad'); }
+  };
+  const act = async (id: string, what: 'approve' | 'revoke') => {
+    try { await api(`/remote/devices/${id}/${what}`, { method: 'POST' }); load(); } catch (e: any) { toast(e.message, 'bad'); }
+  };
+  return (
+    <>
+      <h4>Remote access (phone and browser through Tailscale) {st.totp_set && <span className="badge">authenticator set</span>}</h4>
+      <div className="form-grid">
+        <label><span><input type="checkbox" checked={st.enabled} onChange={(e) => save({ enabled: e.target.checked })} /> Enabled</span></label>
+        <label><span><input type="checkbox" checked={st.allow_trading} onChange={(e) => save({ allow_trading: e.target.checked })} /> Allow orders from remote devices</span></label>
+        <label>Port (127.0.0.1)<input type="number" value={st.port} onChange={(e) => setSt({ ...st, port: Number(e.target.value) })} onBlur={() => save({ port: st.port })} /></label>
+        <label>Tailscale name<input value={st.host} placeholder="pc-name.tailxxxx.ts.net" onChange={(e) => setSt({ ...st, host: e.target.value })} onBlur={() => save({ host: st.host })} /></label>
+      </div>
+      <div className="modal-actions">
+        {!st.totp_set ? <button onClick={() => makeSecret(false)}>Set up authenticator</button> : <button onClick={() => makeSecret(true)}>Replace authenticator</button>}
+      </div>
+      {setup && (
+        <div className="muted" style={{ userSelect: 'text' }}>
+          Add this key to Google Authenticator, Microsoft Authenticator or Aegis (manual entry, time based). It is shown once.
+          <pre>{setup.secret.match(/.{1,4}/g)?.join(' ')}</pre>
+          <small>{setup.otpauth}</small>
+          <div><button onClick={() => setSetup(null)}>I added it</button></div>
+        </div>
+      )}
+      {st.devices.length > 0 && (
+        <table><thead><tr><th>Device</th><th>From</th><th>State</th><th /></tr></thead><tbody>
+          {st.devices.map((d: any) => (
+            <tr key={d.id}><td title={d.name}>{d.name.slice(0, 40)}</td><td>{d.ip}</td><td>{d.approved_ms ? 'approved' : 'pending'}</td>
+              <td>{!d.approved_ms && <button onClick={() => act(d.id, 'approve')}>Approve</button>} <button className="danger" onClick={() => act(d.id, 'revoke')}>Remove</button></td></tr>
+          ))}
+        </tbody></table>
+      )}
+    </>
+  );
+}
+
 function RithmicSettings() {
   const [cfg, setCfg] = useState<any>(null);
   const [pw, setPw] = useState('');

@@ -65,6 +65,15 @@ class RithmicConfig(BaseModel):
     password_ref: str = "rithmic:password"
 
 
+class RemoteConfig(BaseModel):
+    """Browser and phone access through Tailscale (docs/REMOTE.md). Off until Junait turns it on."""
+    enabled: bool = False
+    port: int = Field(8790, ge=1024, le=65535)  # 127.0.0.1 only; `tailscale serve` publishes it in the tailnet
+    allow_trading: bool = False                  # orders from remote devices (the kill switch always works)
+    session_days: int = Field(30, ge=1, le=90)
+    host: str = ""  # the PC's Tailscale name, e.g. junait-pc.tail1234.ts.net; requests must come from it
+
+
 class Settings(BaseModel):
     version: int = 1
     accounts: list[AccountConfig] = Field(default_factory=list)
@@ -72,6 +81,7 @@ class Settings(BaseModel):
     risk_ceiling: RiskProfile = Field(default_factory=RiskProfile)
     ai: AIConfig = Field(default_factory=AIConfig)
     rithmic: RithmicConfig = Field(default_factory=RithmicConfig)
+    remote: RemoteConfig = Field(default_factory=RemoteConfig)
     engine_port: int = 0  # 0 = pick a free port at start
 
     def account(self, account_id: str) -> AccountConfig:

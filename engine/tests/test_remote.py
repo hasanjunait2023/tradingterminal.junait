@@ -1,0 +1,117 @@
+import base64
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from starlette.testclient import TestClient
+
+from tt_engine import remote
+from tt_engine.db import Store
+
+RFC_SECRET = base64.b32encode(b"12345678901234567890").decode()
+
+
+def test_totp_rfc6238_vectors():
+    # RFC 6238 appendix B (SHA-1), last 6 digits of the 8-digit values
+    assert remote.totp(RFC_SECRET, 59 // 30) == "287082"
+    assert remote.totp(RFC_SECRET, 1111111109 // 30) == "081804"
+    assert remote.totp(RFC_SECRET, 2000000000 // 30) == "279037"
+    assert remote.totp_match(RFC_SECRET, "287082", now=59) == 1
+    assert remote.totp_match(RFC_SECRET, "287082", now=59 + 30) == 1      # one step of clock skew
+    assert remote.totp_match(RFC_SECRET, "287082", now=59 + 65) is None
+    assert remote.totp_match(RFC_SECRET, "28708", now=59) is None
+
+
+def test_policy():
+    assert remote.blocked_reason("PUT", "/settings/accounts", True)
+    assert remote.blocked_reason("POST", "/secrets", True)
+    assert remote.blocked_reason("POST", "/remote/setup", True)
+    assert remote.blocked_reason("POST", "/orders", False)
+    assert remote.blocked_reason("POST", "/proposals/p1/accept", False)
+    assert remote.blocked_reason("POST", "/orders", True) is None
+    assert remote.blocked_reason("POST", "/accounts/a/kill", False) is None  # kill switch always works
+    assert remote.blocked_reason("GET", "/accounts", False) is None
+
+
+def test_limiter():
+    lim = remote.Limiter()
+    for _ in range(remote.MAX_FAILS_PER_IP):
+        lim.fail("1.2.3.4", now=1000)
+    assert lim.blocked("1.2.3.4", now=1001) and not lim.blocked("5.6.7.8", now=1001)
+    assert not lim.blocked("1.2.3.4", now=1000 + remote.FAIL_WINDOW_S + 1)
+    assert lim.use_step(42) and not lim.use_step(42)
+
+
+def make_gateway(tmp_path: Path, allow_trading=False):
+    seen = []
+
+    async def inner(scope, receive, send):
+        if scope["type"] == "websocket":
+            await receive()
+            await send({"type": "websocket.accept"})
+            await send({"type": "websocket.send", "text": scope["query_string"].decode()})
+            await send({"type": "websocket.close", "code": 1000})
+            return
+        seen.append({k.decode(): v.decode() for k, v in scope["headers"]} | {"path": scope["path"]})
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b'{"ok":true}'})
+
+    static = tmp_path / "dist"
+    static.mkdir()
+    (static / "index.html").write_text("<html>app</html>")
+    (static / "manifest.webmanifest").write_text("{}")
+    store = Store(tmp_path / "t.db")
+    cfg = SimpleNamespace(remote=SimpleNamespace(session_days=30, allow_trading=allow_trading, host=""))
+    events = []
+    gw = remote.Gateway(inner, "ENGINE-TOKEN", store, lambda: cfg, lambda ref: RFC_SECRET, events.append, static)
+    return gw, seen, events
+
+
+def test_gateway_login_approval_and_forwarding(tmp_path):
+    gw, seen, events = make_gateway(tmp_path)
+    c = TestClient(gw, base_url="https://pc.example.ts.net")
+    H = {"X-TT-Remote": "1", "Origin": "https://pc.example.ts.net"}
+    assert c.get("/", follow_redirects=False).status_code == 302           # not signed in
+    assert c.get("/api/accounts").status_code == 401
+    assert c.get("/manifest.webmanifest").status_code == 200                # PWA install works before sign-in
+    r = c.post("/auth/login", json={"code": "000000"}, headers=H)
+    assert r.status_code == 401
+    code = remote.totp(RFC_SECRET, int(time.time() // 30))
+    assert c.post("/auth/login", json={"code": code}, headers={"X-TT-Remote": "1", "Origin": "https://evil.example"}).status_code == 403
+    r = c.post("/auth/login", json={"code": code, "name": "Phone"}, headers=H)
+    assert r.status_code == 200 and r.json()["state"] == "pending"
+    assert "HttpOnly" in r.headers["set-cookie"] and "SameSite=Strict" in r.headers["set-cookie"]
+    assert c.post("/auth/login", json={"code": code}, headers=H).status_code == 401  # replay of the same code
+    assert events and events[0]["type"] == "remote_device_pending"
+    assert c.get("/api/accounts").status_code == 401                         # pending device: no API yet
+    did = r.json()["device_id"]
+    assert gw.devices.approve(did)
+    assert c.get("/auth/state", headers=H).json()["state"] == "approved"
+    assert c.get("/").text == "<html>app</html>"
+    assert c.get("/api/accounts").json() == {"ok": True}
+    fwd = seen[-1]
+    assert fwd["x-tt-token"] == "ENGINE-TOKEN" and fwd["path"] == "/accounts" and fwd["origin"] == "app://local"
+    assert "cookie" not in fwd
+    # state changes need the header and the same origin
+    assert c.post("/api/accounts/a/kill").status_code == 403
+    assert c.post("/api/accounts/a/kill", headers=H).status_code == 200
+    assert c.post("/api/orders", json={}, headers=H).status_code == 403   # trading off by default
+    assert c.post("/api/secrets", json={}, headers=H).status_code == 403
+    # websocket: token injected, origin checked
+    with c.websocket_connect("wss://pc.example.ts.net/api/ws", headers={"Origin": "https://pc.example.ts.net"}) as ws:
+        assert "token=ENGINE-TOKEN" in ws.receive_text()
+    assert gw.devices.revoke(did)
+    assert c.get("/api/accounts").status_code == 401
+
+
+def test_gateway_never_serves_outside_static(tmp_path):
+    gw, _, _ = make_gateway(tmp_path)
+    (tmp_path / "secret.txt").write_text("nope")
+    c = TestClient(gw, base_url="https://pc.example.ts.net")
+    H = {"X-TT-Remote": "1", "Origin": "https://pc.example.ts.net"}
+    code = remote.totp(RFC_SECRET, int(time.time() // 30))
+    did = c.post("/auth/login", json={"code": code}, headers=H).json()["device_id"]
+    gw.devices.approve(did)
+    assert "nope" not in c.get("/../secret.txt").text
+    assert "nope" not in c.get("/%2e%2e/secret.txt").text
