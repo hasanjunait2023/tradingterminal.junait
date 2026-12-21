@@ -6,6 +6,7 @@ release/
 __pycache__/
 *.pyc
 .pytest_cache/
+.pytest_tmp/
 # local data and secrets (never commit)
 *.db
 *.db-wal
