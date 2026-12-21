@@ -4,7 +4,11 @@ from __future__ import annotations
 from enum import Enum
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# Requests from outside (API, UI, AI) must never carry NaN or infinity: every comparison with NaN is
+# False, so a NaN stop or price would slip past every 'block if too big' risk check.
+FINITE = ConfigDict(allow_inf_nan=False)
 
 
 class Side(str, Enum):
@@ -30,7 +34,7 @@ class OrderSource(str, Enum):
 
 
 AccountKind = Literal["live", "demo", "prop"]
-Platform = Literal["mt5", "sim", "rithmic", "ctrader"]
+Platform = Literal["mt5", "sim", "rithmic", "ctrader", "exness_api"]
 
 
 class Instrument(BaseModel):
@@ -124,6 +128,8 @@ class AccountInfo(BaseModel):
 class RiskProfile(BaseModel):
     """Junait's rules as defaults: 1%/trade, 5% daily, 20% max drawdown."""
 
+    model_config = FINITE
+
     risk_per_trade_pct: float = Field(1.0, gt=0, le=100)
     daily_loss_pct: float = Field(5.0, gt=0, le=100)
     max_dd_pct: float = Field(20.0, gt=0, le=100)
@@ -131,14 +137,25 @@ class RiskProfile(BaseModel):
     require_sl: bool = True
     warn_at_fraction: float = Field(0.8, gt=0, le=1)
     close_positions_on_daily_limit: bool = False
+    # Pause new orders after this many losing trades in a row (0 = off), for pause_minutes from
+    # the last loss; and after a losing close, no new order on that symbol for N minutes (0 = off).
+    max_losses_in_row: int = Field(0, ge=0, le=50)
+    pause_minutes: int = Field(120, ge=1, le=10_080)
+    symbol_cooldown_minutes: int = Field(0, ge=0, le=1_440)
 
     def is_not_looser_than(self, ceiling: "RiskProfile") -> bool:
+        streak_ok = not ceiling.max_losses_in_row or (
+            0 < self.max_losses_in_row <= ceiling.max_losses_in_row and self.pause_minutes >= ceiling.pause_minutes)
         return (
-            self.risk_per_trade_pct <= ceiling.risk_per_trade_pct
+            streak_ok
+            and self.symbol_cooldown_minutes >= ceiling.symbol_cooldown_minutes
+            and self.risk_per_trade_pct <= ceiling.risk_per_trade_pct
             and self.daily_loss_pct <= ceiling.daily_loss_pct
             and self.max_dd_pct <= ceiling.max_dd_pct
             and self.max_open_risk_pct <= ceiling.max_open_risk_pct
             and (self.require_sl or not ceiling.require_sl)
+            and (self.close_positions_on_daily_limit or not ceiling.close_positions_on_daily_limit)
+            and self.warn_at_fraction <= ceiling.warn_at_fraction
         )
 
 
@@ -155,6 +172,17 @@ class PropRules(BaseModel):
     news_lock_minutes: int = 0
     allow_group_orders: bool = False
     buffer_fraction: float = Field(0.8, gt=0, le=1, description="block at this share of the firm limit")
+    # Live equity guard: on every refresh, floating equity is compared with the firm's daily and max-loss
+    # floors. At warn_at_fraction of a limit a warning goes out; at buffer_fraction pendings are cancelled,
+    # positions closed and the account locked (once). Off only if the firm's rules are checked elsewhere.
+    live_guard: bool = True
+    warn_at_fraction: float = Field(0.6, gt=0, le=1)
+    # The firm's own day reset: reset_hour local time in a zone of reset_tz_offset_min minutes from UTC
+    # (standard time), plus one hour during reset_dst ("eu" for FTMO's CE(S)T, "us" for New-York-close
+    # servers at UTC+2/+3). Leave reset_tz_offset_min empty to use the account's day_reset_utc_hour.
+    reset_tz_offset_min: Optional[int] = Field(None, ge=-720, le=840)
+    reset_dst: Literal["none", "eu", "us"] = "none"
+    reset_hour: int = Field(0, ge=0, le=23)
 
 
 class AccountConfig(BaseModel):
@@ -170,13 +198,22 @@ class AccountConfig(BaseModel):
     credential_ref: str = ""  # key in the OS credential store, never the password itself
     day_reset_utc_hour: int = Field(0, ge=0, le=23)  # Exness server day = UTC 00:00
     symbol_map: dict[str, str] = Field(default_factory=dict)  # canonical -> broker symbol
+    # Broker REST/WebSocket APIs (platform exness_api). `login` is the trading account number. The API key
+    # and private key live in the OS credential store under credential_ref exness_api:<id>, never here.
+    api_host: str = ""  # Exness: the Gateway hostname from Personal Area > API Management > DNS Hostnames
+    api_environment: Literal["demo", "live"] = "demo"  # live also needs kind "live" and allow_live_trading
+    allow_live_trading: bool = False
+    allowed_symbols: list[str] = Field(default_factory=list)  # empty = every symbol the API offers
     risk: RiskProfile = Field(default_factory=RiskProfile)
     prop: Optional[PropRules] = None
     enabled: bool = True
 
 
 class OrderRequest(BaseModel):
-    client_order_id: str = Field(min_length=8, max_length=64)
+    model_config = FINITE
+
+    # idempotency key and broker comment/tag: plain ASCII only, so it survives every broker and key rule
+    client_order_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9._:-]{8,64}$")
     account_id: str
     symbol: str  # canonical (XAUUSD); mapped to broker symbol per account
     side: Side

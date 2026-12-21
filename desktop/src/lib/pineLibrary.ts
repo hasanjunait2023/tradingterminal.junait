@@ -1,5 +1,7 @@
 // Strategy and indicator templates for the Pine editor, written for this app (open logic, not
 // copies of anyone's script). Each strategy risks a fixed % of equity per trade with a stop.
+import { CLASSIC_STRATEGIES } from './pineStrategies';
+
 export interface PineTemplate { id: string; name: string; kind: 'strategy' | 'indicator'; source: string }
 
 const header = (title: string) => `//@version=5
@@ -171,6 +173,7 @@ pdl = request.security(syminfo.tickerid, "D", low[1], lookahead=barmerge.lookahe
 plot(pdh, "PDH", color.red, style=plot.style_stepline)
 plot(pdl, "PDL", color.green, style=plot.style_stepline)
 ` },
+  ...CLASSIC_STRATEGIES,
 ];
 
 // Rule-strategy templates for the engine backtester (JSON condition language).

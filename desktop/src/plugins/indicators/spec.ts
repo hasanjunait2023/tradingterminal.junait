@@ -68,6 +68,8 @@ export interface Spec {
   viewport?: boolean;
   /** extra symbols/timeframes to fetch before compute */
   series?: (inputs: Record<string, InputVal>, chart: { symbol: string; timeframe: string }) => ExtraSeries[];
+  /** re-fetch the extra series this often (ms), so higher-timeframe panels stay current */
+  refreshMs?: number;
   compute: (bars: readonly Bar[], inputs: Record<string, InputVal>, env: ComputeEnv) => Output;
 }
 

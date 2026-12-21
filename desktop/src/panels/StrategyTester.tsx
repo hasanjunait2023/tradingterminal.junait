@@ -49,13 +49,193 @@ function ResultView({ r }: { r: Result }) {
       {r.info && <div className="muted">{r.info}</div>}
       <div className="metric-grid">{cells.map(([k, v, tone]) => <div key={k}><span>{k}</span><b className={tone}>{v}</b></div>)}</div>
       <Equity points={r.equity} />
-      <table>
+      <MonteCarlo trades={r.trades} />
+      <div className="trades-scroll"><table>
         <thead><tr><th>Side</th><th>Entry</th><th>Price</th><th>Exit</th><th>Price</th><th>Why</th><th>P/L</th><th>R</th></tr></thead>
         <tbody>{r.trades.slice().reverse().slice(0, 300).map((t, i) => (
           <tr key={i}><td className={t.side === 'long' ? 'buy' : 'sell'}>{t.side}</td><td>{fmtT(t.entry_time)}</td><td>{px(t.entry)}</td><td>{fmtT(t.exit_time)}</td>
             <td>{t.exit ? px(t.exit) : 'open'}</td><td>{t.reason ?? ''}</td><td className={t.pnl >= 0 ? 'good' : 'bad'}>{num(t.pnl)}</td><td>{t.r != null ? num(t.r, 2) : '—'}</td></tr>
         ))}</tbody>
+      </table></div>
+    </div>
+  );
+}
+
+
+// ----- Monte Carlo on the closed trades ---------------------------------------------------------
+function Fan({ paths, median }: { paths: number[][]; median: number[] }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || !paths.length) return;
+    const dpr = devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    c.width = w * dpr; c.height = h * dpr;
+    const g = c.getContext('2d')!;
+    g.scale(dpr, dpr);
+    const all = paths.flat();
+    const lo = Math.min(...all), hi = Math.max(...all);
+    const len = Math.max(...paths.map((p) => p.length));
+    const X = (i: number) => (i / Math.max(1, len - 1)) * (w - 8) + 4;
+    const Y = (v: number) => h - 6 - ((v - lo) / (hi - lo || 1)) * (h - 12);
+    const start = paths[0]![0]!;
+    g.strokeStyle = '#2a3442'; g.beginPath(); g.moveTo(0, Y(start)); g.lineTo(w, Y(start)); g.stroke();
+    g.lineWidth = 1;
+    for (const p of paths) {
+      g.strokeStyle = p[p.length - 1]! >= start ? 'rgba(38,166,154,.28)' : 'rgba(239,83,80,.28)';
+      g.beginPath(); p.forEach((v, i) => (i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)))); g.stroke();
+    }
+    g.strokeStyle = '#4c8dff'; g.lineWidth = 2;
+    g.beginPath(); median.forEach((v, i) => (i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)))); g.stroke();
+  }, [paths, median]);
+  return <canvas ref={ref} className="equity fan" />;
+}
+
+function MonteCarlo({ trades }: { trades: TradeRow[] }) {
+  const acc = useApp((s) => (s.activeAccount ? s.accounts[s.activeAccount] : undefined));
+  const [method, setMethod] = useState<'bootstrap' | 'shuffle'>('bootstrap');
+  const [target, setTarget] = useState('');
+  const [out, setOut] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const closed = trades.filter((t) => t.exit_time);
+  useEffect(() => setOut(null), [trades]);
+  if (closed.length < 5) return null;
+  const run = async () => {
+    setBusy(true);
+    try {
+      const rs = closed.map((t) => t.r);
+      const useR = rs.every((x) => typeof x === 'number' && Number.isFinite(x));
+      setOut(await api('/backtest/montecarlo', { json: {
+        pnls: closed.map((t) => t.pnl), r: useR ? rs : null, risk_pct: acc?.risk.risk_per_trade_pct ?? 1, method, runs: 2000,
+        dd_limit_pct: acc?.risk.max_dd_pct ?? 20, target_pct: target ? Number(target) : null,
+      } }));
+    } catch (e) { toast(`Monte Carlo: ${(e as Error).message}`, 'bad'); } finally { setBusy(false); }
+  };
+  const row = (label: string, o: Record<string, number>, unit = '%') => (
+    <tr><td>{label}</td>{['5', '25', '50', '75', '95'].map((k) => <td key={k}>{num(o[k], unit ? 1 : 0)}{unit}</td>)}</tr>
+  );
+  return (
+    <div className="mc">
+      <div className="panel-bar wrap">
+        <b>Monte Carlo</b>
+        <select value={method} onChange={(e) => setMethod(e.target.value as any)} title="Bootstrap draws trades with replacement; shuffle keeps the same trades in a new order">
+          <option value="bootstrap">Bootstrap (resample trades)</option><option value="shuffle">Shuffle (same trades, new order)</option>
+        </select>
+        <label className="inline">Prop target % <input type="number" min={0} step={1} value={target} onChange={(e) => setTarget(e.target.value)} style={{ width: 56 }} placeholder="—" /></label>
+        <button disabled={busy} onClick={run}>{busy ? 'Running…' : 'Run 2,000 paths'}</button>
+      </div>
+      {out && (
+        <>
+          <div className="metric-grid">
+            <div><span>Chance of a loss</span><b className={out.prob_loss > 20 ? 'bad' : ''}>{num(out.prob_loss, 1)}%</b></div>
+            <div><span>Chance of hitting {out.dd_limit_pct}% drawdown</span><b className={out.prob_dd_limit > 5 ? 'bad' : 'good'}>{num(out.prob_dd_limit, 1)}%</b></div>
+            {out.prob_target_first != null && <div><span>Target before drawdown limit</span><b>{num(out.prob_target_first, 1)}%</b></div>}
+            <div><span>Basis</span><b>{out.basis === 'r' ? `R at ${acc?.risk.risk_per_trade_pct ?? 1}% risk` : 'money'}</b></div>
+          </div>
+          <Fan paths={out.paths} median={out.median_path} />
+          <table className="mc-table">
+            <thead><tr><th>Percentile</th><th>5th</th><th>25th</th><th>50th</th><th>75th</th><th>95th</th></tr></thead>
+            <tbody>
+              {row('Return', out.final_return_pct)}
+              {row('Max drawdown', out.max_dd_pct)}
+              {row('Losing streak', out.losing_streak, '')}
+            </tbody>
+          </table>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ----- sweep and walk-forward for rule strategies ----------------------------------------------
+const METRIC_LABEL: Record<string, string> = { net: 'Net', profit_factor: 'Profit factor', expectancy: 'Expectancy', avg_r: 'Avg R', sharpe_per_trade: 'Sharpe/trade', win_rate: 'Win rate' };
+
+function setPath(obj: any, path: string, v: number) {
+  const ks = path.split('.');
+  let cur = obj;
+  for (const k of ks.slice(0, -1)) { if (cur[k] == null) cur[k] = {}; cur = cur[k]; }
+  cur[ks[ks.length - 1]!] = v;
+}
+
+function Optimizer({ json, setJson, ctx }: { json: string; setJson: (s: string) => void; ctx: { acc: string; sym: string; timeframe: string; days: number; magnifier: boolean } }) {
+  const [p1, setP1] = useState(() => localStorage.getItem('tt.opt.p1') || 'stop.atr = 1, 1.5, 2, 2.5');
+  const [p2, setP2] = useState(() => localStorage.getItem('tt.opt.p2') || 'target.r = 1, 1.5, 2, 3');
+  const [metric, setMetric] = useState('net');
+  const [mode, setMode] = useState<'sweep' | 'walk_forward'>('sweep');
+  const [folds, setFolds] = useState(4);
+  const [busy, setBusy] = useState(false);
+  const [out, setOut] = useState<any>(null);
+  useEffect(() => { localStorage.setItem('tt.opt.p1', p1); localStorage.setItem('tt.opt.p2', p2); }, [p1, p2]);
+  const parse = (s: string) => {
+    const [path, vals] = s.split('=').map((x) => x?.trim());
+    if (!path || !vals) return null;
+    const values = vals.split(',').map((x) => Number(x.trim())).filter((x) => Number.isFinite(x));
+    return values.length ? { path, values } : null;
+  };
+  const run = async () => {
+    let strategy: any;
+    try { strategy = JSON.parse(json); } catch (e) { toast(`Strategy JSON: ${(e as Error).message}`, 'bad'); return; }
+    strategy.magnifier = ctx.magnifier;
+    const params = [parse(p1), parse(p2)].filter(Boolean);
+    if (!params.length) { toast('Give at least one parameter, like stop.atr = 1, 1.5, 2', 'bad'); return; }
+    setBusy(true); setOut(null);
+    try {
+      const now = Date.now();
+      setOut(await api('/backtest/optimize', { json: { account_id: ctx.acc, symbol: ctx.sym, timeframe: ctx.timeframe, from_ms: now - ctx.days * 86_400_000, to_ms: now,
+        strategy, optimize: { params, metric, mode, folds, min_trades: 5 } } }));
+    } catch (e) { toast(`Optimize: ${(e as Error).message}`, 'bad'); } finally { setBusy(false); }
+  };
+  const apply = (combo: Record<string, number>) => {
+    try { const st = JSON.parse(json); for (const [k, v] of Object.entries(combo)) setPath(st, k, v); setJson(JSON.stringify(st, null, 2)); toast('Settings copied into the strategy', 'good'); }
+    catch (e) { toast((e as Error).message, 'bad'); }
+  };
+  const heat = () => {
+    const rows: any[] = out.rows;
+    const scores = rows.map((r) => r.score).filter((x: any) => x != null) as number[];
+    const lo = Math.min(...scores), hi = Math.max(...scores);
+    const tone = (v: number | null) => (v == null ? 'transparent' : `hsla(${((v - lo) / (hi - lo || 1)) * 120}, 60%, 40%, .55)`);
+    const val = (r: any) => (r?.metrics ? r.metrics[metric] : null);
+    const [a, b] = out.axes as number[][];
+    const find = (x: number, y?: number) => rows.find((r) => r.params[out.params[0]] === x && (y == null || r.params[out.params[1]] === y));
+    return (
+      <table className="heat">
+        <thead><tr><th>{out.params[0]}{b ? ` \\ ${out.params[1]}` : ''}</th>{(b ?? [null]).map((y, i) => <th key={i}>{y ?? METRIC_LABEL[metric]}</th>)}</tr></thead>
+        <tbody>{a!.map((x) => (
+          <tr key={x}><th>{x}</th>{(b ?? [undefined]).map((y, i) => { const r = find(x, y as any); const v = val(r);
+            return <td key={i} style={{ background: tone(r?.score ?? null) }} title={r?.metrics ? `${r.metrics.trades} trades · PF ${num(r.metrics.profit_factor)} · DD ${num(r.metrics.max_dd_pct)}%` : r?.error ?? 'too few trades'}
+              onClick={() => r && apply(r.params)}>{v == null ? '—' : num(v)}{r?.metrics ? <small> · {r.metrics.trades}</small> : null}</td>; })}</tr>
+        ))}</tbody>
       </table>
+    );
+  };
+  return (
+    <div className="opt">
+      <div className="panel-bar wrap">
+        <b>Optimize</b>
+        <input value={p1} onChange={(e) => setP1(e.target.value)} style={{ width: 190 }} title="dotted path = values" />
+        <input value={p2} onChange={(e) => setP2(e.target.value)} style={{ width: 190 }} placeholder="second parameter (optional)" />
+        <select value={metric} onChange={(e) => setMetric(e.target.value)}>{Object.entries(METRIC_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select value={mode} onChange={(e) => setMode(e.target.value as any)}><option value="sweep">Sweep (heatmap)</option><option value="walk_forward">Walk-forward</option></select>
+        {mode === 'walk_forward' && <label className="inline">Folds <input type="number" min={2} max={12} value={folds} onChange={(e) => setFolds(Number(e.target.value))} style={{ width: 48 }} /></label>}
+        <button disabled={busy || !ctx.acc} onClick={run}>{busy ? 'Running…' : mode === 'sweep' ? 'Run sweep' : 'Run walk-forward'}</button>
+      </div>
+      {out?.mode === 'sweep' && (<>{heat()}<div className="muted">Click a cell to copy its settings into the strategy. Small numbers are trade counts; settings with fewer than 5 trades are blank.</div></>)}
+      {out?.mode === 'walk_forward' && (
+        <>
+          <div className="metric-grid">
+            <div><span>Out-of-sample net</span><b className={out.out_of_sample.net >= 0 ? 'good' : 'bad'}>{num(out.out_of_sample.net)} ({num(out.out_of_sample.net_pct)}%)</b></div>
+            <div><span>Out-of-sample trades</span><b>{out.out_of_sample.trades}</b></div>
+            <div><span>Profit factor</span><b>{num(out.out_of_sample.profit_factor)}</b></div>
+            <div><span>Efficiency</span><b className={out.efficiency_pct != null && out.efficiency_pct < 50 ? 'bad' : ''} title="Out-of-sample return as a share of the tuned in-sample return; well under 50% hints at overfitting">{out.efficiency_pct == null ? '—' : `${num(out.efficiency_pct, 0)}%`}</b></div>
+          </div>
+          {out.equity?.length > 1 && <Equity points={out.equity} />}
+          <table><thead><tr><th>Fold</th><th>Settings picked in-sample</th><th>In-sample net %</th><th>Out-of-sample net %</th><th>OOS trades</th></tr></thead>
+            <tbody>{out.folds.map((f: any) => (
+              <tr key={f.fold}><td>{f.fold}</td><td>{f.params ? Object.entries(f.params).map(([k, v]) => `${k}=${v}`).join(', ') : f.note}</td>
+                <td>{f.in_sample ? num(f.in_sample.net_pct) : '—'}</td><td className={f.out_of_sample?.net_pct >= 0 ? 'good' : 'bad'}>{f.out_of_sample ? num(f.out_of_sample.net_pct) : '—'}</td><td>{f.out_of_sample?.trades ?? '—'}</td></tr>
+            ))}</tbody></table>
+        </>
+      )}
     </div>
   );
 }
@@ -106,6 +286,8 @@ function RulesTab() {
         <button className="primary" disabled={busy || !acc} onClick={run}>{busy ? 'Running…' : 'Run backtest'}</button>
       </div>
       <textarea className="json-edit" spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
+      <div className="muted">Costs you can add to the strategy: spread, commission_per_lot, slippage (price units), swap_long and swap_short (per lot per night, negative = you pay), triple_swap_weekday (2 = Wednesday).</div>
+      <Optimizer json={json} setJson={setJson} ctx={{ acc: acc ?? '', sym, timeframe, days, magnifier }} />
       {res && <ResultView r={res} />}
     </div>
   );

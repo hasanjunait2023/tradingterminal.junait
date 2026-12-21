@@ -1,57 +1,281 @@
-import { api } from '../lib/api';
-import { EMPTY, toast, useApp } from '../lib/store';
+import { useEffect, useRef, useState } from 'react';
+import { api, onEvent } from '../lib/api';
+import { setChartSymbol } from '../lib/chartBridge';
+import { EMPTY, toast, useApp, type Position } from '../lib/store';
+import { bulkSummary, bulkTargets, guessPipSize, parsePartialVolume, pipsMoved, type CloseWhich } from './tradeRules';
+import { ManagePosition } from './ManagePosition';
+import { managedIndex, ocoIndex, ocoProblem, ruleSummary } from './manageRules';
+import { slTpPatch } from './slTpEdit.ts';
 
+type Tab = 'open' | 'pending' | 'closed';
+type Which = CloseWhich;
+
+// matches the engine: only "all" and "pendings" touch pending orders; the rest close positions only
+const CLOSE_MENU: [Which, string][] = [
+  ['all', 'Close all positions and cancel pending orders'], ['profitable', 'Close profitable positions'], ['losing', 'Close losing positions'],
+  ['buys', 'Close buy positions'], ['sells', 'Close sell positions'], ['symbol', 'Close positions on this symbol'], ['pendings', 'Cancel pending orders'],
+];
+
+// the instrument's own pip size, fetched once per account + symbol; the price-text guess is used only while it loads
+const pipCache = new Map<string, number>();
+const pipLoading = new Set<string>();
+function usePipSizes(acc: string, symbols: string[]): (symbol: string) => number | undefined {
+  const [, bump] = useState(0);
+  const want = [...new Set(symbols)].sort().join('\n');
+  useEffect(() => {
+    if (!acc) return;
+    let live = true;
+    for (const sym of want ? want.split('\n') : []) {
+      const k = `${acc}|${sym}`;
+      if (pipCache.has(k) || pipLoading.has(k)) continue;
+      pipLoading.add(k);
+      api<{ pip_size: number }>(`/instrument/${encodeURIComponent(acc)}/${encodeURIComponent(sym)}`)
+        .then((i) => { if (i?.pip_size > 0) { pipCache.set(k, i.pip_size); if (live) bump((x) => x + 1); } })
+        .catch(() => {})
+        .finally(() => pipLoading.delete(k));
+    }
+    return () => { live = false; };
+  }, [acc, want]);
+  return (symbol) => pipCache.get(`${acc}|${symbol}`);
+}
+/** Active trade-management rules and OCO pairs, reloaded when the engine reports a change. */
+function useManaged(acc: string, tickets: string, managedCount: number | undefined) {
+  const [data, setData] = useState<{ positions: any[]; oco: any[] }>({ positions: [], oco: [] });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!acc) return;
+    let live = true;
+    api<{ positions: any[]; oco: any[] }>('/manage').then((d) => { if (live && d) setData(d); }).catch(() => {});
+    return () => { live = false; };
+  }, [acc, tickets, managedCount, tick]);
+  useEffect(() => onEvent((e) => {
+    if (e.type === 'manage' || e.type === 'trade_closed' || e.type === 'order' || (e.type === 'notify' && e.kind === 'manage')) setTick((x) => x + 1);
+  }), []);
+  return { ...data, reload: () => setTick((x) => x + 1) };
+}
+const fmtTime = (ms: number | null | undefined) => (ms ? new Date(ms).toLocaleString(undefined, { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+
+/** Open / Pending / Closed tabs with bulk close (Exness-style) and in-row SL/TP editing. */
 export function Positions() {
   const acc = useApp((s) => s.activeAccount);
+  const symbol = useApp((s) => s.activeSymbol);
   const positions = useApp((s) => s.positions[s.activeAccount] || EMPTY);
   const pendings = useApp((s) => s.pendings[s.activeAccount] || EMPTY);
+  const quotes = useApp((s) => s.quotes);
+  const [tab, setTab] = useState<Tab>('open');
+  const [menu, setMenu] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [parting, setParting] = useState<{ ticket: number; text: string } | null>(null);
+  const [closed, setClosed] = useState<any[]>([]);
+  const [managing, setManaging] = useState<{ ticket: number; symbol: string } | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const managedCount = useApp((s) => (s.accounts[s.activeAccount] as any)?.managed as number | undefined);
+  const mg = useManaged(acc, [...positions.map((p) => p.ticket), 0, ...pendings.map((o) => o.ticket)].join(','), managedCount);
+  const managed = managedIndex(mg.positions);
+  const oco = ocoIndex(mg.oco, acc);
+  const ocoWhy = ocoProblem(picked, oco);
   const a = encodeURIComponent(acc);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  async function call(path: string, label: string) {
+  useEffect(() => {
+    if (tab !== 'closed' || !acc) return;
+    const load = () => api(`/journal/trades?account_id=${a}&limit=200`).then((d) => setClosed(d.trades.filter((t: any) => t.status !== 'open'))).catch(() => {});
+    load();
+    return onEvent((e) => { if (e.type === 'trade_closed') load(); });
+  }, [tab, acc]);
+  useEffect(() => {
+    if (!menu) return;
+    const off = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    window.addEventListener('mousedown', off);
+    return () => window.removeEventListener('mousedown', off);
+  }, [menu]);
+
+  async function call(path: string, label: string, json: any = {}) {
     try {
-      const r = await api(path, { json: {} });
+      const r = await api(path, { json });
       const bad = Array.isArray(r) ? r.find((x: any) => x.ok === false) : r.ok === false ? r : null;
       if (bad) toast(`${label}: ${bad.message}`, 'bad'); else toast(label, 'good');
     } catch (e: any) { toast(`${label}: ${e.message}`, 'bad'); }
   }
 
+  function bulk(which: Which, label: string) {
+    setMenu(false);
+    const t = bulkTargets(which, positions, pendings.length, symbol);
+    if (!t.positions && !t.pendings) { toast('Nothing to close', 'info'); return; }
+    const what = [t.positions ? `close ${t.positions} position${t.positions === 1 ? '' : 's'}` : '', t.pendings ? `cancel ${t.pendings} pending order${t.pendings === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+    if (!confirm(`${label}${which === 'symbol' ? ` (${symbol})` : ''}: this will ${what}. Continue?`)) return;
+    label = `${label}: ${bulkSummary(t)}`;
+    call(`/accounts/${a}/close_all`, label, { which, symbol: which === 'symbol' ? symbol : undefined });
+  }
+
+  // keep the OCO picks to orders that are still pending
+  useEffect(() => { setPicked((p) => p.filter((t) => pendings.some((o) => o.ticket === t))); }, [pendings]);
+  useEffect(() => { setPicked([]); }, [acc]);
+  const togglePick = (t: number) => setPicked((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t].slice(-2)));
+  async function linkOco() {
+    if (ocoWhy) { toast(ocoWhy, 'bad'); return; }
+    const [x, y] = picked;
+    try {
+      await api('/orders/oco', { json: { account: acc, ticket_a: x, ticket_b: y } });
+      toast(`OCO: when #${x} or #${y} fills, the other is cancelled`, 'good');
+      setPicked([]); mg.reload();
+    } catch (e: any) { toast(`OCO: ${e.message}`, 'bad'); }
+  }
+  async function unlinkOco(id: string) {
+    try { await api(`/orders/oco/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('OCO link removed; both orders stay', 'info'); mg.reload(); }
+    catch (e: any) { toast(`OCO: ${e.message}`, 'bad'); }
+  }
+
   const total = positions.reduce((s, p) => s + p.profit, 0);
+  const pipOf = usePipSizes(acc, positions.map((p) => p.symbol));
+  const pipsOf = (p: Position) => {
+    const q = quotes[`${acc}|${p.symbol}`];
+    if (!q) return null;
+    const now = p.side === 'buy' ? q.bid : q.ask;
+    return { now, pips: pipsMoved(p.side, p.open_price, now, pipOf(p.symbol) ?? guessPipSize(p.symbol, p.open_price)) };
+  };
+  function partClose(p: Position, text: string) {
+    const r = parsePartialVolume(text, p.volume);
+    if (!r.ok) { toast(r.error, 'bad'); return; } // nothing is sent
+    setParting(null);
+    call(`/positions/${a}/${p.ticket}/close`, `Closed ${r.volume} of ${p.volume} lots ${p.symbol}`, { volume: r.volume });
+  }
+
   return (
     <div className="table-panel">
       <div className="panel-bar">
-        <span>{positions.length} positions · {pendings.length} orders · P/L <b className={total >= 0 ? 'good' : 'bad'}>{total.toFixed(2)}</b></span>
-        <button className="danger" disabled={!positions.length && !pendings.length}
-          onClick={() => confirm('Close every position and cancel every order on this account?') && call(`/accounts/${a}/close_all`, 'Closed all')}>Close all</button>
+        <nav className="tabs">
+          <button className={tab === 'open' ? 'on' : ''} onClick={() => setTab('open')}>Open {positions.length ? <span className="badge">{positions.length}</span> : null}</button>
+          <button className={tab === 'pending' ? 'on' : ''} onClick={() => setTab('pending')}>Pending {pendings.length ? <span className="badge">{pendings.length}</span> : null}</button>
+          <button className={tab === 'closed' ? 'on' : ''} onClick={() => setTab('closed')}>Closed</button>
+        </nav>
+        {tab === 'pending' && pendings.length > 1 && (
+          <span className="oco-bar">
+            <span className="muted">{picked.length ? `${picked.length} of 2 selected` : 'Select two orders to link'}</span>
+            <button disabled={!!ocoWhy} title={ocoWhy ?? 'When one of the two orders fills, the engine cancels the other'} onClick={linkOco}>Link as OCO</button>
+          </span>
+        )}
+        <span>P/L <b className={total >= 0 ? 'good' : 'bad'}>{total >= 0 ? '+' : ''}{total.toFixed(2)}</b></span>
+        <div className="split" ref={menuRef}>
+          <button className="danger" disabled={!positions.length && !pendings.length} onClick={() => bulk('all', 'Closed all')}>Close all</button>
+          <button className="danger caret" aria-label="More close options" disabled={!positions.length && !pendings.length} onClick={() => setMenu((m) => !m)}>▾</button>
+          {menu && (
+            <div className="menu">
+              {CLOSE_MENU.map(([w, label]) => <div key={w} className="menu-item" onClick={() => bulk(w, label)}>{label}{w === 'symbol' ? ` (${symbol})` : ''}</div>)}
+            </div>
+          )}
+        </div>
       </div>
-      <table>
-        <thead><tr><th>Symbol</th><th>Side</th><th>Lot</th><th>Open</th><th>SL</th><th>TP</th><th>P/L</th><th /></tr></thead>
-        <tbody>
-          {positions.map((p) => (
-            <tr key={p.ticket}>
-              <td>{p.symbol}</td><td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{p.open_price}</td>
-              <td>{p.sl ?? '—'}</td><td>{p.tp ?? '—'}</td><td className={p.profit >= 0 ? 'good' : 'bad'}>{p.profit.toFixed(2)}</td>
-              <td className="row-actions">
-                <button onClick={() => call(`/positions/${a}/${p.ticket}/close`, `Closed ${p.symbol}`)}>Close</button>
-                <button onClick={() => {
-                  const v = prompt(`Close how many lots of ${p.volume}?`, String(Math.round(p.volume * 50) / 100));
-                  if (v) api(`/positions/${a}/${p.ticket}/close`, { json: { volume: Number(v) } }).then(() => toast('Partly closed', 'good')).catch((e) => toast(e.message, 'bad'));
-                }}>Part</button>
-                <button title="Move SL to entry" disabled={p.sl != null && (p.side === 'buy' ? p.sl >= p.open_price : p.sl <= p.open_price)}
-                  onClick={() => api(`/positions/${a}/${p.ticket}/modify`, { json: { sl: p.open_price, tp: p.tp } })
-                    .then((r) => toast(r.ok === false ? `Break-even refused: ${r.message}` : 'SL at break-even', r.ok === false ? 'bad' : 'good'))}>BE</button>
-              </td>
-            </tr>
-          ))}
-          {pendings.map((o) => (
-            <tr key={o.ticket} className="pending">
-              <td>{o.symbol}</td><td className={o.side}>{o.side} {o.type}</td><td>{o.volume}</td><td>{o.price}</td>
-              <td>{o.sl ?? '—'}</td><td>{o.tp ?? '—'}</td><td>pending</td>
-              <td className="row-actions"><button onClick={() => call(`/orders/${a}/${o.ticket}/cancel`, 'Order cancelled')}>Cancel</button></td>
-            </tr>
-          ))}
-          {!positions.length && !pendings.length && <tr><td colSpan={8} className="muted">No open positions</td></tr>}
-        </tbody>
-      </table>
+      {tab === 'open' && (
+        <table>
+          <thead><tr><th>Symbol</th><th>Type</th><th>Lot</th><th>Open</th><th>Now</th><th>Pips</th><th>SL</th><th>TP</th><th>Opened</th><th>P/L</th><th /></tr></thead>
+          <tbody>
+            {positions.map((p) => {
+              const live = pipsOf(p);
+              return editing === p.ticket
+                ? <EditRow key={p.ticket} p={p} acc={acc} onDone={() => setEditing(null)} />
+                : (
+                  <tr key={p.ticket}>
+                    <td><span className="link" onClick={() => setChartSymbol(p.symbol)}>{p.symbol}</span>
+                      {managed.has(`${acc}|${p.ticket}`) && <span className="chip accent mng-badge" title={`Managed: ${ruleSummary(managed.get(`${acc}|${p.ticket}`)?.rules)}`}>Managed</span>}</td>
+                    <td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{p.open_price}</td>
+                    <td>{live?.now ?? '—'}</td><td className={live && live.pips >= 0 ? 'good' : 'bad'}>{live ? live.pips.toFixed(1) : '—'}</td>
+                    <td>{p.sl ?? '—'}</td><td>{p.tp ?? '—'}</td><td>{fmtTime(p.open_time_ms)}</td>
+                    <td className={p.profit >= 0 ? 'good' : 'bad'}>{p.profit.toFixed(2)}</td>
+                    <td className="row-actions">
+                      <button title="Edit SL / TP" aria-label={`Edit SL and TP of ${p.symbol} #${p.ticket}`} onClick={() => setEditing(p.ticket)}>✎</button>
+                      <button className={managed.has(`${acc}|${p.ticket}`) ? 'on' : ''} title="Break-even, trailing stop and take-profit ladder" onClick={() => setManaging({ ticket: p.ticket, symbol: p.symbol })}>Manage</button>
+                      <button title="Move SL to entry" disabled={p.sl != null && (p.side === 'buy' ? p.sl >= p.open_price : p.sl <= p.open_price)}
+                        onClick={() => api(`/positions/${a}/${p.ticket}/modify`, { json: { sl: p.open_price } })
+                          .then((r) => toast(r.ok === false ? `Break-even refused: ${r.message}` : 'SL at break-even', r.ok === false ? 'bad' : 'good'))}>BE</button>
+                      {parting?.ticket === p.ticket ? (
+                        <span className="part-close">
+                          <input aria-label={`Lots to close of ${p.volume}`} autoFocus inputMode="decimal" value={parting.text}
+                            onChange={(e) => setParting({ ticket: p.ticket, text: e.target.value })}
+                            onKeyDown={(e) => { if (e.key === 'Enter') partClose(p, parting.text); else if (e.key === 'Escape') setParting(null); }} />
+                          <button className="danger" title={`Close part of ${p.volume} lots`} onClick={() => partClose(p, parting.text)}>Close part</button>
+                          <button title="Cancel" onClick={() => setParting(null)}>Cancel</button>
+                        </span>
+                      ) : <button title="Close part of the position" onClick={() => setParting({ ticket: p.ticket, text: String(Math.round(p.volume * 50) / 100) })}>Part</button>}
+                      <button title="Close" aria-label={`Close ${p.symbol} #${p.ticket}`} onClick={() => call(`/positions/${a}/${p.ticket}/close`, `Closed ${p.symbol}`)}>✕</button>
+                    </td>
+                  </tr>
+                );
+            })}
+            {!positions.length && <tr><td colSpan={11} className="muted">No open positions</td></tr>}
+          </tbody>
+        </table>
+      )}
+      {tab === 'pending' && (
+        <table>
+          <thead><tr><th className="pick-col"><span className="sr-only">Select for OCO</span></th><th>Symbol</th><th>Type</th><th>Lot</th><th>Price</th><th>SL</th><th>TP</th><th /></tr></thead>
+          <tbody>
+            {pendings.map((o) => {
+              const pair = oco.get(o.ticket);
+              return (
+                <tr key={o.ticket} className={picked.includes(o.ticket) ? 'active' : ''}>
+                  <td className="pick-col"><input type="checkbox" aria-label={`Select ${o.symbol} #${o.ticket} for OCO`} disabled={!!pair} checked={picked.includes(o.ticket)} onChange={() => togglePick(o.ticket)} /></td>
+                  <td><span className="link" onClick={() => setChartSymbol(o.symbol)}>{o.symbol}</span>
+                    {pair && <span className="chip accent" title={`One cancels the other: if this fills, #${pair.other} is cancelled (and the other way round)`}>OCO #{pair.other}</span>}</td>
+                  <td className={o.side}>{o.side} {o.type}</td><td>{o.volume}</td><td>{o.price}</td>
+                  <td>{o.sl ?? '—'}</td><td>{o.tp ?? '—'}</td>
+                  <td className="row-actions">
+                    {pair && <button title="Remove the OCO link; both orders stay" onClick={() => unlinkOco(pair.id)}>Unlink</button>}
+                    <button onClick={() => call(`/orders/${a}/${o.ticket}/cancel`, 'Order cancelled')}>Cancel</button>
+                  </td>
+                </tr>
+              );
+            })}
+            {!pendings.length && <tr><td colSpan={8} className="muted">No pending orders</td></tr>}
+          </tbody>
+        </table>
+      )}
+      {tab === 'closed' && (
+        <table>
+          <thead><tr><th>Symbol</th><th>Type</th><th>Lot</th><th>Entry</th><th>Exit</th><th>Opened</th><th>Closed</th><th>R</th><th>Net</th></tr></thead>
+          <tbody>
+            {closed.map((t) => (
+              <tr key={t.position_id}>
+                <td>{t.symbol}</td><td className={t.side}>{t.side}</td><td>{t.volume}</td><td>{t.avg_entry}</td><td>{t.avg_exit ?? '—'}</td>
+                <td>{fmtTime(t.open_ms)}</td><td>{fmtTime(t.close_ms)}</td><td>{t.r_multiple ?? '—'}</td>
+                <td className={t.net >= 0 ? 'good' : 'bad'}>{t.net}</td>
+              </tr>
+            ))}
+            {!closed.length && <tr><td colSpan={9} className="muted">No closed trades yet</td></tr>}
+          </tbody>
+        </table>
+      )}
+      {managing && <ManagePosition accountId={acc} ticket={managing.ticket} symbol={managing.symbol} onClose={() => setManaging(null)} onChanged={mg.reload} />}
     </div>
+  );
+}
+
+function EditRow({ p, acc, onDone }: { p: Position; acc: string; onDone: () => void }) {
+  const [sl, setSl] = useState(p.sl != null ? String(p.sl) : '');
+  const [tp, setTp] = useState(p.tp != null ? String(p.tp) : '');
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    // a typed level is parsed (comma or dot decimals) and refused when it isn't a usable price; it never becomes a
+    // null that would remove the stop or target. Unchanged fields are left out, so the engine keeps them.
+    const patch = slTpPatch(sl, tp, p);
+    if (!patch.ok) { toast(`${p.symbol}: ${patch.error}`, 'bad'); return; }
+    if (!Object.keys(patch.body).length) { onDone(); return; }
+    if ((patch.body.sl === null || patch.body.tp === null)
+      && !confirm(`${p.symbol}: remove the ${[patch.body.sl === null && 'stop loss', patch.body.tp === null && 'take profit'].filter(Boolean).join(' and ')}?`)) return;
+    setBusy(true);
+    try {
+      const r = await api(`/positions/${encodeURIComponent(acc)}/${p.ticket}/modify`, { json: patch.body });
+      if (r.ok === false) toast(`Not changed: ${r.message}`, 'bad'); else { toast(`${p.symbol} SL/TP updated`, 'good'); onDone(); }
+    } catch (e: any) { toast(e.message, 'bad'); } finally { setBusy(false); }
+  }
+  return (
+    <tr className="editing">
+      <td>{p.symbol}</td><td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{p.open_price}</td>
+      <td colSpan={2} className="muted">risk is re-checked</td>
+      <td><input aria-label="Stop loss" inputMode="decimal" value={sl} onChange={(e) => setSl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} /></td>
+      <td><input aria-label="Take profit" inputMode="decimal" value={tp} onChange={(e) => setTp(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} /></td>
+      <td colSpan={2} />
+      <td className="row-actions"><button className="primary" disabled={busy} onClick={save}>Save</button><button onClick={onDone}>Cancel</button></td>
+    </tr>
   );
 }

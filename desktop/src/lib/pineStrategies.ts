@@ -1,0 +1,254 @@
+// Classic strategy library (trend, breakout, reversal, candles), written for this app from the
+// textbook rules of each idea. Every one sizes by risk % with a stop, like the other templates.
+import type { PineTemplate } from './pineLibrary';
+
+const header = (title: string) => `//@version=5
+strategy("${title}", overlay=true, initial_capital=10000, default_qty_type=strategy.fixed, commission_type=strategy.commission.cash_per_contract, commission_value=0, pyramiding=0)
+riskPct = input.float(1.0, "Risk % per trade", minval=0.1, maxval=5)
+qtyFor(entry, stop) =>
+    dist = math.abs(entry - stop)
+    dist > 0 ? strategy.equity * riskPct / 100 / dist / syminfo.pointvalue : 0
+a = ta.atr(14)
+atrStop = input.float(2.0, "ATR stop")
+goLong() =>
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+goShort() =>
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+`;
+
+const S = (id: string, group: string, name: string, body: string): PineTemplate => ({ id, name: `${group}: ${name}`, kind: 'strategy', source: header(name) + body });
+
+export const CLASSIC_STRATEGIES: PineTemplate[] = [
+  // ----- trend -----
+  S('ma-price-cross', 'Trend', 'Price and moving average cross', `
+len = input.int(50, "MA length")
+confirm = input.int(1, "Bars to confirm", minval=1)
+m = ta.sma(close, len)
+plot(m, "MA", color.orange)
+above = math.sum(close > m ? 1 : 0, confirm) == confirm
+below = math.sum(close < m ? 1 : 0, confirm) == confirm
+if above and not above[1]
+    goLong()
+if below and not below[1]
+    goShort()
+`),
+  S('psar', 'Trend', 'Parabolic SAR flip', `
+start = input.float(0.02, "Start")
+inc = input.float(0.02, "Increment")
+mx = input.float(0.2, "Max")
+sar = ta.sar(start, inc, mx)
+plot(sar, "SAR", color.purple, style=plot.style_circles)
+if close > sar and close[1] <= sar[1]
+    strategy.entry("L", strategy.long, qty=qtyFor(close, sar))
+if close < sar and close[1] >= sar[1]
+    strategy.entry("S", strategy.short, qty=qtyFor(close, sar))
+`),
+  S('momentum', 'Trend', 'Momentum breakout', `
+len = input.int(12, "Momentum length")
+mom0 = ta.mom(close, len)
+mom1 = ta.mom(mom0, 1)
+if mom0 > 0 and mom1 > 0
+    strategy.entry("L", strategy.long, qty=qtyFor(high, high - atrStop * a), stop=high + syminfo.mintick)
+else
+    strategy.cancel("L")
+if mom0 < 0 and mom1 < 0
+    strategy.entry("S", strategy.short, qty=qtyFor(low, low + atrStop * a), stop=low - syminfo.mintick)
+else
+    strategy.cancel("S")
+strategy.exit("L x", "L", stop=strategy.position_avg_price - atrStop * a)
+strategy.exit("S x", "S", stop=strategy.position_avg_price + atrStop * a)
+`),
+  S('rating', 'Trend', 'Technical rating with ATR stop', `
+v(m) => close > m ? 1 : -1
+score = v(ta.ema(close, 10)) + v(ta.sma(close, 10)) + v(ta.ema(close, 20)) + v(ta.sma(close, 20)) + v(ta.ema(close, 30)) + v(ta.sma(close, 30)) + v(ta.ema(close, 50)) + v(ta.sma(close, 50)) + v(ta.ema(close, 100)) + v(ta.sma(close, 100)) + v(ta.ema(close, 200)) + v(ta.sma(close, 200))
+r = ta.rsi(close, 14)
+[mLine, sLine, _] = ta.macd(close, 12, 26, 9)
+osc = (mLine > sLine ? 1 : -1) + (r < 30 and r > r[1] ? 1 : r > 70 and r < r[1] ? -1 : 0)
+rating = (score / 12 + osc / 2) / 2
+plotchar(rating, "Rating", "", location.top)
+if rating > 0.5 and strategy.position_size <= 0
+    goLong()
+if rating < -0.5 and strategy.position_size >= 0
+    goShort()
+`),
+  // ----- breakout -----
+  S('price-channel', 'Breakout', 'Price channel', `
+len = input.int(20, "Channel length")
+hi = ta.highest(high, len)
+lo = ta.lowest(low, len)
+plot(hi, "Upper", color.teal)
+plot(lo, "Lower", color.teal)
+if strategy.position_size <= 0
+    strategy.entry("L", strategy.long, qty=qtyFor(hi, lo), stop=hi + syminfo.mintick)
+if strategy.position_size >= 0
+    strategy.entry("S", strategy.short, qty=qtyFor(lo, hi), stop=lo - syminfo.mintick)
+`),
+  S('keltner', 'Breakout', 'Keltner channel breakout', `
+len = input.int(20, "Length")
+mult = input.float(2.0, "ATR multiple")
+mid = ta.ema(close, len)
+rng = ta.atr(len)
+up = mid + mult * rng
+dn = mid - mult * rng
+plot(up, "Upper", color.blue)
+plot(mid, "Basis", color.gray)
+plot(dn, "Lower", color.blue)
+if ta.crossover(close, up)
+    goLong()
+if ta.crossunder(close, dn)
+    goShort()
+`),
+  S('volty', 'Breakout', 'Volatility expansion from the close', `
+len = input.int(5, "ATR length")
+mult = input.float(0.75, "Multiple")
+d = ta.sma(ta.tr, len) * mult
+if not na(d)
+    strategy.entry("L", strategy.long, qty=qtyFor(close + d, close - d), stop=close + d)
+    strategy.entry("S", strategy.short, qty=qtyFor(close - d, close + d), stop=close - d)
+`),
+  S('adx-breakout', 'Breakout', 'Quiet market range breakout (ADX)', `
+box = input.int(20, "Range length")
+adxMax = input.int(18, "ADX below")
+[_, _, adx] = ta.dmi(14, 14)
+hi = ta.highest(high, box)
+lo = ta.lowest(low, box)
+quiet = adx < adxMax
+if quiet and close > hi[1] and strategy.position_size == 0
+    strategy.entry("L", strategy.long, qty=qtyFor(close, lo))
+    strategy.exit("L x", "L", stop=lo, limit=close + 2 * (close - lo))
+if quiet and close < lo[1] and strategy.position_size == 0
+    strategy.entry("S", strategy.short, qty=qtyFor(close, hi))
+    strategy.exit("S x", "S", stop=hi, limit=close - 2 * (hi - close))
+`),
+  S('pivot-reversal', 'Breakout', 'Swing pivot breakout', `
+left = input.int(4, "Left bars")
+right = input.int(2, "Right bars")
+ph = ta.pivothigh(high, left, right)
+pl = ta.pivotlow(low, left, right)
+var float lastHigh = na
+var float lastLow = na
+if not na(ph)
+    lastHigh := ph
+if not na(pl)
+    lastLow := pl
+if not na(lastHigh) and not na(lastLow)
+    strategy.entry("L", strategy.long, qty=qtyFor(lastHigh, lastLow), stop=lastHigh + syminfo.mintick)
+    strategy.entry("S", strategy.short, qty=qtyFor(lastLow, lastHigh), stop=lastLow - syminfo.mintick)
+`),
+  S('gap-follow', 'Breakout', 'Gap continuation', `
+gapUp = open > high[1]
+gapDn = open < low[1]
+if gapUp and strategy.position_size == 0
+    strategy.entry("L", strategy.long, qty=qtyFor(close, low[1]))
+    strategy.exit("L x", "L", stop=low[1], limit=close + 2 * (close - low[1]))
+if gapDn and strategy.position_size == 0
+    strategy.entry("S", strategy.short, qty=qtyFor(close, high[1]))
+    strategy.exit("S x", "S", stop=high[1], limit=close - 2 * (high[1] - close))
+`),
+  // ----- reversal -----
+  S('stoch-slow', 'Reversal', 'Slow stochastic cross in extremes', `
+k = ta.sma(ta.stoch(close, high, low, 14), 3)
+d = ta.sma(k, 3)
+if ta.crossover(k, d) and k < 20
+    goLong()
+if ta.crossunder(k, d) and k > 80
+    goShort()
+`),
+  S('bb-revert', 'Reversal', 'Bollinger band re-entry', `
+len = input.int(20, "Length")
+mult = input.float(2.0, "StdDev")
+side = input.string("Both", "Direction", options=["Both", "Long only", "Short only"])
+[mid, up, dn] = ta.bb(close, len, mult)
+plot(up, "Upper", color.blue)
+plot(mid, "Basis", color.gray)
+plot(dn, "Lower", color.blue)
+if ta.crossover(close, dn) and side != "Short only" and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop, limit=mid)
+if ta.crossunder(close, up) and side != "Long only" and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop, limit=mid)
+`),
+  S('pivot-extension', 'Reversal', 'Confirmed swing reversal', `
+left = input.int(4, "Left bars")
+right = input.int(2, "Right bars")
+ph = ta.pivothigh(high, left, right)
+pl = ta.pivotlow(low, left, right)
+if not na(pl) and strategy.position_size == 0
+    strategy.entry("L", strategy.long, qty=qtyFor(close, pl))
+    strategy.exit("L x", "L", stop=pl, limit=close + 2 * (close - pl))
+if not na(ph) and strategy.position_size == 0
+    strategy.entry("S", strategy.short, qty=qtyFor(close, ph))
+    strategy.exit("S x", "S", stop=ph, limit=close - 2 * (ph - close))
+`),
+  // ----- candles -----
+  S('outside-bar', 'Candles', 'Outside bar direction', `
+outside = high > high[1] and low < low[1]
+if outside and close > open and strategy.position_size == 0
+    strategy.entry("L", strategy.long, qty=qtyFor(close, low))
+    strategy.exit("L x", "L", stop=low, limit=close + 2 * (close - low))
+if outside and close < open and strategy.position_size == 0
+    strategy.entry("S", strategy.short, qty=qtyFor(close, high))
+    strategy.exit("S x", "S", stop=high, limit=close - 2 * (high - close))
+`),
+  S('bar-up-dn', 'Candles', 'Gap-and-go candle', `
+up = close > open and open > close[1]
+dn = close < open and open < close[1]
+if up
+    goLong()
+if dn
+    goShort()
+`),
+  S('consecutive', 'Candles', 'Consecutive closes', `
+n = input.int(3, "Closes in a row")
+ups = math.sum(close > close[1] ? 1 : 0, n)
+dns = math.sum(close < close[1] ? 1 : 0, n)
+if ups == n and strategy.position_size <= 0
+    goLong()
+if dns == n and strategy.position_size >= 0
+    goShort()
+`),
+  // ----- the multi-timeframe EMA workflow -----
+  S('mtf-ema-915', 'Trend', 'EMA 9/15 cross aligned with 1h and 15m EMA 200', `
+htf1 = input.timeframe("60", "Higher timeframe 1")
+htf2 = input.timeframe("15", "Higher timeframe 2")
+rr = input.float(2.0, "Target R")
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 15)
+e200 = ta.ema(close, 200)
+h1 = request.security(syminfo.tickerid, htf1, ta.ema(close, 200)[1], lookahead=barmerge.lookahead_on)
+h2 = request.security(syminfo.tickerid, htf2, ta.ema(close, 200)[1], lookahead=barmerge.lookahead_on)
+plot(fast, "EMA 9", color.yellow)
+plot(slow, "EMA 15", color.orange)
+plot(e200, "EMA 200", color.blue, 2)
+bull = close > e200 and close > h1 and close > h2
+bear = close < e200 and close < h1 and close < h2
+if ta.crossover(fast, slow) and bull and strategy.position_size == 0
+    stop = math.min(low, close - atrStop * a)
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop, limit=close + rr * (close - stop))
+if ta.crossunder(fast, slow) and bear and strategy.position_size == 0
+    stop = math.max(high, close + atrStop * a)
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop, limit=close - rr * (stop - close))
+`),
+  S('atr-trail', 'Trend', 'ATR trailing stop flip (UT Bot style)', `
+key = input.float(1.0, "Key value")
+per = input.int(10, "ATR period")
+loss = key * ta.atr(per)
+var float ts = na
+prevTs = nz(ts[1], close - loss)
+ts := close > prevTs and close[1] > prevTs ? math.max(prevTs, close - loss) : close < prevTs and close[1] < prevTs ? math.min(prevTs, close + loss) : close > prevTs ? close - loss : close + loss
+plot(ts, "Trailing stop", close > ts ? color.green : color.red)
+if ta.crossover(close, ts)
+    strategy.entry("L", strategy.long, qty=qtyFor(close, ts))
+if ta.crossunder(close, ts)
+    strategy.entry("S", strategy.short, qty=qtyFor(close, ts))
+`),
+];

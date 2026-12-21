@@ -6,6 +6,7 @@ recomputed. Passwords and API keys are never stored here (see secrets.py).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -120,6 +121,14 @@ CREATE TABLE IF NOT EXISTS kv (
 """
 
 
+MIGRATIONS = (
+    "ALTER TABLE journal_entries ADD COLUMN checklist TEXT",  # playbook rules ticked for the trade (JSON)
+)
+
+
+_WRITES = re.compile(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE)\b", re.I)
+
+
 def now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -129,14 +138,37 @@ class Store:
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._scripts: list[str] = []  # schema other modules added through executescript (replayed by reopen)
+        self._open()
+
+    def _open(self) -> None:
         self._conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
-        self._lock = threading.RLock()
         with self._lock:
             self._conn.executescript(SCHEMA)
+            for sql in MIGRATIONS:  # additive columns for databases made by an older version
+                try:
+                    self._conn.execute(sql)
+                except sqlite3.OperationalError:
+                    pass  # already there
 
     def close(self) -> None:
         self._conn.close()
+
+    # ----- restore helper (backup.py) -------------------------------------------------------------
+    def reopen(self, swap: Optional[Any] = None) -> None:
+        """Close the connection, run `swap()` (e.g. replace the file) while every other call waits on
+        the lock, then open again and re-run all schema scripts (each is CREATE ... IF NOT EXISTS)."""
+        with self._lock:
+            self._conn.close()
+            try:
+                if swap is not None:
+                    swap()
+            finally:
+                self._open()
+                for sql in self._scripts:
+                    self._conn.executescript(sql)
 
     def execute(self, sql: str, params: Any = ()) -> sqlite3.Cursor:
         with self._lock:
@@ -145,6 +177,9 @@ class Store:
     def executescript(self, sql: str) -> None:
         with self._lock:
             self._conn.executescript(sql)
+            # remember schema-only scripts so reopen() can re-create tables a restored file lacks
+            if sql not in self._scripts and not _WRITES.search(sql):
+                self._scripts.append(sql)
 
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
         with self._lock:

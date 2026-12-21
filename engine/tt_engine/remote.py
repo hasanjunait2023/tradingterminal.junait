@@ -156,11 +156,26 @@ class Limiter:
 ALWAYS_BLOCKED = [
     ("PUT", r"^/settings(/.*)?$"), ("POST", r"^/secrets$"), ("GET", r"^/secrets/.*$"),
     ("POST", r"^/remote/setup$"), ("PUT", r"^/settings/remote$"),
+    ("POST", r"^/backups(/.*)?$"),
+    # what the AI is told, which models it may spend on, and its safety acknowledgements: PC only
+    ("PUT", r"^/ai/(instructions|routing|embeddings|mt5-safety)$"), ("POST", r"^/ai/mt5-safety$"),
+    ("PUT", r"^/ai/skills/[^/]+$"), ("DELETE", r"^/ai/skills/[^/]+$"), ("POST", r"^/ai/skills/[^/]+/(revert|reset)$"),
+]
+# The AI's knowledge base and memory: pinned items go into every system prompt and act like instructions, so any
+# write (create, import, edit, pin, delete, restore) is PC only. Confirming a pending AI action from the phone would
+# store a memory or note the same way, so that is PC only too. Reads, search and dismissing a card stay allowed.
+AI_DATA_WRITES = [
+    (("POST", "PUT", "PATCH", "DELETE"), r"^/ai/(knowledge|memory)(/.*)?$"),
+    (("POST", "PUT", "PATCH"), r"^/ai/pending/[^/]+/confirm/?$"),
 ]
 TRADING = [
     ("POST", r"^/orders(/group)?$"), ("POST", r"^/positions/[^/]+/[^/]+/(modify|close)$"),
     ("POST", r"^/orders/[^/]+/[^/]+/cancel$"), ("POST", r"^/accounts/[^/]+/close_all$"),
     ("POST", r"^/proposals/[^/]+/accept$"),
+    # trade management changes stops and closes volume, so it counts as trading
+    ("PUT", r"^/positions/[^/]+/[^/]+/manage$"), ("DELETE", r"^/positions/[^/]+/[^/]+/manage$"),
+    ("POST", r"^/orders/oco$"), ("DELETE", r"^/orders/oco/[^/]+$"),
+    ("PUT", r"^/manage/defaults/[^/]+$"), ("DELETE", r"^/manage/defaults/[^/]+$"),
 ]
 
 
@@ -168,6 +183,9 @@ def blocked_reason(method: str, path: str, allow_trading: bool) -> Optional[str]
     for m, rx in ALWAYS_BLOCKED:
         if method == m and re.match(rx, path):
             return "settings and secrets can only be changed on the PC"
+    for methods, rx in AI_DATA_WRITES:
+        if method in methods and re.match(rx, path):
+            return "the AI's knowledge, memory and confirmations can only be changed on the PC"
     if not allow_trading:
         for m, rx in TRADING:
             if method == m and re.match(rx, path):

@@ -10,6 +10,7 @@ import argparse
 import importlib
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -152,6 +153,161 @@ def _tools() -> list[Check]:
     return out
 
 
+# ----- MT5's own AI Assistant and MCP server (docs/AI_RESEARCH.md finding 1) -----------------------------
+# MT5 builds 5.0.5xxx ship an AI Assistant and an internal MCP server whose tools can send, modify and close
+# orders (trade_send_market_order, trade_modify_sl_tp, ...), protected only by a bearer token. Any local agent
+# with that token trades *around* this terminal's risk engine. MetaQuotes does not document where these
+# options are stored, so the check is: (1) is anything listening on the MCP addresses, (2) any MCP/AI keys we
+# can recognise in the terminals' .ini files, (3) a manual checklist item Junait confirms with --ack-mt5-ai.
+MCP_DEFAULT_PORTS = {22346: "terminal MCP server", 22345: "MetaEditor MCP server"}
+MT5_AI_ACK = "mt5_ai_safety.json"
+MT5_AI_ACK_DAYS = 30
+MT5_AI_STEPS = ("in every MT5 terminal: Tools > Options > MCP tab: untick \"Enable internal server\", OK; "
+                "Tools > Options > AI Assistant tab: Trading = no trading (never \"execute\"), and leave "
+                "\"Dangerous shell operations\" off; restart MT5. Then run: python -m tt_engine.doctor --ack-mt5-ai")
+
+
+def mt5_config_dirs(terminal_paths: list[str], appdata: str | None = None) -> list[Path]:
+    """Config folders of the portable terminals in settings, plus the standard installs' data folders
+    (%APPDATA%\\MetaQuotes\\Terminal\\<id>\\config)."""
+    out: list[Path] = []
+    for t in terminal_paths:
+        if not t:
+            continue
+        for sub in ("Config", "config"):
+            d = Path(t).parent / sub
+            if d.is_dir() and d not in out:
+                out.append(d)
+    if appdata:
+        base = Path(appdata) / "MetaQuotes" / "Terminal"
+        if base.is_dir():
+            for d in base.iterdir():
+                c = d / "config"
+                if c.is_dir() and c not in out:
+                    out.append(c)
+    return out
+
+
+def _read_ini(path: Path) -> str:
+    raw = path.read_bytes()[:2_000_000]
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    if b"\x00" in raw[:200]:
+        return raw.decode("utf-16-le", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
+_PORT_RX = re.compile(r"(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(\d{2,5})(?:/mcp)?", re.I)
+_AI_WORDS = ("mcp", "assistant", "aiagent", "ai_agent")
+
+
+def scan_mt5_ai_config(dirs: list[Path]) -> dict:
+    """Best-effort read of MT5 .ini files for MCP / AI Assistant keys. Returns what it recognised; the
+    absence of hits proves nothing (the options may live in a binary file)."""
+    hits: list[str] = []
+    enabled: list[str] = []
+    ports: set[int] = set()
+    files = 0
+    for d in dirs:
+        for f in sorted(d.glob("*.ini")):
+            files += 1
+            try:
+                text = _read_ini(f)
+            except OSError:
+                continue
+            section = ""
+            for line in text.splitlines():
+                line = line.strip().strip("\ufeff")
+                if line.startswith("[") and line.endswith("]"):
+                    section = line[1:-1]
+                    continue
+                if "=" not in line:
+                    continue
+                key, val = (x.strip() for x in line.split("=", 1))
+                where = f"{section}.{key}".lower()
+                if not any(w in where for w in _AI_WORDS):
+                    continue
+                hits.append(f"{f.name}: [{section}] {key}={val if 'key' not in key.lower() and 'token' not in key.lower() else '***'}")
+                for m in _PORT_RX.finditer(val):
+                    ports.add(int(m.group(1)))
+                if ("enable" in key.lower() or "server" in key.lower()) and val.lower() in ("1", "true", "yes", "on"):
+                    enabled.append(f"{f.name}: [{section}] {key}={val}")
+    return {"files": files, "hits": hits, "enabled": enabled, "ports": sorted(ports)}
+
+
+def port_listening(port: int, host: str = "127.0.0.1", timeout: float = 0.3) -> bool:
+    with socket.socket() as s:
+        s.settimeout(timeout)
+        try:
+            s.connect((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _ack_path(base: Path) -> Path:
+    return base / MT5_AI_ACK
+
+
+def write_mt5_ai_ack(base: Path, terminals: list[str]) -> Path:
+    import time
+
+    p = _ack_path(base)
+    p.write_text(json.dumps({"checked_ms": int(time.time() * 1000), "terminals": sorted(set(terminals)),
+                             "steps": MT5_AI_STEPS}, indent=1), encoding="utf-8")
+    return p
+
+
+def mt5_ai_checks(terminals: list[str], base: Path, dirs: list[Path], probe: Callable[[int], bool] = port_listening,
+                  now_ms: int | None = None) -> list[Check]:
+    import time
+
+    scan = scan_mt5_ai_config(dirs)
+    ports = dict(MCP_DEFAULT_PORTS)
+    for p in scan["ports"]:
+        ports.setdefault(p, "MCP address found in MT5 config")
+    open_ports = [f"127.0.0.1:{p} ({what})" for p, what in sorted(ports.items()) if probe(p)]
+    out: list[Check] = []
+    fix = ("MT5 > Tools > Options > MCP: untick \"Enable internal server\" (and disable its endpoints), OK, restart MT5. "
+           "Never connect an agent to MT5's terminal MCP: it can trade around this app's risk engine")
+    if open_ports or scan["enabled"]:
+        why = "; ".join(open_ports + scan["enabled"])
+        out.append(Check("mt5-mcp-server", "FAIL", f"MT5's internal MCP server looks ON: {why}", fix))
+    else:
+        out.append(Check("mt5-mcp-server", "OK",
+                         f"no MCP server listening on {', '.join(str(p) for p in sorted(ports))}"
+                         f" ({scan['files']} MT5 config file(s) read; run again while MT5 is open to be sure)"))
+    now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
+    ack = {}
+    try:
+        ack = json.loads(_ack_path(base).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    age_days = (now_ms - int(ack.get("checked_ms", 0))) / 86_400_000 if ack else None
+    covered = set(ack.get("terminals", [])) >= set(t for t in terminals if t) if ack else False
+    if ack and age_days is not None and age_days <= MT5_AI_ACK_DAYS and covered:
+        out.append(Check("mt5-ai-trading", "OK", f"manual check confirmed {age_days:.0f} day(s) ago for {len(ack['terminals'])} terminal(s)"))
+    else:
+        why = ("not confirmed yet" if not ack else
+               "a terminal was added since the last confirmation" if not covered else
+               f"last confirmed {age_days:.0f} days ago (MT5 updates may change it)")
+        out.append(Check("mt5-ai-trading", "WARN", f"MANUAL CHECK: MT5 AI Assistant trading and MCP server, {why}",
+                         MT5_AI_STEPS))
+    return out
+
+
+def _mt5_ai() -> list[Check]:
+    if sys.platform != "win32":
+        return [Check("mt5-ai", "OK", "not Windows: no MT5 here (on the PC, doctor checks MT5's AI/MCP trading path)")]
+    base = data_dir()
+    try:
+        s = load_settings(settings_path(base))
+        terms = [a.terminal_path for a in s.accounts if a.platform == "mt5"]
+    except Exception:  # noqa: BLE001
+        terms = []
+    return mt5_ai_checks(terms, base, mt5_config_dirs(terms, os.environ.get("APPDATA")))
+
+
 def run() -> list[Check]:
     checks: list[Check] = [_py()]
     checks += _packages()
@@ -163,6 +319,7 @@ def run() -> list[Check]:
     except Exception:  # noqa: BLE001
         pass
     checks += _tools()
+    checks += _mt5_ai()
     return checks
 
 
@@ -170,9 +327,19 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--data-dir", default="")
+    ap.add_argument("--ack-mt5-ai", action="store_true",
+                    help="record that Junait turned off MT5's internal MCP server and AI Assistant trading")
     a = ap.parse_args(argv)
     if a.data_dir:
         os.environ["TT_DATA_DIR"] = a.data_dir
+    if a.ack_mt5_ai:
+        base = data_dir()
+        try:
+            terms = [x.terminal_path for x in load_settings(settings_path(base)).accounts if x.platform == "mt5"]
+        except Exception:  # noqa: BLE001
+            terms = []
+        print(f"recorded: {write_mt5_ai_ack(base, terms)} ({len(terms)} MT5 terminal(s)). Steps confirmed: {MT5_AI_STEPS}")
+        return 0
     checks = run()
     if a.json:
         print(json.dumps([asdict(c) for c in checks], ensure_ascii=False, indent=1))

@@ -40,9 +40,12 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
     }
     const cmds: [string, () => void][] = [
       ['Workspace: Chart', () => onWorkspace('chart')], ['Workspace: Market terminal', () => onWorkspace('market')],
-      ['Workspace: Quant / Algo', () => onWorkspace('quant')], ['Reset this layout', onResetLayout],
+      ['Workspace: Quant / Algo', () => onWorkspace('quant')], ['Workspace: Order flow', () => onWorkspace('flow')],
+      ['Workspace: Technicals and calculator', () => onWorkspace('tech')], ['Reset this layout', onResetLayout],
       ['New window', () => window.tt?.newWindow({})],
       ['Close all positions (active account)', () => { if (confirm('Close every position and order?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: {} }); }],
+      ['Close profitable positions (active account)', () => { if (confirm('Close every profitable position?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: { which: 'profitable' } }); }],
+      ['Close losing positions (active account)', () => { if (confirm('Close every losing position?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: { which: 'losing' } }); }],
     ];
     for (const [label, run] of cmds) if (!t || label.toUpperCase().includes(t)) out.push({ label, run });
     return out.slice(0, 10);

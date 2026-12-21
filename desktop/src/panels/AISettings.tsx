@@ -1,0 +1,684 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { api } from '../lib/api';
+import { toast } from '../lib/store';
+import './ai.css';
+
+// AI settings: everything the assistant knows and keeps is visible and editable here: the knowledge base,
+// skills (with version history), long-term memory, the analysis track record, custom instructions and evals.
+
+type Tab = 'knowledge' | 'skills' | 'memory' | 'analyses' | 'instructions' | 'evals';
+const TABS: [Tab, string][] = [
+  ['knowledge', 'Knowledge'], ['skills', 'Skills'], ['memory', 'Memory'], ['analyses', 'Analyses'],
+  ['instructions', 'Instructions'], ['evals', 'Evals'],
+];
+const KB_KINDS = ['rules', 'strategy', 'methodology', 'research', 'broker', 'prop', 'note'];
+const MEM_KINDS = ['preference', 'fact', 'lesson', 'analysis'];
+
+const fmtTime = (ms?: number | null) => (ms ? new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+const pct = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(0)}%`);
+const num = (x?: number | null, d = 3) => (x == null ? '—' : x.toFixed(d));
+const err = (e: any) => toast(e?.message || String(e), 'bad');
+
+/** Two-step delete: the first click arms it, the second (within 4 s) confirms. No browser dialog. */
+function ConfirmButton({ label, onConfirm, disabled, small }: { label: string; onConfirm: () => void; disabled?: boolean; small?: boolean }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <button type="button" className={`danger${small ? ' ais-small' : ''}${armed ? ' armed' : ''}`} disabled={disabled}
+      aria-label={armed ? `Confirm: ${label}` : label}
+      onClick={() => { if (armed) { setArmed(false); onConfirm(); } else setArmed(true); }}>
+      {armed ? 'Click again to confirm' : label}
+    </button>
+  );
+}
+
+export function AISettings({ onClose, providers, initialTab = 'knowledge' }: { onClose: () => void; providers: any[]; initialTab?: Tab }) {
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    card.current?.focus();
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  // portal: dock panels may sit in a transformed container, which would clip a fixed overlay
+  return createPortal(
+    <div className="modal ais-modal" onClick={onClose}>
+      <div className="modal-card ais-card" ref={card} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="ais-title"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="ais-head">
+          <h3 id="ais-title">AI settings</h3>
+          <span className="muted ais-sub">Everything the assistant knows and stores. You can edit or delete any of it.</span>
+          <button type="button" className="ais-close" aria-label="Close AI settings" onClick={onClose}>✕</button>
+        </div>
+        <div className="ais-tabs" role="tablist" aria-label="AI settings sections">
+          {TABS.map(([id, label]) => (
+            <button key={id} type="button" role="tab" id={`ais-tab-${id}`} aria-selected={tab === id} aria-controls={`ais-panel-${id}`}
+              className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </div>
+        <div className="ais-body" role="tabpanel" id={`ais-panel-${tab}`} aria-labelledby={`ais-tab-${tab}`}>
+          {tab === 'knowledge' && <KnowledgeTab />}
+          {tab === 'skills' && <SkillsTab />}
+          {tab === 'memory' && <MemoryTab />}
+          {tab === 'analyses' && <AnalysesTab />}
+          {tab === 'instructions' && <InstructionsTab providers={providers} />}
+          {tab === 'evals' && <EvalsTab providers={providers} />}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// ----- Knowledge ------------------------------------------------------------------------------------
+const EMPTY_DOC = { id: '', title: '', kind: 'note', tags: '', body: '', pinned: false, source: 'user', builtin_key: null as string | null };
+
+function KnowledgeTab() {
+  const [items, setItems] = useState<any[]>([]);
+  const [info, setInfo] = useState<{ fts: boolean; embeddings: any } | null>(null);
+  const [kind, setKind] = useState('');
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<any[] | null>(null);
+  const [mode, setMode] = useState('');
+  const [doc, setDoc] = useState({ ...EMPTY_DOC });
+  const [dirty, setDirty] = useState(false);
+  const [showEmb, setShowEmb] = useState(false);
+  const [emb, setEmb] = useState({ enabled: false, base_url: 'http://127.0.0.1:11434', model: 'nomic-embed-text' });
+  const file = useRef<HTMLInputElement>(null);
+
+  const load = () => api(`/ai/knowledge${kind ? `?kind=${kind}` : ''}`).then((r) => {
+    setItems(r.items); setInfo({ fts: r.fts, embeddings: r.embeddings }); setEmb(r.embeddings);
+  }).catch(err);
+  useEffect(() => { load(); }, [kind]);
+
+  async function search(e?: FormEvent) {
+    e?.preventDefault();
+    if (!q.trim()) { setHits(null); return; }
+    try {
+      const r = await api(`/ai/knowledge/search?q=${encodeURIComponent(q.trim())}${kind ? `&kind=${kind}` : ''}`);
+      setHits(r.hits); setMode(r.mode + (r.note ? ` · ${r.note}` : ''));
+    } catch (e2) { err(e2); }
+  }
+  async function open(id: string) {
+    try {
+      const d = await api(`/ai/knowledge/${id}`);
+      setDoc({ ...d, tags: (d.tags || []).join(', ') }); setDirty(false);
+    } catch (e) { err(e); }
+  }
+  async function save() {
+    const body = { title: doc.title.trim(), body: doc.body, kind: doc.kind, pinned: doc.pinned,
+      tags: doc.tags.split(',').map((t) => t.trim()).filter(Boolean) };
+    if (!body.title) { toast('A document needs a title', 'bad'); return; }
+    try {
+      const d = doc.id ? await api(`/ai/knowledge/${doc.id}`, { method: 'PUT', json: body }) : await api('/ai/knowledge', { json: body });
+      setDoc({ ...d, tags: (d.tags || []).join(', ') }); setDirty(false);
+      toast(doc.id ? 'Document saved' : 'Document added', 'good'); load(); if (q) search();
+    } catch (e) { err(e); }
+  }
+  async function remove() {
+    if (!doc.id) return;
+    try { await api(`/ai/knowledge/${doc.id}`, { method: 'DELETE' }); setDoc({ ...EMPTY_DOC }); toast('Document deleted', 'good'); load(); if (q) search(); }
+    catch (e) { err(e); }
+  }
+  async function pin(id: string, pinned: boolean) {
+    try { await api(`/ai/knowledge/${id}/pin`, { json: { pinned } }); load(); if (doc.id === id) setDoc({ ...doc, pinned }); }
+    catch (e) { err(e); }
+  }
+  async function restore() {
+    if (!doc.builtin_key) return;
+    try { const d = await api(`/ai/knowledge/restore/${doc.builtin_key}`, { json: {} }); setDoc({ ...d, tags: d.tags.join(', ') }); setDirty(false); load(); toast('Built-in text restored', 'good'); }
+    catch (e) { err(e); }
+  }
+  async function onFiles(files: FileList | null) {
+    if (!files) return;
+    let n = 0;
+    for (const f of Array.from(files)) {
+      if (!/\.(md|markdown|txt)$/i.test(f.name)) { toast(`${f.name}: only .md and .txt`, 'bad'); continue; }
+      if (f.size > 200_000) { toast(`${f.name} is larger than 200 KB`, 'bad'); continue; }
+      try { await api('/ai/knowledge/import', { json: { filename: f.name, content: await f.text(), kind: kind || 'note' } }); n++; }
+      catch (e) { err(e); }
+    }
+    if (file.current) file.current.value = '';
+    if (n) { toast(`Imported ${n} file${n > 1 ? 's' : ''}`, 'good'); load(); }
+  }
+  async function saveEmb() {
+    try { const r = await api('/ai/embeddings', { method: 'PUT', json: emb }); setEmb(r); toast(r.enabled ? 'Semantic search on' : 'Semantic search off', 'good'); }
+    catch (e) { err(e); }
+  }
+  const set = (patch: Partial<typeof doc>) => { setDoc({ ...doc, ...patch }); setDirty(true); };
+  const list = hits ?? items;
+
+  return (
+    <div className="ais-split">
+      <div className="ais-list-col">
+        <form className="ais-row" onSubmit={search} role="search">
+          <input type="search" aria-label="Search the knowledge base" placeholder="Search (BM25)…" value={q}
+            onChange={(e) => { setQ(e.target.value); if (!e.target.value) setHits(null); }} />
+          <button type="submit">Search</button>
+        </form>
+        <div className="ais-row">
+          <label className="ais-inline">Kind
+            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">all</option>{KB_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+            </select>
+          </label>
+          <span className="ais-grow" />
+          <button type="button" onClick={() => { setDoc({ ...EMPTY_DOC, kind: kind || 'note' }); setDirty(false); }}>+ New</button>
+          <button type="button" onClick={() => file.current?.click()}>Import…</button>
+          <input ref={file} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple hidden aria-hidden="true" tabIndex={-1}
+            data-testid="kb-file" onChange={(e) => onFiles(e.target.files)} />
+        </div>
+        {hits && <div className="muted ais-note" aria-live="polite">{hits.length} result{hits.length === 1 ? '' : 's'} · {mode}</div>}
+        <ul className="ais-list" aria-label="Knowledge documents">
+          {list.map((d: any) => {
+            const id = d.doc_id || d.id;
+            return (
+              <li key={id} className={doc.id === id ? 'on' : ''}>
+                <button type="button" className="ais-item" onClick={() => open(id)}>
+                  <span className="ais-item-title">{d.pinned ? '📌 ' : ''}{d.title}</span>
+                  <span className="ais-item-meta"><span className={`ais-chip k-${d.kind}`}>{d.kind}</span>{d.source && d.source !== 'user' ? <span className="muted">{d.source === 'builtin' ? 'built-in' : d.source === 'ai' ? 'by AI' : d.source}</span> : null}</span>
+                  <span className="ais-item-snip muted">{d.snippet ?? d.preview}</span>
+                </button>
+              </li>
+            );
+          })}
+          {!list.length && <li className="muted ais-empty">{hits ? 'Nothing found.' : 'No documents yet.'}</li>}
+        </ul>
+        <div className="ais-foot muted">
+          Search: {info?.fts ? 'SQLite FTS5 (BM25)' : 'keyword scan (FTS5 not available)'}{emb.enabled ? ` + semantic (${emb.model})` : ''}
+          {' · '}<button type="button" className="ais-link" aria-expanded={showEmb} onClick={() => setShowEmb(!showEmb)}>Semantic search…</button>
+        </div>
+        {showEmb && (
+          <div className="ais-box">
+            <label className="ais-inline"><input type="checkbox" checked={emb.enabled} onChange={(e) => setEmb({ ...emb, enabled: e.target.checked })} /> Use Ollama embeddings (hybrid ranking)</label>
+            <label>Ollama URL<input value={emb.base_url} onChange={(e) => setEmb({ ...emb, base_url: e.target.value })} /></label>
+            <label>Embedding model<input value={emb.model} onChange={(e) => setEmb({ ...emb, model: e.target.value })} /></label>
+            <div className="muted ais-note">Free and local: <code>ollama pull nomic-embed-text</code>. Without it, search still works (BM25).</div>
+            <div className="ais-actions"><button type="button" className="primary" onClick={saveEmb}>Save</button></div>
+          </div>
+        )}
+      </div>
+      <div className="ais-edit-col">
+        <div className="ais-row">
+          <label className="ais-grow">Title<input value={doc.title} onChange={(e) => set({ title: e.target.value })} maxLength={200} placeholder="e.g. London breakout plan" /></label>
+          <label>Kind<select value={doc.kind} onChange={(e) => set({ kind: e.target.value })}>{KB_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}</select></label>
+        </div>
+        <div className="ais-row">
+          <label className="ais-grow">Tags (comma separated)<input value={doc.tags} onChange={(e) => set({ tags: e.target.value })} placeholder="gold, london" /></label>
+          <label className="ais-inline ais-pin"><input type="checkbox" checked={doc.pinned} onChange={(e) => (doc.id ? pin(doc.id, e.target.checked) : set({ pinned: e.target.checked }))} /> Pinned (always in the AI's context)</label>
+        </div>
+        <label className="ais-fill">Body (markdown)
+          <textarea className="ais-code" value={doc.body} onChange={(e) => set({ body: e.target.value })} spellCheck={false}
+            placeholder="Write the rule, strategy or note in markdown…" />
+        </label>
+        <div className="ais-actions">
+          <span className="muted ais-note">{doc.id ? `${doc.source === 'builtin' ? 'built-in' : doc.source === 'ai' ? 'written by the AI' : doc.source}${(doc as any).user_edited ? ', edited by you' : ''} · ${doc.body.length.toLocaleString()} chars${dirty ? ' · unsaved' : ''}` : 'New document'}</span>
+          <span className="ais-grow" />
+          {doc.builtin_key && <button type="button" onClick={restore}>Restore built-in text</button>}
+          {doc.id && <ConfirmButton label="Delete" onConfirm={remove} />}
+          <button type="button" className="primary" onClick={save} disabled={!doc.title.trim()}>{doc.id ? 'Save' : 'Add document'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ----- Skills ---------------------------------------------------------------------------------------
+function SkillsTab() {
+  const [skills, setSkills] = useState<any[]>([]);
+  const [sel, setSel] = useState<any>(null);
+  const [text, setText] = useState('');
+  const [versions, setVersions] = useState<any[]>([]);
+  const [newName, setNewName] = useState('');
+
+  const load = () => api('/ai/skills').then(setSkills).catch(err);
+  useEffect(() => { load(); }, []);
+  async function open(name: string) {
+    try {
+      const s = await api(`/ai/skills/${name}`);
+      setSel(s); setText(s.text);
+      setVersions(await api(`/ai/skills/${name}/versions`));
+    } catch (e) { err(e); }
+  }
+  async function after(s: any, msg: string) {
+    setSel(s); setText(s.text); setVersions(await api(`/ai/skills/${s.name}/versions`)); load(); toast(msg, 'good');
+  }
+  async function save() {
+    try { await after(await api(`/ai/skills/${sel.name}`, { method: 'PUT', json: { text } }), 'Saved as a new version'); } catch (e) { err(e); }
+  }
+  async function revert(v: number) {
+    try { await after(await api(`/ai/skills/${sel.name}/revert`, { json: { version: v } }), `Restored version ${v} (as a new version)`); } catch (e) { err(e); }
+  }
+  async function reset() {
+    try { await after(await api(`/ai/skills/${sel.name}/reset`, { json: {} }), 'Reset to the built-in text'); } catch (e) { err(e); }
+  }
+  async function remove() {
+    try { await api(`/ai/skills/${sel.name}`, { method: 'DELETE' }); setSel(null); setText(''); setVersions([]); load(); toast('Skill deleted', 'good'); } catch (e) { err(e); }
+  }
+  function create(e: FormEvent) {
+    e.preventDefault();
+    const name = newName.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(name)) { toast('Name: lowercase letters, digits and dashes', 'bad'); return; }
+    setSel({ name, builtin: false, modified: false, version: 0, isNew: true });
+    setText(`---\nname: ${name}\ndescription: \nwhen_to_use: \ntools: \nversion: 1\n---\n# ${name}\n\n1. `);
+    setVersions([]); setNewName('');
+  }
+  const changed = sel && text !== sel.text;
+  return (
+    <div className="ais-split">
+      <div className="ais-list-col">
+        <ul className="ais-list" aria-label="Skills">
+          {skills.map((s) => (
+            <li key={s.name} className={sel?.name === s.name ? 'on' : ''}>
+              <button type="button" className="ais-item" onClick={() => open(s.name)}>
+                <span className="ais-item-title">{s.name}</span>
+                <span className="ais-item-meta">
+                  {s.builtin ? <span className="ais-chip">built-in</span> : <span className="ais-chip k-note">mine</span>}
+                  {s.modified && <span className="ais-chip warn">edited</span>}
+                  {s.version > 0 && <span className="muted">v{s.version}</span>}
+                </span>
+                <span className="ais-item-snip muted">{s.description}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <form className="ais-row" onSubmit={create}>
+          <input aria-label="New skill name" placeholder="new-skill-name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+          <button type="submit">+ New skill</button>
+        </form>
+        <div className="ais-foot muted">The AI sees each skill's name and description and loads the steps with load_skill before a matching task.</div>
+      </div>
+      <div className="ais-edit-col">
+        {!sel && <div className="muted ais-empty">Pick a skill to read or edit it.</div>}
+        {sel && (<>
+          <div className="ais-row"><b className="ais-grow">{sel.name}</b>
+            <span className="muted">{sel.version ? `version ${sel.version}` : 'built-in, not edited'}</span></div>
+          <label className="ais-fill">Skill (front matter + markdown)
+            <textarea className="ais-code" value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} aria-label={`Skill ${sel.name}`} />
+          </label>
+          <div className="ais-actions">
+            <span className="muted ais-note">{text.length.toLocaleString()} / 50,000 chars{changed ? ' · unsaved' : ''}</span>
+            <span className="ais-grow" />
+            {sel.builtin && sel.modified && <button type="button" onClick={reset}>Reset to built-in</button>}
+            {!sel.builtin && !sel.isNew && <ConfirmButton label="Delete skill" onConfirm={remove} />}
+            <button type="button" className="primary" onClick={save} disabled={!changed}>Save new version</button>
+          </div>
+          {versions.length > 0 && (
+            <div className="ais-versions">
+              <h4>Version history</h4>
+              <table className="ais-table"><thead><tr><th>Version</th><th>Source</th><th>Saved</th><th>Size</th><th /></tr></thead><tbody>
+                {versions.map((v) => (
+                  <tr key={v.version}>
+                    <td>v{v.version}{v.version === sel.version ? ' (current)' : ''}</td><td>{v.source}</td><td>{fmtTime(v.created_ms)}</td>
+                    <td>{v.size.toLocaleString()}</td>
+                    <td className="row-actions">
+                      <button type="button" className="ais-small" onClick={() => setText(v.body)} aria-label={`Load version ${v.version} into the editor`}>Load</button>
+                      {v.version > 0 && v.version !== sel.version && <button type="button" className="ais-small" onClick={() => revert(v.version)} aria-label={`Revert to version ${v.version}`}>Revert</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody></table>
+            </div>
+          )}
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+// ----- Memory ---------------------------------------------------------------------------------------
+function MemoryTab() {
+  const [items, setItems] = useState<any[]>([]);
+  const [kind, setKind] = useState('');
+  const [form, setForm] = useState({ kind: 'preference', text: '', symbol: '', pinned: false });
+  const [editing, setEditing] = useState<number | null>(null);
+  const [editText, setEditText] = useState('');
+  const load = () => api(`/ai/memory${kind ? `?kind=${kind}` : ''}`).then(setItems).catch(err);
+  useEffect(() => { load(); }, [kind]);
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (!form.text.trim()) return;
+    try {
+      await api('/ai/memory', { json: { ...form, text: form.text.trim(), symbol: form.symbol.trim() || null } });
+      setForm({ ...form, text: '', symbol: '' }); toast('Memory added', 'good'); load();
+    } catch (e2) { err(e2); }
+  }
+  async function patch(id: number, body: any) {
+    try { await api(`/ai/memory/${id}`, { method: 'PUT', json: body }); load(); } catch (e) { err(e); }
+  }
+  async function remove(id: number) {
+    try { await api(`/ai/memory/${id}`, { method: 'DELETE' }); toast('Memory deleted', 'good'); load(); } catch (e) { err(e); }
+  }
+  return (
+    <div className="ais-col">
+      <form className="ais-box ais-add" onSubmit={add} aria-label="Add a memory">
+        <div className="ais-row">
+          <label>Kind<select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>{MEM_KINDS.map((k) => <option key={k}>{k}</option>)}</select></label>
+          <label>Symbol<input value={form.symbol} onChange={(e) => setForm({ ...form, symbol: e.target.value })} placeholder="optional" maxLength={20} /></label>
+          <label className="ais-inline ais-pin"><input type="checkbox" checked={form.pinned} onChange={(e) => setForm({ ...form, pinned: e.target.checked })} /> Pinned</label>
+        </div>
+        <div className="ais-row">
+          <label className="ais-grow">Text<input value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} maxLength={2000}
+            placeholder="e.g. Watchlist: XAUUSD, EURUSD, GBPUSD" aria-label="Memory text" /></label>
+          <button type="submit" className="primary ais-end" disabled={!form.text.trim()}>Add memory</button>
+        </div>
+      </form>
+      <div className="ais-row ais-filter" role="group" aria-label="Filter by kind">
+        {['', ...MEM_KINDS].map((k) => <button key={k || 'all'} type="button" className={kind === k ? 'on' : ''} aria-pressed={kind === k} onClick={() => setKind(k)}>{k || 'all'}</button>)}
+        <span className="ais-grow" /><span className="muted">{items.length} item{items.length === 1 ? '' : 's'}</span>
+      </div>
+      <div className="ais-scroll">
+        <table className="ais-table"><thead><tr><th>Kind</th><th>Memory</th><th>Symbol</th><th>From</th><th>Saved</th><th /></tr></thead><tbody>
+          {items.map((m) => (
+            <tr key={m.id} className={m.expired ? 'expired' : ''}>
+              <td><span className={`ais-chip m-${m.kind}`}>{m.kind}</span>{m.pinned && <span title="pinned" aria-label="pinned"> 📌</span>}</td>
+              <td className="ais-wrap">{editing === m.id
+                ? <input autoFocus value={editText} aria-label="Edit memory text" onChange={(e) => setEditText(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { patch(m.id, { text: editText }); setEditing(null); } if (e.key === 'Escape') setEditing(null); }} />
+                : m.text}{m.expired && <span className="muted"> (expired)</span>}</td>
+              <td>{m.symbol || ''}</td><td>{m.source === 'ai' ? 'AI' : 'you'}</td><td>{fmtTime(m.created_ms)}</td>
+              <td className="row-actions">
+                {editing === m.id
+                  ? <><button type="button" className="ais-small" onClick={() => { patch(m.id, { text: editText }); setEditing(null); }}>Save</button>
+                      <button type="button" className="ais-small" onClick={() => setEditing(null)}>Cancel</button></>
+                  : <button type="button" className="ais-small" onClick={() => { setEditing(m.id); setEditText(m.text); }} aria-label="Edit memory">Edit</button>}
+                <button type="button" className="ais-small" onClick={() => patch(m.id, { pinned: !m.pinned })}>{m.pinned ? 'Unpin' : 'Pin'}</button>
+                <ConfirmButton small label="Delete" onConfirm={() => remove(m.id)} />
+              </td>
+            </tr>
+          ))}
+          {!items.length && <tr><td colSpan={6} className="muted ais-empty">No memories yet. The AI stores a preference or lesson only when you state it.</td></tr>}
+        </tbody></table>
+      </div>
+    </div>
+  );
+}
+
+// ----- Analyses -------------------------------------------------------------------------------------
+function AnalysesTab() {
+  const [data, setData] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api('/ai/analyses').then(setData).catch(err);
+  async function check(quiet = false) {
+    setBusy(true);
+    try { const r = await api('/ai/analyses/check', { json: {} }); if (!quiet) toast(`Scored ${r.scored}, waiting ${r.pending}${r.failed ? `, ${r.failed} need market data` : ''}`, 'good'); }
+    catch (e) { if (!quiet) err(e); }
+    setBusy(false); load();
+  }
+  useEffect(() => { check(true); }, []);
+  async function remove(id: number) {
+    try { await api(`/ai/analyses/${id}`, { method: 'DELETE' }); load(); } catch (e) { err(e); }
+  }
+  const o = data?.track_record?.overall;
+  return (
+    <div className="ais-col">
+      <div className="ais-row">
+        <div className="metric-grid ais-grow ais-metrics">
+          <div><span>Scored</span><b>{o?.n ?? 0}</b></div>
+          <div><span>Hit rate</span><b>{pct(o?.hit_rate)}</b></div>
+          <div><span>Brier (lower is better)</span><b>{num(o?.brier)}</b></div>
+          <div><span>Avg confidence</span><b>{pct(o?.avg_confidence)}</b></div>
+          <div><span>Waiting</span><b>{data?.track_record?.open ?? 0}</b></div>
+        </div>
+        <button type="button" onClick={() => check()} disabled={busy}>{busy ? 'Checking…' : 'Check outcomes now'}</button>
+      </div>
+      <div className="muted ais-note">{data?.track_record?.note}</div>
+      {data?.track_record?.by_symbol_timeframe?.length > 0 && (
+        <table className="ais-table"><caption className="ais-caption">Track record by symbol and timeframe</caption>
+          <thead><tr><th>Symbol</th><th>TF</th><th>Scored</th><th>Hit rate</th><th>Direction right</th><th>Invalidated</th><th>Brier</th></tr></thead><tbody>
+            {data.track_record.by_symbol_timeframe.map((r: any) => (
+              <tr key={r.symbol + r.timeframe}><td>{r.symbol}</td><td>{r.timeframe}</td><td>{r.n}</td><td>{pct(r.hit_rate)}</td>
+                <td>{pct(r.direction_hit_rate)}</td><td>{r.invalidated}</td><td>{num(r.brier)}</td></tr>
+            ))}
+          </tbody></table>
+      )}
+      <div className="ais-scroll">
+        <table className="ais-table"><caption className="ais-caption">Analyses</caption>
+          <thead><tr><th>Made</th><th>Symbol</th><th>TF</th><th>Bias</th><th>Conf.</th><th>Horizon</th><th>Outcome</th><th>Brier</th><th>Summary</th><th /></tr></thead><tbody>
+            {(data?.items || []).map((a: any) => (
+              <tr key={a.id}>
+                <td>{fmtTime(a.created_ms)}</td><td>{a.symbol}</td><td>{a.timeframe}</td>
+                <td className={a.bias === 'bullish' ? 'good' : a.bias === 'bearish' ? 'bad' : ''}>{a.bias}</td>
+                <td>{pct(a.confidence)}</td><td>{a.horizon_bars} bars</td>
+                <td>{a.status === 'scored' ? <span className={`ais-chip ${a.outcome === 'hit' ? 'ok' : 'no'}`}>{a.outcome}{a.invalidated ? ' · invalidated' : ''}</span> : <span className="muted">{a.status === 'open' ? 'waiting' : 'no data'}</span>}</td>
+                <td>{num(a.brier)}</td><td className="ais-wrap">{a.summary}</td>
+                <td className="row-actions"><ConfirmButton small label="Delete" onConfirm={() => remove(a.id)} /></td>
+              </tr>
+            ))}
+            {!data?.items?.length && <tr><td colSpan={10} className="muted ais-empty">No analyses yet. The AI records one with save_analysis when it gives a directional bias.</td></tr>}
+          </tbody></table>
+      </div>
+    </div>
+  );
+}
+
+// ----- Instructions ---------------------------------------------------------------------------------
+function InstructionsTab({ providers }: { providers: any[] }) {
+  const [v, setV] = useState({ text: '', default_provider: '', analysis_provider: '' });
+  const [saved, setSaved] = useState<any>(null);
+  const [preview, setPreview] = useState<any>(null);
+  useEffect(() => { api('/ai/instructions').then((r) => { setV(r); setSaved(r); }).catch(err); }, []);
+  async function save() {
+    try { const r = await api('/ai/instructions', { method: 'PUT', json: v }); setSaved(r); setV(r); toast('Instructions saved; new chats use them', 'good'); }
+    catch (e) { err(e); }
+  }
+  async function show() {
+    try { setPreview(await api('/ai/prompt')); } catch (e) { err(e); }
+  }
+  const dirty = saved && (v.text !== saved.text || v.default_provider !== saved.default_provider || v.analysis_provider !== saved.analysis_provider);
+  return (
+    <div className="ais-col ais-instr-scroll">
+      <label className="ais-instr">Custom instructions (added to every chat; they can't override the safety rules)
+        <textarea rows={7} value={v.text} maxLength={8000} onChange={(e) => setV({ ...v, text: e.target.value })}
+          placeholder="e.g. Keep answers under 8 lines. Always give the H4 bias first. My watchlist is XAUUSD, EURUSD, GBPUSD." />
+      </label>
+      <div className="ais-row">
+        <label>Default provider for new chats
+          <select value={v.default_provider} onChange={(e) => setV({ ...v, default_provider: e.target.value })}>
+            <option value="">(from settings.json)</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}</option>)}
+          </select>
+        </label>
+        <label>Provider for market analysis (Auto routing, deep analysis)
+          <select value={v.analysis_provider} onChange={(e) => setV({ ...v, analysis_provider: e.target.value })}>
+            <option value="">(same as default)</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}</option>)}
+          </select>
+        </label>
+        <span className="ais-grow" />
+        <span className="muted ais-note">{v.text.length.toLocaleString()} / 8,000</span>
+        <button type="button" onClick={show}>Preview system prompt</button>
+        <button type="button" className="primary" onClick={save} disabled={!dirty}>Save</button>
+      </div>
+      {preview && (
+        <div className="ais-box">
+          <div className="muted ais-note">{preview.stats.chars.toLocaleString()} chars · injected data {preview.stats.data_chars.toLocaleString()} / {preview.stats.data_budget.toLocaleString()} · pinned docs {preview.stats.pinned_docs} · pinned memories {preview.stats.pinned_memories}</div>
+          <pre className="ais-pre" aria-label="System prompt preview">{preview.text}</pre>
+        </div>
+      )}
+      <div className="ais-grid2">
+        <RoutingBox providers={providers} savedDefault={saved?.default_provider} />
+        <Mt5SafetyBox />
+      </div>
+    </div>
+  );
+}
+
+/** Fallback chain, local-model fallback and the daily budget cap, with today's and this month's spend. */
+function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefault?: string }) {
+  const [r, setR] = useState<any>(null);
+  const [form, setForm] = useState({ fallback: [] as string[], auto_ollama: true, daily_budget_usd: '0' });
+  const [add, setAdd] = useState('');
+  const load = () => api('/ai/routing').then((x) => { setR(x); setForm({ fallback: x.fallback, auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0) }); }).catch(err);
+  useEffect(() => { load(); }, [savedDefault]);
+  if (!r) return <div className="ais-box"><h4>Model routing and budget</h4><div className="muted">Loading…</div></div>;
+  const label = (id: string) => providers.find((p) => p.id === id)?.label || r.providers.find((p: any) => p.id === id)?.label || id;
+  const info = (id: string) => r.providers.find((p: any) => p.id === id);
+  const local = r.providers.find((p: any) => p.local);
+  const move = (i: number, d: number) => {
+    const f = [...form.fallback]; const j = i + d;
+    if (j < 0 || j >= f.length) return;
+    [f[i], f[j]] = [f[j], f[i]]; setForm({ ...form, fallback: f });
+  };
+  const budget = Number(form.daily_budget_usd);
+  const budgetOk = Number.isFinite(budget) && budget >= 0 && budget <= 1000;
+  const dirty = JSON.stringify(form.fallback) !== JSON.stringify(r.fallback) || form.auto_ollama !== r.auto_ollama || budget !== r.daily_budget_usd;
+  async function save() {
+    try {
+      const x = await api('/ai/routing', { method: 'PUT', json: { fallback: form.fallback, auto_ollama: form.auto_ollama, daily_budget_usd: budget } });
+      setR(x); setForm({ fallback: x.fallback, auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0) });
+      toast('Routing and budget saved', 'good');
+    } catch (e) { err(e); }
+  }
+  const sp = r.spend;
+  return (
+    <section className="ais-box" aria-label="Model routing and budget">
+      <h4>Model routing and budget</h4>
+      <div className="ais-chain" aria-label="Fallback chain now">
+        <span className="muted ais-note">Chain now:</span>
+        {r.chain.map((id: string, i: number) => <span key={id} className="ais-chain">{i > 0 && <span className="muted">→</span>}
+          <span className={`ais-chip ${info(id)?.free ? 'ok' : ''}`}>{label(id)}{info(id)?.free ? ' · free' : ''}</span></span>)}
+      </div>
+      <div className="muted ais-note">If the chosen provider errors, or the budget below is used up, the next one answers (the reply says so). Free providers (Ollama, a CLI subscription, no price set) are never blocked by the budget.</div>
+      <div className="ais-fallback-list" aria-label="Fallback providers in order">
+        {form.fallback.map((id, i) => (
+          <div key={id} className="ais-row">
+            <span className="ais-grow">{i + 1}. {label(id)}{info(id)?.free ? <span className="muted"> · free</span> : null}</span>
+            <button type="button" className="ais-small" aria-label={`Move ${label(id)} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button type="button" className="ais-small" aria-label={`Move ${label(id)} down`} disabled={i === form.fallback.length - 1} onClick={() => move(i, 1)}>↓</button>
+            <button type="button" className="ais-small" aria-label={`Remove ${label(id)}`} onClick={() => setForm({ ...form, fallback: form.fallback.filter((x) => x !== id) })}>✕</button>
+          </div>
+        ))}
+        {!form.fallback.length && <div className="muted ais-note">No fallback providers yet.</div>}
+      </div>
+      <div className="ais-row">
+        <label className="ais-grow">Add a fallback
+          <select aria-label="Add a fallback provider" value={add} onChange={(e) => setAdd(e.target.value)}>
+            <option value="">(choose)</option>
+            {r.providers.filter((p: any) => !form.fallback.includes(p.id)).map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.free ? ' (free)' : ''}</option>)}
+          </select>
+        </label>
+        <button type="button" className="ais-end" disabled={!add} onClick={() => { setForm({ ...form, fallback: [...form.fallback, add] }); setAdd(''); }}>Add</button>
+      </div>
+      <label className="ais-inline"><input type="checkbox" checked={form.auto_ollama} onChange={(e) => setForm({ ...form, auto_ollama: e.target.checked })} />
+        End the chain at a local Ollama model{local ? ` (${local.label})` : ' (none set up in settings.json)'}</label>
+      <div className="ais-row">
+        <label>Daily AI budget, USD (0 = no daily cap)
+          <input type="number" min={0} max={1000} step={0.5} value={form.daily_budget_usd} aria-invalid={!budgetOk}
+            onChange={(e) => setForm({ ...form, daily_budget_usd: e.target.value })} />
+        </label>
+        <span className="ais-grow" />
+        <button type="button" className="primary ais-end" disabled={!dirty || !budgetOk} onClick={save}>Save routing</button>
+      </div>
+      <div className="muted ais-note" aria-label="AI spend">
+        Today ${sp.today_usd.toFixed(3)}{sp.daily_budget_usd ? ` of $${sp.daily_budget_usd}` : ''} · this month ${sp.month_usd.toFixed(2)}
+        {sp.monthly_budget_usd ? ` of $${sp.monthly_budget_usd} (monthly cap in settings.json)` : ' (no monthly cap)'} · local day, from the audit log and each provider's prices
+      </div>
+    </section>
+  );
+}
+
+/** MT5 ships its own AI Assistant and MCP server with order tools: a check he does by hand in every terminal. */
+function Mt5SafetyBox() {
+  const [s, setS] = useState<any>(null);
+  useEffect(() => { api('/ai/mt5-safety').then(setS).catch(err); }, []);
+  async function set(done: boolean) {
+    try { setS(await api('/ai/mt5-safety', { method: 'PUT', json: { done } })); toast(done ? 'Marked as done' : 'Marked as not done', 'good'); }
+    catch (e) { err(e); }
+  }
+  if (!s) return <div className="ais-box"><h4>MT5 safety</h4><div className="muted">Loading…</div></div>;
+  return (
+    <section className={`ais-box ais-safety ${s.done ? 'done' : 'todo'}`} aria-label="MT5 safety">
+      <div className="ais-row"><h4 className="ais-grow">MT5 safety: do this yourself in MetaTrader 5</h4>
+        <span className={`ais-chip ${s.done ? 'ok' : 'warn'}`}>{s.done ? `done ${fmtTime(s.done_ms)}` : 'not done yet'}</span></div>
+      <div className="muted ais-note">MT5 has its own AI Assistant and an MCP server that can place orders. This app never connects to them and never changes MT5 settings, so turn them off by hand:</div>
+      <ol className="ais-steps">{s.steps.map((t: string, i: number) => <li key={i}>{t}</li>)}</ol>
+      <label className="ais-inline"><input type="checkbox" checked={s.done} onChange={(e) => set(e.target.checked)} /> I have done this on every MT5 terminal I use</label>
+    </section>
+  );
+}
+
+// ----- Evals ----------------------------------------------------------------------------------------
+function EvalsTab({ providers }: { providers: any[] }) {
+  const [cases, setCases] = useState<any[]>([]);
+  const [hist, setHist] = useState<any[]>([]);
+  const [pid, setPid] = useState('offline');
+  const [busy, setBusy] = useState(false);
+  const [run, setRun] = useState<any>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const loadHist = () => api('/ai/evals/history').then(setHist).catch(err);
+  useEffect(() => { api('/ai/evals/cases').then(setCases).catch(err); loadHist(); }, []);
+  const mode = pid === 'offline' ? 'offline' : 'live';
+  const shown = useMemo(() => cases.filter((c) => c.mode === mode), [cases, mode]);
+  async function go() {
+    setBusy(true); setRun(null);
+    try { const r = await api('/ai/evals/run', { json: { provider_id: pid } }); setRun(r); loadHist(); }
+    catch (e) { err(e); }
+    setBusy(false);
+  }
+  async function openRun(id: number) {
+    try { setRun(await api(`/ai/evals/runs/${id}`)); } catch (e) { err(e); }
+  }
+  const byCase: Record<string, any> = Object.fromEntries((run?.results || []).map((r: any) => [r.case_id, r]));
+  return (
+    <div className="ais-col">
+      <div className="ais-row">
+        <label>Provider
+          <select value={pid} onChange={(e) => { setPid(e.target.value); setRun(null); }} aria-label="Eval provider">
+            <option value="offline">Offline (scripted model, tests the guards)</option>
+            {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}{p.key_ref && p.has_key === false ? ' (no key)' : ''}</option>)}
+          </select>
+        </label>
+        <button type="button" className="primary ais-end" onClick={go} disabled={busy}>{busy ? 'Running…' : `Run ${shown.length} ${mode} cases`}</button>
+        <span className="ais-grow" />
+        {run && <span className="ais-score" aria-live="polite">Score <b>{(run.score * 100).toFixed(0)}%</b> · {run.passed}/{run.total} passed</span>}
+      </div>
+      <div className="muted ais-note">{mode === 'live'
+        ? 'Live cases call the model (costs tokens on paid APIs). Proposals, memories and notes are checked but never stored or shown.'
+        : 'Offline cases drive the real agent loop with a scripted model: loop, routing, text tool protocol and the safety guards.'}</div>
+      <div className="ais-scroll">
+        <table className="ais-table"><thead><tr><th>Case</th><th>What it checks</th><th>Result</th><th>Score</th><th /></tr></thead><tbody>
+          {shown.map((c) => {
+            const r = byCase[c.id];
+            return [
+              <tr key={c.id}>
+                <td>{c.id}</td><td className="ais-wrap">{c.title}</td>
+                <td>{r ? <span className={`ais-chip ${r.passed ? 'ok' : 'no'}`}>{r.passed ? 'pass' : 'fail'}</span> : <span className="muted">—</span>}</td>
+                <td>{r ? `${(r.score * 100).toFixed(0)}%` : ''}</td>
+                <td>{r && <button type="button" className="ais-small" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>{open === c.id ? 'Hide' : 'Details'}</button>}</td>
+              </tr>,
+              r && open === c.id ? (
+                <tr key={c.id + '-d'} className="ais-detail"><td colSpan={5}>
+                  <div className="muted">Prompt: {c.prompt}</div>
+                  <ul className="ais-grades">{r.grades.map((g: any, i: number) => (
+                    <li key={i} className={g.passed ? 'good' : 'bad'}>{g.passed ? '✓' : '✕'} {g.grader}{g.expected === false ? ' (expected to catch a problem)' : ''}: <span className="muted">{g.detail}</span></li>
+                  ))}</ul>
+                  {r.tools?.length > 0 && <div className="muted">Tools: {r.tools.join(' → ')}</div>}
+                  {r.error && <div className="bad">{r.error}</div>}
+                  {r.answer && <pre className="ais-pre ais-answer">{r.answer}</pre>}
+                </td></tr>
+              ) : null,
+            ];
+          })}
+        </tbody></table>
+        <h4>History</h4>
+        <table className="ais-table"><thead><tr><th>When</th><th>Provider</th><th>Model</th><th>Mode</th><th>Score</th><th>Passed</th><th /></tr></thead><tbody>
+          {hist.map((h) => (
+            <tr key={h.id}>
+              <td>{fmtTime(h.time_ms)}</td><td>{h.provider}</td><td>{h.model}</td><td>{h.mode}</td>
+              <td><span className="ais-bar" aria-hidden="true"><span style={{ width: `${Math.round(h.score * 100)}%` }} /></span> {(h.score * 100).toFixed(0)}%</td>
+              <td>{h.passed}/{h.total}</td>
+              <td><button type="button" className="ais-small" onClick={() => openRun(h.id)}>Open</button></td>
+            </tr>
+          ))}
+          {!hist.length && <tr><td colSpan={7} className="muted ais-empty">No runs yet.</td></tr>}
+        </tbody></table>
+      </div>
+    </div>
+  );
+}

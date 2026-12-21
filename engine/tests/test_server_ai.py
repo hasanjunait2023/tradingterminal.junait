@@ -133,3 +133,56 @@ def test_openai_compatible_custom_base_url_and_tool_parsing():
     assert seen["url"] == "http://127.0.0.1:8080/v1/chat/completions" and seen["auth"] == "Bearer k"
     assert seen["body"]["model"] == "my-model"
     assert res.tool_calls[0].arguments == {"symbol": "EURUSD"} and res.tokens_in == 10
+
+
+def test_account_risk_rules_change_live_but_never_above_the_ceiling(client):
+    hdr = {"X-TT-Token": TOKEN}
+    ok = client.put("/settings/accounts/paper/risk", headers=hdr, json={
+        "risk_per_trade_pct": 0.5, "daily_loss_pct": 3, "max_dd_pct": 10, "max_open_risk_pct": 2,
+        "max_losses_in_row": 3, "pause_minutes": 90, "symbol_cooldown_minutes": 15})
+    assert ok.status_code == 200, ok.text
+    acc = client.get("/accounts", headers=hdr).json()[0]
+    assert acc["risk"]["max_losses_in_row"] == 3 and acc["risk"]["risk_per_trade_pct"] == 0.5
+    assert client.engine.rt("paper").cfg.risk.symbol_cooldown_minutes == 15
+    looser = client.put("/settings/accounts/paper/risk", headers=hdr, json={"risk_per_trade_pct": 2})
+    assert looser.status_code == 400
+    assert client.put("/settings/accounts/nope/risk", headers=hdr, json={}).status_code == 404
+
+
+def test_optimize_and_montecarlo_routes(client):
+    import time as _t
+    now = int(_t.time() * 1000)
+    base = {"long": {"left": {"src": "close"}, "op": "crosses_above", "right": {"ind": "ema", "len": 20}},
+            "short": {"left": {"src": "close"}, "op": "crosses_below", "right": {"ind": "ema", "len": 20}},
+            "stop": {"atr": 1.5}, "target": {"r": 2}, "magnifier": False}
+    r = client.post("/backtest/optimize", headers=H, json={
+        "account_id": "paper", "symbol": "XAUUSD", "timeframe": "15", "from_ms": now - 20 * 86_400_000, "to_ms": now,
+        "strategy": base, "optimize": {"params": [{"path": "target.r", "values": [1, 2]}], "min_trades": 1}})
+    assert r.status_code == 200, r.text
+    assert len(r.json()["rows"]) == 2
+    bad = client.post("/backtest/optimize", headers=H, json={
+        "account_id": "paper", "symbol": "XAUUSD", "from_ms": now - 86_400_000, "to_ms": now,
+        "strategy": {"stop": {"atr": 1}}, "optimize": {"params": [{"path": "target.r", "values": [1]}]}})
+    assert bad.status_code in (400, 422)
+    mc = client.post("/backtest/montecarlo", headers=H, json={"pnls": [10, -5, 20, -8, 3, -2, 7], "runs": 200, "seed": 1})
+    assert mc.status_code == 200 and "max_dd_pct" in mc.json()
+    assert client.post("/backtest/montecarlo", headers=H, json={"pnls": [1]}).status_code == 422
+
+
+def test_journal_import_calendar_breakdown_playbooks(client):
+    import base64
+    from tests.test_statement import REPORT
+    r = client.post("/journal/import", headers=H, json={"label": "Exness 99", "content_b64": base64.b64encode(REPORT.encode("utf-16")).decode()})
+    assert r.status_code == 200 and r.json()["added"] == 2, r.text
+    src = client.get("/journal/sources", headers=H).json()
+    assert {"id": "import:Exness-99", "trades": 2, "imported": True} in src
+    q = {"account_id": "import:Exness-99", "from_ms": 0, "to_ms": 10**14, "tz_min": 360}
+    assert len(client.get("/journal/calendar", headers=H, params=q).json()["days"]) == 2
+    assert "setup" in client.get("/journal/breakdown", headers=H, params=q).json()
+    assert client.put("/journal/playbooks", headers=H, json=[{"name": "London breakout", "rules": ["HTF trend agrees", "SL beyond range"]}]).status_code == 200
+    assert client.get("/journal/playbooks", headers=H).json()[0]["rules"][1] == "SL beyond range"
+    assert client.post("/journal/import", headers=H, json={"label": "x", "content_b64": base64.b64encode(b"hello").decode()}).status_code == 400
+    ok = client.put("/journal/import:Exness-99/1001", headers=H, json={"strategy": "London breakout", "checklist": [0, 1], "plan_followed": 1})
+    assert ok.status_code == 200
+    t = [x for x in client.get("/journal/trades", headers=H, params={"account_id": "import:Exness-99"}).json()["trades"] if x["position_id"] == 1001][0]
+    assert t["checklist"] == "[0, 1]" and t["strategy"] == "London breakout"

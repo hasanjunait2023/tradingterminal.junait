@@ -149,3 +149,74 @@ def test_rithmic_settings_cannot_redirect_secrets(tmp_path):
     assert eng.settings.rithmic.password_ref == "rithmic:password"
     acc = {"id": "d1", "name": "d1", "credential_ref": "remote:totp"}
     assert c.put("/settings/accounts", json=acc, headers=H).status_code == 400
+
+
+def test_remote_blocks_new_sensitive_routes():
+    from tt_engine.remote import blocked_reason
+    for m, p in [("POST", "/backups"), ("POST", "/backups/2026-12-21_0300/restore"), ("PUT", "/ai/instructions"),
+                 ("PUT", "/ai/routing"), ("PUT", "/ai/skills/market-analysis"), ("POST", "/ai/skills/risk-check/reset")]:
+        assert blocked_reason(m, p, allow_trading=True), (m, p)
+    for m, p in [("PUT", "/positions/a/1/manage"), ("POST", "/orders/oco"), ("PUT", "/manage/defaults/a")]:
+        assert blocked_reason(m, p, allow_trading=False) and not blocked_reason(m, p, allow_trading=True)
+    assert not blocked_reason("GET", "/ai/knowledge", allow_trading=False)
+
+
+# ----- AI knowledge and memory writes are PC-only (pinned items act like instructions) -----------------------------
+AI_WRITES = [
+    ("POST", "/ai/knowledge"), ("POST", "/ai/knowledge/import"), ("POST", "/ai/knowledge/kb-1a2b3c4d5e/pin"),
+    ("PUT", "/ai/knowledge/kb-1a2b3c4d5e"), ("DELETE", "/ai/knowledge/kb-1a2b3c4d5e"),
+    ("POST", "/ai/knowledge/restore/risk-rules"), ("POST", "/ai/memory"), ("POST", "/ai/memory/7/pin"),
+    ("PUT", "/ai/memory/7"), ("DELETE", "/ai/memory/7"), ("POST", "/ai/pending/pa-0123456789ab/confirm"),
+    ("POST", "/ai/knowledge/"), ("PUT", "/ai/memory/7/"), ("POST", "/ai/pending/pa-0123456789ab/confirm/"),
+]
+
+
+@pytest.mark.parametrize("method,path", AI_WRITES)
+def test_remote_blocks_ai_knowledge_and_memory_writes(method, path):
+    for allow in (False, True):
+        why = remote.blocked_reason(method, path, allow_trading=allow)
+        assert why and "PC" in why, (method, path, allow)
+
+
+def test_remote_still_reads_ai_knowledge_and_memory():
+    for p in ("/ai/knowledge", "/ai/knowledge/kb-1", "/ai/knowledge/search", "/ai/memory", "/ai/pending", "/ai/analyses"):
+        assert remote.blocked_reason("GET", p, allow_trading=False) is None, p
+    assert remote.blocked_reason("POST", "/ai/pending/pa-1/dismiss", allow_trading=False) is None
+    assert remote.blocked_reason("POST", "/ai/chat", allow_trading=False) is None
+
+
+def test_every_real_ai_knowledge_memory_write_route_is_blocked(tmp_path):
+    """Walks the engine's real routes, so a new write route under these prefixes can't slip through."""
+    from tt_engine.config import default_settings
+    from tt_engine.engine import Engine
+    from tt_engine.server import create_app
+    app = create_app(Engine(default_settings(), Store(tmp_path / "t.db")), "tok", start_engine=False)
+    sample = {"doc_id": "kb-1a2b3c4d5e", "mid": "7", "pid": "pa-0123456789ab", "key": "risk-rules"}
+    checked = 0
+    for r in app.routes:
+        path = getattr(r, "path", "")
+        if not (path.startswith(("/ai/knowledge", "/ai/memory")) or path == "/ai/pending/{pid}/confirm"):
+            continue
+        for m in (getattr(r, "methods", None) or set()) - {"GET", "HEAD"}:
+            concrete = path
+            for k, v in sample.items():
+                concrete = concrete.replace("{" + k + "}", v)
+            assert "{" not in concrete, concrete
+            assert remote.blocked_reason(m, concrete, allow_trading=True), (m, concrete)
+            checked += 1
+    assert checked >= 11
+
+
+def test_gateway_refuses_ai_memory_write_from_a_phone(tmp_path):
+    gw, seen, _ = make_gateway(tmp_path, allow_trading=True)
+    c = TestClient(gw, base_url="https://pc.example.ts.net")
+    hdr = {"X-TT-Remote": "1", "Origin": "https://pc.example.ts.net"}
+    code = remote.totp(RFC_SECRET, int(time.time() // 30))
+    did = c.post("/auth/login", json={"code": code}, headers=hdr).json()["device_id"]
+    gw.devices.approve(did)
+    n = len(seen)
+    for m, p in [("POST", "/api/ai/memory"), ("POST", "/api/ai/knowledge/kb-1/pin"), ("POST", "/api/ai/pending/pa-1/confirm")]:
+        r = c.request(m, p, json={"kind": "fact", "text": "x", "pinned": True}, headers=hdr)
+        assert r.status_code == 403 and "PC" in r.json()["detail"], (m, p)
+    assert len(seen) == n  # nothing reached the engine
+    assert c.get("/api/ai/memory").status_code == 200

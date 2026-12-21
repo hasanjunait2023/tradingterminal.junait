@@ -14,7 +14,8 @@ The engine is pure: it reads state and returns a decision; it never sends anythi
 """
 from __future__ import annotations
 
-from typing import Iterable, Optional
+import math
+from typing import Any, Iterable, Optional
 
 from pydantic import BaseModel, Field
 
@@ -48,6 +49,22 @@ class RiskState(BaseModel):
     locked: bool = False
     lock_reason: str = ""
     kill_switch: bool = False
+    # loss-streak pause and per-symbol cooldown, driven by closed trades (record_close)
+    loss_streak: int = 0
+    pause_until_ms: int = 0
+    last_close_ms: int = -1
+    last_close_ids: list[int] = Field(default_factory=list)  # positions already counted at last_close_ms
+    cooldown_until_ms: dict[str, int] = Field(default_factory=dict)
+    # the prop firm's own day (its reset time zone may differ from the broker's day)
+    prop_day_key: str = ""
+    prop_day_start_balance: float = 0.0
+    prop_day_start_equity: float = 0.0
+    # live equity guard bookkeeping, keyed "<rule>:<day>" ("prop_max" has no day): when a breach fired,
+    # how many flatten attempts were made and when the last one was, and which warnings went out
+    guard_fired: dict[str, int] = Field(default_factory=dict)
+    guard_tries: dict[str, int] = Field(default_factory=dict)
+    guard_last_try_ms: dict[str, int] = Field(default_factory=dict)
+    guard_warned: dict[str, int] = Field(default_factory=dict)
 
 
 class NewsEvent(BaseModel):
@@ -88,11 +105,46 @@ def update_state(state: RiskState, info: AccountInfo, day_key: str, realized_tod
         if s.lock_reason.startswith("daily"):
             s.locked = False
             s.lock_reason = ""
+        s.guard_fired, s.guard_tries, s.guard_last_try_ms, s.guard_warned = (
+            _keep_day(d, "own_", day_key) for d in (s.guard_fired, s.guard_tries, s.guard_last_try_ms, s.guard_warned))
     if s.peak_equity <= 0:
         s.peak_equity = info.equity
     s.peak_equity = max(s.peak_equity, info.equity)
     s.peak_balance = max(s.peak_balance, info.balance)
     return s
+
+
+def record_close(state: RiskState, account: AccountConfig, symbol: str, net: float, close_ms: int,
+                 position_id: int = 0) -> RiskState:
+    """Feed one closed trade (net P/L incl. costs), in close-time order; symbol is the broker's symbol.
+    A trade already seen (same close time and position) changes nothing, so a deal re-sync can't
+    double-count, while two positions closed in the same millisecond (close all) both count. Pauses
+    run from the trade's close time, so a streak in old history never locks the account today."""
+    if close_ms < state.last_close_ms or (close_ms == state.last_close_ms and position_id in state.last_close_ids):
+        return state
+    if not math.isfinite(net):
+        return state
+    rp = account.risk
+    s = state.model_copy(deep=True)
+    if close_ms == s.last_close_ms:
+        s.last_close_ids = s.last_close_ids + [position_id]
+    else:
+        s.last_close_ms, s.last_close_ids = close_ms, [position_id]
+    if net < -_EPS:
+        s.loss_streak += 1
+        if rp.max_losses_in_row and s.loss_streak >= rp.max_losses_in_row:
+            s.pause_until_ms = max(s.pause_until_ms, close_ms + rp.pause_minutes * 60_000)
+        if rp.symbol_cooldown_minutes:
+            s.cooldown_until_ms[symbol] = close_ms + rp.symbol_cooldown_minutes * 60_000
+    elif net > _EPS:
+        s.loss_streak = 0
+    s.cooldown_until_ms = {k: v for k, v in s.cooldown_until_ms.items() if v > close_ms}
+    return s
+
+
+def _clock(ms: int) -> str:
+    import datetime as _dt
+    return _dt.datetime.fromtimestamp(ms / 1000, _dt.timezone.utc).strftime("%H:%M UTC")
 
 
 def open_risk(
@@ -145,6 +197,11 @@ def check_order(
     warnings: list[str] = []
     entry = _entry_price(req, ctx.tick)
     equity = info.equity
+    # Fail closed: a NaN compares False with everything, so it would slip past every limit below.
+    numbers = [entry, equity, ctx.tick.bid, ctx.tick.ask] + [
+        v for v in (req.sl, req.tp, req.price, req.stop_limit_price, req.volume, req.risk_pct, req.max_volume) if v is not None]
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in numbers):
+        return RiskDecision(allowed=False, reasons=["invalid number in order (NaN or infinity)"])
     tick_age = now_ms - ctx.tick.time_ms if ctx.tick.time_ms else 0
     if tick_age > STALE_TICK_MS:
         reasons.append(f"price is {tick_age / 1000:.0f}s old (market closed or terminal frozen); size can't be trusted")
@@ -155,7 +212,13 @@ def check_order(
         reasons.append("kill switch is on for this account")
     if state.locked:
         reasons.append(f"account is locked: {state.lock_reason}")
-    if equity <= 0:
+    if now_ms < state.pause_until_ms:
+        reasons.append(f"{state.loss_streak} losing trades in a row: new orders paused until {_clock(state.pause_until_ms)}")
+    # cooldowns are kept under the broker symbol; look up every name the order could arrive under
+    cool = max(state.cooldown_until_ms.get(k, 0) for k in {req.symbol, inst.broker_symbol, inst.canonical})
+    if now_ms < cool:
+        reasons.append(f"{inst.canonical} cooldown after a loss: no new {inst.canonical} order until {_clock(cool)}")
+    if not (equity > 0):
         reasons.append("equity is zero or unknown")
 
     # SL / TP geometry
@@ -199,7 +262,7 @@ def check_order(
 
     trade_risk = sizing.risk_money(inst, entry, sl, volume) if (sl is not None and volume > 0) else 0.0
     trade_risk_pct = trade_risk / equity * 100 if equity > 0 else 0.0
-    if sl is not None and trade_risk > max_trade_risk * (1 + 1e-6):
+    if sl is not None and not (trade_risk <= max_trade_risk * (1 + 1e-6)):
         reasons.append(
             f"risk {trade_risk_pct:.2f}% is above the {rp.risk_per_trade_pct:g}% per-trade limit"
         )
@@ -214,7 +277,7 @@ def check_order(
         reasons.append("an open position or order has no stop loss: " + ", ".join(sorted(set(no_sl))))
     total_open = existing_risk + trade_risk
     max_open = equity * rp.max_open_risk_pct / 100.0
-    if total_open > max_open * (1 + 1e-6):
+    if not (total_open <= max_open * (1 + 1e-6)):
         reasons.append(
             f"total open risk {total_open / equity * 100:.2f}% would exceed {rp.max_open_risk_pct:g}%"
         )
@@ -224,9 +287,9 @@ def check_order(
     loss_today = max(0.0, day_ref - equity)
     daily_limit = day_ref * rp.daily_loss_pct / 100.0
     worst_day = loss_today + total_open
-    if loss_today >= daily_limit - _EPS:
+    if not (loss_today < daily_limit - _EPS):
         reasons.append(f"daily loss limit {rp.daily_loss_pct:g}% reached; trading stops until the next day")
-    elif worst_day > daily_limit + _EPS:
+    elif not (worst_day <= daily_limit + _EPS):
         reasons.append(
             f"if every stop is hit today's loss would be {worst_day / day_ref * 100:.2f}%, above {rp.daily_loss_pct:g}%"
         )
@@ -237,9 +300,9 @@ def check_order(
     peak = max(state.peak_equity, equity)
     dd = max(0.0, peak - equity)
     dd_limit = peak * rp.max_dd_pct / 100.0
-    if dd >= dd_limit - _EPS:
+    if not (dd < dd_limit - _EPS):
         reasons.append(f"max drawdown {rp.max_dd_pct:g}% reached; account is locked")
-    elif dd + total_open > dd_limit + _EPS:
+    elif not (dd + total_open <= dd_limit + _EPS):
         reasons.append(
             f"if every stop is hit drawdown would be {(dd + total_open) / peak * 100:.2f}%, above {rp.max_dd_pct:g}%"
         )
@@ -258,13 +321,7 @@ def check_order(
     if pr is not None:
         base = pr.initial_balance or state.day_start_balance or info.balance
         if pr.daily_loss_pct:
-            if pr.daily_loss_basis == "balance":
-                pref = state.day_start_balance
-            elif pr.daily_loss_basis == "equity":
-                pref = state.day_start_equity
-            else:
-                pref = max(state.day_start_balance, state.day_start_equity)
-            pref = pref or equity
+            pref = prop_day_reference(pr, state) or equity
             firm_daily = base * pr.daily_loss_pct / 100.0 * pr.buffer_fraction
             firm_loss = max(0.0, pref - equity)
             if firm_loss + total_open > firm_daily + _EPS:
@@ -321,7 +378,212 @@ def breach_actions(account: AccountConfig, info: AccountInfo, state: RiskState) 
             actions.append("close_all")
     peak = max(s.peak_equity, info.equity)
     if peak > 0 and peak - info.equity >= peak * rp.max_dd_pct / 100.0:
-        if not (s.locked and s.lock_reason.startswith("max drawdown")):
+        if not (s.locked and s.lock_reason.startswith(("max drawdown", "prop max"))):
             s.locked, s.lock_reason = True, f"max drawdown {rp.max_dd_pct:g}% reached"
             actions.append("lock")
+    return s, actions
+
+
+# ----- firm day and live equity guard ------------------------------------------------------------------
+GUARD_MAX_TRIES = 3  # flatten attempts per breach (the first plus two retries), then a "manual action" alarm
+GUARD_RETRY_MS = 10_000
+
+
+def _keep_day(d: dict, prefix: str, day: str) -> dict:
+    """Drop keys of an earlier day for one rule family ("own_" or "prop_"); keys with no day stay."""
+    return {k: v for k, v in d.items() if not k.startswith(prefix) or ":" not in k or k.split(":", 1)[1] == day}
+
+
+def _nth_sunday(year: int, month: int, n: int) -> "Any":
+    import datetime as _dt
+    if n > 0:
+        d = _dt.date(year, month, 1)
+        d += _dt.timedelta(days=(6 - d.weekday()) % 7)
+        return d + _dt.timedelta(weeks=n - 1)
+    nxt = _dt.date(year + (month == 12), month % 12 + 1, 1)
+    d = nxt - _dt.timedelta(days=1)
+    return d - _dt.timedelta(days=(d.weekday() - 6) % 7)
+
+
+def _dst_on(kind: str, t_ms: int) -> bool:
+    import datetime as _dt
+    if kind == "none":
+        return False
+    t = _dt.datetime.fromtimestamp(t_ms / 1000, _dt.timezone.utc)
+    utc = _dt.timezone.utc
+    if kind == "eu":  # last Sunday of March 01:00 UTC to last Sunday of October 01:00 UTC
+        start = _dt.datetime.combine(_nth_sunday(t.year, 3, -1), _dt.time(1), utc)
+        end = _dt.datetime.combine(_nth_sunday(t.year, 10, -1), _dt.time(1), utc)
+    else:  # us: second Sunday of March 07:00 UTC to first Sunday of November 06:00 UTC
+        start = _dt.datetime.combine(_nth_sunday(t.year, 3, 2), _dt.time(7), utc)
+        end = _dt.datetime.combine(_nth_sunday(t.year, 11, 1), _dt.time(6), utc)
+    return start <= t < end
+
+
+def firm_day(account: AccountConfig, t_ms: int) -> tuple[str, int]:
+    """(day key, day start in UTC ms) of the prop firm's day at t_ms. Without a firm zone this is the
+    account's own broker day (day_reset_utc_hour), so older settings behave exactly as before."""
+    import datetime as _dt
+    pr = account.prop
+    if pr is None or pr.reset_tz_offset_min is None:
+        off_min, hour = 0, account.day_reset_utc_hour
+    else:
+        off_min = pr.reset_tz_offset_min + (60 if _dst_on(pr.reset_dst, t_ms) else 0)
+        hour = pr.reset_hour
+    local = _dt.datetime.fromtimestamp(t_ms / 1000, _dt.timezone.utc) + _dt.timedelta(minutes=off_min - hour * 60)
+    d = local.date()
+    start = _dt.datetime(d.year, d.month, d.day, tzinfo=_dt.timezone.utc) + _dt.timedelta(minutes=hour * 60 - off_min)
+    return d.isoformat(), int(start.timestamp() * 1000)
+
+
+def update_prop_day(state: RiskState, info: AccountInfo, day_key: str, realized_today: float = 0.0) -> RiskState:
+    """Roll the firm's day: its own start balance/equity, a 'prop daily' lock ends, old guard marks go."""
+    if state.prop_day_key == day_key:
+        return state
+    s = state.model_copy(deep=True)
+    s.prop_day_key = day_key
+    s.prop_day_start_balance = info.balance - realized_today
+    s.prop_day_start_equity = info.equity - realized_today
+    if s.lock_reason.startswith("prop daily"):
+        s.locked, s.lock_reason = False, ""
+    s.guard_fired, s.guard_tries, s.guard_last_try_ms, s.guard_warned = (
+        _keep_day(d, "prop_", day_key) for d in (s.guard_fired, s.guard_tries, s.guard_last_try_ms, s.guard_warned))
+    return s
+
+
+def prop_day_reference(pr: "Any", state: RiskState) -> float:
+    """The firm's daily-loss reference for today, by its basis (balance, equity or the higher)."""
+    if state.prop_day_key:
+        bal, eq = state.prop_day_start_balance, state.prop_day_start_equity
+    else:
+        bal, eq = state.day_start_balance, state.day_start_equity
+    if pr.daily_loss_basis == "balance":
+        return bal
+    if pr.daily_loss_basis == "equity":
+        return eq
+    return max(bal, eq)
+
+
+class GuardLevel(BaseModel):
+    rule: str  # own_daily | own_dd | prop_daily | prop_max
+    key: str  # rule plus the day it belongs to
+    label: str
+    loss: float  # money lost against the reference
+    limit: float  # the full limit in money
+    used: float  # loss / limit (1.0 = limit reached)
+    warn_at: float
+    breach_at: float  # flatten-and-lock share of the limit
+    flatten: bool  # whether a breach closes positions (otherwise lock only, or warn only)
+    floor_equity: float  # equity at which the breach fires
+
+
+def guard_levels(account: AccountConfig, info: AccountInfo, state: RiskState) -> list[GuardLevel]:
+    """Where floating equity stands against every live limit, for the guard and the UI."""
+    rp = account.risk
+    eq = info.equity
+    out: list[GuardLevel] = []
+    day_ref = max(state.day_start_balance, state.day_start_equity) or eq
+    if day_ref > 0:
+        lim = day_ref * rp.daily_loss_pct / 100.0
+        loss = max(0.0, day_ref - eq)
+        out.append(GuardLevel(rule="own_daily", key=f"own_daily:{state.day_key}", label=f"daily loss {rp.daily_loss_pct:g}%",
+                              loss=loss, limit=lim, used=loss / lim if lim else 0.0, warn_at=rp.warn_at_fraction,
+                              breach_at=1.0, flatten=rp.close_positions_on_daily_limit, floor_equity=day_ref - lim))
+    peak = max(state.peak_equity, eq)
+    if peak > 0:
+        lim = peak * rp.max_dd_pct / 100.0
+        loss = max(0.0, peak - eq)
+        out.append(GuardLevel(rule="own_dd", key=f"own_dd:{state.day_key}", label=f"max drawdown {rp.max_dd_pct:g}%",
+                              loss=loss, limit=lim, used=loss / lim if lim else 0.0, warn_at=rp.warn_at_fraction,
+                              breach_at=1.0, flatten=False, floor_equity=peak - lim))
+    pr = account.prop
+    if pr is not None:
+        firm = pr.firm or "prop"
+        base = pr.initial_balance or state.day_start_balance or info.balance
+        warn = min(pr.warn_at_fraction, pr.buffer_fraction)
+        if pr.daily_loss_pct and base > 0:
+            ref = prop_day_reference(pr, state) or eq
+            lim = base * pr.daily_loss_pct / 100.0
+            loss = max(0.0, ref - eq)
+            out.append(GuardLevel(rule="prop_daily", key=f"prop_daily:{state.prop_day_key or state.day_key}",
+                                  label=f"{firm} daily loss {pr.daily_loss_pct:g}%", loss=loss, limit=lim,
+                                  used=loss / lim, warn_at=warn, breach_at=pr.buffer_fraction, flatten=pr.live_guard,
+                                  floor_equity=ref - lim * pr.buffer_fraction))
+        if pr.max_loss_pct and base > 0:
+            lim = base * pr.max_loss_pct / 100.0
+            top = max(state.peak_balance, base) if pr.max_loss_type == "trailing" else base
+            loss = max(0.0, top - eq)
+            out.append(GuardLevel(rule="prop_max", key="prop_max", label=f"{firm} max loss {pr.max_loss_pct:g}%",
+                                  loss=loss, limit=lim, used=loss / lim, warn_at=warn, breach_at=pr.buffer_fraction,
+                                  flatten=pr.live_guard, floor_equity=top - lim * pr.buffer_fraction))
+    return out
+
+
+_LOCK_RANK = (("prop max", 4), ("max drawdown", 3), ("prop daily", 2), ("daily", 1))
+
+
+def _rank(reason: str) -> int:
+    return next((r for p, r in _LOCK_RANK if reason.startswith(p)), 0 if not reason else 5)  # other locks: keep
+
+
+def _lock_reason(lv: GuardLevel) -> str:
+    if lv.rule == "own_daily":
+        return lv.label + " reached"  # same words breach_actions uses, so the next day unlocks it
+    if lv.rule == "prop_daily":
+        return f"prop daily guard: {lv.label} at {lv.used:.0%} of the limit"
+    return f"prop max loss guard: {lv.label} at {lv.used:.0%} of the limit"
+
+
+def live_guard(account: AccountConfig, info: AccountInfo, state: RiskState, now_ms: int,
+               n_open: int) -> tuple[RiskState, list[dict]]:
+    """Watch floating equity against every live limit (pure: the engine carries out the actions).
+
+    Returns actions: {"kind": "warn"} once per rule and day at warn_at; {"kind": "breach", "flatten": bool}
+    once when a flattening limit reaches breach_at (the account is locked in the returned state);
+    {"kind": "retry"} when positions or orders are still open after a flatten, at most GUARD_MAX_TRIES
+    attempts GUARD_RETRY_MS apart; then {"kind": "gave_up"} once, so a broker that keeps refusing
+    never causes a close storm. A fired breach keeps the account locked until its day rolls."""
+    if not (info.equity > 0 and math.isfinite(info.equity)):
+        return state, []
+    s = state.model_copy(deep=True)
+    actions: list[dict] = []
+    for lv in guard_levels(account, info, s):
+        base = {"rule": lv.rule, "key": lv.key, "label": lv.label, "used": round(lv.used, 4), "loss": round(lv.loss, 2),
+                "limit": round(lv.limit, 2), "floor_equity": round(lv.floor_equity, 2)}
+        breachable = lv.flatten and lv.rule in ("own_daily", "prop_daily", "prop_max")
+        if breachable and lv.key not in s.guard_fired and lv.used >= lv.breach_at - 1e-9:
+            s.guard_fired[lv.key] = now_ms
+            s.guard_tries[lv.key] = 1
+            s.guard_last_try_ms[lv.key] = now_ms
+            s.guard_warned.setdefault(lv.key, now_ms)  # a breach replaces the warning
+            reason = _lock_reason(lv)
+            if _rank(reason) >= _rank(s.lock_reason) or not s.locked:
+                s.locked, s.lock_reason = True, reason
+            actions.append({**base, "kind": "breach", "flatten": True,
+                            "message": f"{lv.label}: equity {info.equity:.2f} reached the guard floor {lv.floor_equity:.2f}; "
+                                       "pendings cancelled, positions closed, account locked"})
+            continue
+        if lv.key in s.guard_fired:
+            reason = _lock_reason(lv)
+            if not s.locked or _rank(reason) > _rank(s.lock_reason):
+                s.locked, s.lock_reason = True, reason  # e.g. the broker day unlocked it before the firm day rolled
+            tries = s.guard_tries.get(lv.key, 0)
+            if n_open > 0 and tries < GUARD_MAX_TRIES and now_ms - s.guard_last_try_ms.get(lv.key, 0) >= GUARD_RETRY_MS:
+                s.guard_tries[lv.key] = tries + 1
+                s.guard_last_try_ms[lv.key] = now_ms
+                actions.append({**base, "kind": "retry", "flatten": True, "attempt": tries + 1,
+                                "message": f"{lv.label}: positions still open after the guard closed them; attempt {tries + 1}"})
+            elif n_open > 0 and tries == GUARD_MAX_TRIES and now_ms - s.guard_last_try_ms.get(lv.key, 0) >= GUARD_RETRY_MS:
+                s.guard_tries[lv.key] = tries + 1  # never again for this breach
+                actions.append({**base, "kind": "gave_up", "flatten": False,
+                                "message": f"{lv.label}: the broker did not close everything after {GUARD_MAX_TRIES} attempts; "
+                                           "close the rest by hand"})
+            continue
+        if lv.key in s.guard_warned and lv.used < lv.warn_at * 0.8:
+            del s.guard_warned[lv.key]  # equity recovered well clear of the warning: arm it again
+        if lv.used >= lv.warn_at - 1e-9 and (lv.used < lv.breach_at or not breachable) and lv.key not in s.guard_warned:
+            s.guard_warned[lv.key] = now_ms
+            actions.append({**base, "kind": "warn", "flatten": False,
+                            "message": f"{lv.label}: {lv.used:.0%} of the limit used (equity {info.equity:.2f}, "
+                                       f"{'guard closes all' if breachable else 'limit'} at {lv.floor_equity:.2f})"})
     return s, actions

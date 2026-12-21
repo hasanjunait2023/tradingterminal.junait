@@ -5,7 +5,7 @@ const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('Failed to load resource')) errors.push('console: ' + m.text()); });
-await page.addInitScript(() => { localStorage.clear(); });
+await page.addInitScript(() => { (localStorage.clear(), localStorage.setItem('tt.startupSeen', '9999999999999')); });
 await page.goto('http://localhost:5173/?port=8765&token=dev&workspace=chart');
 await page.waitForFunction(() => window.__ttWorkspace?.chart, null, { timeout: 30000 });
 await page.waitForTimeout(2500);

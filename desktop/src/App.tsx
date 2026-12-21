@@ -12,6 +12,9 @@ import { CommandBar } from './panels/CommandBar';
 import { Alerts } from './panels/Alerts';
 import { StrategyTester } from './panels/StrategyTester';
 import { Calendar, CryptoDerivs, News, Screener, Strength } from './panels/MarketPanels';
+import { Technicals } from './panels/Technicals';
+import { Calculator } from './panels/Calculator';
+import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { OrderFlowPanel } from './orderflow/OrderFlow';
 import { answerRemote, useApp } from './lib/store';
 
@@ -31,6 +34,8 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   strength: () => <Strength />,
   orderflow: () => <OrderFlowPanel />,
   derivs: () => <CryptoDerivs />,
+  technicals: () => <Technicals />,
+  calculator: () => <Calculator />,
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -58,6 +63,16 @@ function preset(api: DockviewApi, ws: string) {
     api.getPanel('screener')?.api.setActive();
     return;
   }
+  if (ws === 'tech') {
+    // Pravex-style analysis desk: technicals summary, the trade calculator and the chart side by side
+    api.addPanel({ id: 'technicals', component: 'technicals', title: 'Technicals' });
+    api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'technicals', direction: 'right' } });
+    api.addPanel({ id: 'calculator', component: 'calculator', title: 'Calculator', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 560 });
+    api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'calculator', direction: 'within' } });
+    api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 220 });
+    api.getPanel('calculator')?.api.setActive();
+    return;
+  }
   if (ws === 'flow') {
     // ATAS-style: order flow front and centre, the ticket and positions beside it
     api.addPanel({ id: 'orderflow', component: 'orderflow', title: 'Order flow' });
@@ -73,6 +88,7 @@ function preset(api: DockviewApi, ws: string) {
   api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'ticket', direction: 'within' } });
+  api.addPanel({ id: 'calculator', component: 'calculator', title: 'Calculator', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 220 });
   api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
@@ -86,6 +102,7 @@ export function App() {
   const toasts = useApp((s) => s.toasts);
   const remotePending = useApp((s) => s.remotePending);
   const narrow = useNarrow();
+  const theme = useApp((s) => s.theme);
 
   const load = useCallback((ws: string) => {
     const api = apiRef.current;
@@ -104,18 +121,23 @@ export function App() {
   const workspaceRef = useRef(workspace);
   useEffect(() => { workspaceRef.current = workspace; localStorage.setItem('tt.ws', workspace); }, [workspace]);
 
-  const switchWs = (w: string) => { if (w !== workspace) { setWorkspace(w); queueMicrotask(() => load(w)); } };
+  const switchWs = useCallback((w: string) => { if (w !== workspaceRef.current) { setWorkspace(w); queueMicrotask(() => load(w)); } }, [load]);
+  const [shortcuts, setShortcuts] = useState(false);
+  const openShortcuts = useCallback(() => setShortcuts(true), []);
+  useGlobalKeys(switchWs, openShortcuts);
   const resetLayout = () => { localStorage.removeItem(`tt.layout.${workspace}`); if (apiRef.current) preset(apiRef.current, workspace); };
 
   return (
     <div className={`app ${narrow ? 'narrow' : ''}`}>
-      <TopBar workspace={workspace} onWorkspace={switchWs} />
+      <TopBar workspace={workspace} onWorkspace={switchWs} onShortcuts={openShortcuts} />
       {narrow ? <MobileView /> : (
         <div className="dock">
-          <DockviewReact className="dockview-theme-abyss" components={components} onReady={onReady} />
+          <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} />
         </div>
       )}
+      {!narrow && <StatusBar />}
       <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
+      {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
       {remotePending.map((d) => (
         <div key={d.id} className="remote-ask">
           <b>New remote sign-in</b> {d.name.slice(0, 80)} from {d.ip} at {new Date(d.at).toLocaleTimeString()}.
@@ -125,7 +147,7 @@ export function App() {
         </div>
       ))}
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}</div>
-      <a className="vela-mark" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
+      {narrow && <a className="vela-mark" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>}
     </div>
   );
 }
@@ -135,6 +157,7 @@ function MobileView() {
   const [tab, setTab] = useState('chart');
   const tabs: [string, string, React.ReactNode][] = [
     ['chart', 'Chart', <ChartPanel />], ['ticket', 'Order', <OrderTicket />], ['positions', 'Positions', <Positions />],
+    ['tech', 'Technicals', <Technicals />], ['calc', 'Calc', <Calculator />],
     ['ai', 'AI', <AIChat />], ['alerts', 'Alerts', <Alerts />], ['calendar', 'News', <Calendar />], ['journal', 'Journal', <Journal />],
   ];
   return (

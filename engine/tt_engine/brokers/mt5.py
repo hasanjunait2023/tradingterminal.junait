@@ -312,7 +312,8 @@ class MT5Broker(BrokerAdapter):
             return self._send(req)
         return OrderResult(ok=False, message="no such position or order")
 
-    def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20) -> OrderResult:
+    def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20,
+                       idempotency_key: Optional[str] = None) -> OrderResult:  # MT5 has no idempotency keys
         m = self.mt5
         pos = m.positions_get(ticket=ticket)
         if not pos:

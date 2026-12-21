@@ -54,8 +54,7 @@ def test_market_order_fill_sl_and_journal_r_multiple():
         sims["a0"].set_price("XAUUSD", 2645.20, 2645.40)  # stop hit exactly
         await eng.refresh("a0")
         assert rt.positions == []
-        n = await eng.sync_deals("a0")
-        assert n == 1
+        await eng.sync_deals("a0")  # refresh already read the closing deal when the position disappeared
         trades = journal.list_trades(eng.store, "a0")
         assert len(trades) == 1
         t = trades[0]
@@ -223,4 +222,27 @@ def test_stale_price_blocks_orders():
         sims["a0"].set_price("XAUUSD", 2650.00, 2650.20)  # quote stamped two minutes ago
         r = await eng.place(order(cid="st-000000001"))
         assert not r["ok"] and any("old" in x for x in r["decision"]["reasons"])
+    run(go())
+
+
+def test_symbol_cooldown_after_a_stopped_out_trade():
+    from tt_engine.models import RiskProfile
+
+    async def go():
+        eng, sims = make_engine(risk=RiskProfile(symbol_cooldown_minutes=30, max_losses_in_row=1, pause_minutes=60))
+        await eng.start(poll=False)
+        assert (await eng.place(order()))["ok"]
+        sims["a0"].set_time(T0 + 30_000)
+        sims["a0"].set_price("XAUUSD", 2645.20, 2645.40)  # stop hit
+        await eng.refresh("a0")
+        await eng.sync_deals("a0")
+        st = eng.rt("a0").state
+        assert st.loss_streak == 1 and st.pause_until_ms > 0 and "XAUUSD" in st.cooldown_until_ms
+        sims["a0"].set_price("XAUUSD", 2650.00, 2650.20)
+        r = await eng.place(order(cid="ord-00000002"))
+        assert not r["ok"]
+        text = " ".join(r["decision"]["reasons"])
+        assert "losing trades in a row" in text and "cooldown" in text
+        await eng.sync_deals("a0")  # a second sync must not count the same loss again
+        assert eng.rt("a0").state.loss_streak == 1
     run(go())

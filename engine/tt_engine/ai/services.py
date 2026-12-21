@@ -1,0 +1,106 @@
+"""One set of AI stores per database (knowledge base, skills, memory, analyses, pending actions), created on first
+use, plus the small AI settings kept in the kv table (instructions, routing/budget, MT5 safety check)."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from ..db import Store, now_ms
+from .knowledge import KnowledgeBase
+from .memory import AnalysisStore, MemoryStore
+from .pending import PendingActions
+from .skills import SkillStore
+
+INSTR_KEY = "ai.instructions"
+MAX_INSTRUCTIONS = 8_000
+
+
+@dataclass
+class AIServices:
+    kb: KnowledgeBase
+    skills: SkillStore
+    memory: MemoryStore
+    analyses: AnalysisStore
+    pending: PendingActions
+
+
+def services(store: Store) -> AIServices:
+    svc = getattr(store, "_tt_ai_services", None)
+    if svc is None:
+        svc = AIServices(KnowledgeBase(store), SkillStore(store), MemoryStore(store), AnalysisStore(store),
+                         PendingActions(store))
+        store._tt_ai_services = svc  # type: ignore[attr-defined]
+    return svc
+
+
+def get_instructions(store: Store) -> dict[str, Any]:
+    v = store.kv_get(INSTR_KEY, None) or {}
+    return {"text": v.get("text", ""), "default_provider": v.get("default_provider", ""),
+            "analysis_provider": v.get("analysis_provider", ""), "updated_ms": v.get("updated_ms")}
+
+
+def set_instructions(store: Store, text: str, default_provider: str = "", analysis_provider: str = "") -> dict[str, Any]:
+    if len(text or "") > MAX_INSTRUCTIONS:
+        raise ValueError("custom instructions are limited to 8,000 characters")
+    for p in (default_provider, analysis_provider):
+        if p and not re.match(r"^[\w.-]{1,64}$", p):
+            raise ValueError("bad provider id")
+    store.kv_set(INSTR_KEY, {"text": text or "", "default_provider": default_provider or "",
+                             "analysis_provider": analysis_provider or "", "updated_ms": now_ms()})
+    return get_instructions(store)
+
+
+# ----- model routing, fallback chain and daily budget ----------------------------------------------------
+ROUTING_KEY = "ai.routing"
+MAX_DAILY_BUDGET = 1_000.0
+
+
+def get_routing(store: Store) -> dict[str, Any]:
+    v = store.kv_get(ROUTING_KEY, None) or {}
+    fb = [p for p in v.get("fallback", []) if isinstance(p, str)]
+    try:
+        daily = float(v.get("daily_budget_usd") or 0.0)
+    except (TypeError, ValueError):
+        daily = 0.0
+    return {"fallback": fb, "auto_ollama": bool(v.get("auto_ollama", True)), "daily_budget_usd": daily,
+            "updated_ms": v.get("updated_ms")}
+
+
+def set_routing(store: Store, fallback: list[str], auto_ollama: bool = True, daily_budget_usd: float = 0.0) -> dict[str, Any]:
+    seen: list[str] = []
+    for p in fallback or []:
+        if not re.match(r"^[\w.-]{1,64}$", p or ""):
+            raise ValueError("bad provider id")
+        if p not in seen:
+            seen.append(p)
+    if len(seen) > 8:
+        raise ValueError("at most 8 fallback providers")
+    if not (0 <= daily_budget_usd <= MAX_DAILY_BUDGET):
+        raise ValueError("daily budget must be between 0 and 1000 USD (0 = no daily cap)")
+    store.kv_set(ROUTING_KEY, {"fallback": seen, "auto_ollama": bool(auto_ollama),
+                               "daily_budget_usd": round(float(daily_budget_usd), 4), "updated_ms": now_ms()})
+    return get_routing(store)
+
+
+# ----- MT5's own AI Assistant / MCP: a manual check Junait does himself ----------------------------------
+MT5_SAFETY_KEY = "ai.mt5_safety"
+MT5_SAFETY_STEPS = [
+    "In every MT5 terminal you use (each account's portable terminal too): Tools > Options > MCP tab: untick "
+    "\"Enable internal server\", then OK.",
+    "Tools > Options > AI Assistant tab: set Trading to the option that does not trade at all (no trading), then OK.",
+    "On the same tab: leave \"Dangerous shell operations: PowerShell, Python, etc.\" unticked, and set Web to the "
+    "smallest setting you need.",
+    "MetaEditor shares these settings; check them once more after an MT5 update.",
+    "Do not connect this app's assistant, Claude Code or any other agent to MT5's terminal MCP server: it has order tools.",
+]
+
+
+def get_mt5_safety(store: Store) -> dict[str, Any]:
+    v = store.kv_get(MT5_SAFETY_KEY, None) or {}
+    return {"done": bool(v.get("done")), "done_ms": v.get("done_ms"), "steps": MT5_SAFETY_STEPS}
+
+
+def set_mt5_safety(store: Store, done: bool) -> dict[str, Any]:
+    store.kv_set(MT5_SAFETY_KEY, {"done": bool(done), "done_ms": now_ms() if done else None})
+    return get_mt5_safety(store)

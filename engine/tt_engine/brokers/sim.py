@@ -309,7 +309,8 @@ class SimBroker(BrokerAdapter):
             self._process()
             return OrderResult(ok=True, retcode=RETCODE_DONE, message="modified", position_ticket=ticket)
 
-    def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20) -> OrderResult:
+    def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20,
+                       idempotency_key: Optional[str] = None) -> OrderResult:  # key: no meaning in the simulator
         with self._lock:
             p = self._positions.get(ticket)
             if p is None:

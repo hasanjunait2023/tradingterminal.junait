@@ -1,8 +1,9 @@
+// base styles first, so panel stylesheets imported by App's components load after them and win ties
+import './styles.css';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { connectEngine, isRemote } from './lib/api';
 import './lib/store';
-import './styles.css';
 import './plugins';
 
 const root = createRoot(document.getElementById('root')!);

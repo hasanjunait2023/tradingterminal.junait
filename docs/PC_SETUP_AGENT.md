@@ -12,10 +12,12 @@ around the step. Everything else you do without asking.
 
 ## 0. Rules that override everything else
 1. **Secrets:** never ask for, type, read, print, log or commit a password, MT5 password, Rithmic password,
-   API key or Telegram token. Junait types each one himself in the app (⚙ Settings). They are stored in
+   API key (including the Exness Trader API key id and private key) or Telegram token. Junait types each one himself in the app (⚙ Settings). They are stored in
    Windows Credential Manager.
 2. **Orders:** never place, modify or close an order on a **live** or **prop** account. Order tests run only on
    the Paper account or an Exness **demo**, and only after Junait says yes in this session (step 11).
+   Never turn on one-click trading or its "Allow one-click on this LIVE (or PROP) account" switch on a live or prop account (never type LIVE or PROP into its confirm box),
+   and never click the one-click Buy/Sell strip there. Live one-click is Junait's own choice and test.
 3. **Risk ceilings:** never raise `risk_ceiling` (1% per trade, 5% daily, 20% max drawdown) in settings.json,
    and never weaken a risk check in code to make a test pass.
 4. **Installs:** system-wide installs (Python, Node.js, Git, MetaTrader 5, Ollama, Tailscale) and the optional
@@ -23,6 +25,9 @@ around the step. Everything else you do without asking.
    (`engine\.venv`, `desktop\node_modules`) need no question. Install nothing else.
 5. **Scope:** do not touch Junait's other repos, EAs, or existing MT5 installations. New MT5 copies go under `C:\MT5\`.
 6. **Honesty:** log real output. A check you could not run is `SKIPPED` with the reason, never PASS.
+7. **Protection settings:** never turn off `live_guard` on a prop account, never raise `warn_at_fraction` or
+   `buffer_fraction`, and never add, change or remove trade-management rules, OCO links or default rules on a live
+   or prop account. Never restore a backup without Junait's yes in this session.
 
 ## 1. Start the log
 ```powershell
@@ -51,13 +56,17 @@ If your tool cannot run a command itself, show Junait the exact command, let him
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 PASS: ends with "Setup finished", engine pytest all passed, desktop `npm test` all passed, build done.
-Log the pass counts.
+Log the pass counts (expected on 2026-12-21: engine 288, desktop 45).
+If the repo was set up before 2026-12-21 night, run the script again: the engine now also needs `cryptography`
+and `websockets` (Exness Trader API).
 
 ## 4. Health check (V-DOCTOR)
 ```powershell
 powershell -File scripts\doctor.ps1 --json
 ```
 PASS: no `FAIL`. `WARN` lines about missing keys/passwords are expected until Junait enters them.
+The `mt5-ai-trading` WARN (manual check) is expected until step 10b. A `mt5-mcp-server` FAIL means MT5's
+internal MCP server is on: do step 10b first.
 
 ## 5. Credential store (V-KEYRING)
 ```powershell
@@ -76,6 +85,54 @@ The window opens with the Paper (simulator) account. Ask Junait to confirm these
 3. Top bar > Quant > Strategy tester > Pine Editor > Library "MA cross" > Add to chart: metrics and trades appear.
 4. Top bar > Order flow: Binance futures BTCUSDT shows a heatmap with bubbles; Footprint shows bid x ask numbers.
 5. Top bar > Market: screener rows, calendar and news are filled.
+PASS: all five yes. Close the app.
+
+## 6b. New panels on the Paper account (V-APP-FEATURES)
+Start the app again (`scripts\start.ps1`), still on Paper. Same pattern: Junait clicks, you look and log.
+1. **Technicals** (top bar > Technicals, or Alt+5): three gauges (Oscillators, Summary, Moving averages), timeframe
+   tabs, a row of ratings per timeframe, rating history, the oscillator and MA tables, and a pivots table with
+   Classic, Fibonacci, Camarilla, Woodie and DM columns. Switching a timeframe tab changes the gauges.
+2. **Calculator** (right side of Technicals): Long, type a stop loss (or press 1 ATR / 1%), add a second target.
+   Lot, risk, margin, break-even and the "if price goes to" table appear. "Draw on chart" draws the plan.
+   "Send to order form" fills the order ticket; it sends nothing (no position appears).
+3. **Order form**: Regular form, Fixed lots, SL unit Pips, type 20. The hint shows the SL price and the preview shows
+   "Margin ≈ … · pip … · SL 20 pips". The spread shows in pips. +/- buttons step each field. Switch back to Size by risk %.
+4. **One-click (Paper only)**: ticket > One-click tab, tick "One-click trading on this account", lots 0.01,
+   SL pips 20. A Sell | lots | Buy strip appears on the chart. Junait clicks Buy once: a position opens with an SL.
+   Set SL pips to 0 and click again: the order is refused (stop loss required). Untick one-click when done.
+5. **Positions**: Open / Pending / Closed tabs; the Pips column moves; ✎ edits SL/TP in the row; BE moves SL to entry;
+   ▾ beside Close all lists: close profitable, losing, buys, sells, this symbol, cancel pendings, and asks before
+   closing with a count. Close the Paper position.
+6. **Status bar** (bottom): equity, free margin, balance, margin, margin level, leverage, total P/L, the connection dot and
+   the "Charts by Vela™ (LuxAlgo)" link. **Bell** (top bar): the fill and the close show, filters work.
+   **☰ menu**: theme switches light/dark (Alt+T too), Ctrl+/ opens the shortcuts sheet, Export workspace saves a json.
+7. **Rule backtest, Monte Carlo, sweep**: Quant > Strategy tester > Rule backtest (engine) > pick a template > run.
+   Metrics, equity and trades appear, and the Monte Carlo panel under the result runs and shows percentiles and the
+   chance of hitting the drawdown limit. Then Optimize: one or two parameters, Sweep (heatmap) gives a heatmap;
+   Walk-forward gives folds with an efficiency %. Also run one Pine library strategy and check its Monte Carlo panel.
+8. **Pine templates**: the Library lists 28 templates; add one of the new ones (for example "Trend: Parabolic SAR flip")
+   to the chart. If a toast says the Pine engine file is missing, run `cd desktop; npm run pine-worker; cd ..`,
+   restart, and log it.
+9. **Trader indicators** (indicator search): "EMA stack", "EMA 9/15 cross with EMA 200 filter", "ATR trailing stop
+   signals (UT Bot style)", "MTF EMA trend panel", "MTF EMA alignment", "FX strength ranking (28 pairs vs EMA)".
+   Each draws without an error. The FX panel shows how many of the 28 pairs it found (`n/28`); on MT5 that depends
+   on the account's symbol map.
+PASS: all nine yes. Log any item that fails with what the screen showed. Close the app.
+
+## 6c. Trade manager, guard and AI screens on the Paper account (V-APP-NIGHT)
+Start the app again on Paper. Junait clicks, you look and log.
+1. **Manage**: open one Paper position with an SL. Positions > **Manage** on its row: tick Auto break-even (Trigger
+   1 R), Trailing stop (Mode Fixed pips, 20), one Take-profit ladder level (1 R, 50%). Save rules. The row shows the
+   rules. When price moves 1 R in profit the SL moves to entry (on Paper you can wait or skip this part).
+   Stop managing removes them. The SL never moves away from price.
+2. **OCO**: place a buy stop above and a sell stop below price (minimum lot, with SL). Positions > Pending: tick
+   both, **Link as OCO**. When one fills the other is cancelled (or press the link's remove button: both stay).
+3. **Guard bar**: it shows the daily-loss and drawdown room for Paper; numbers move with equity.
+4. **⚙ Settings > Notifications** and **> Backups** show; Backups lists entries and "Back up now" adds one. Do not
+   restore here. The start-up report shows after the start (Paper: nothing to report).
+5. **AI settings** (AI panel > AI settings): tabs Knowledge (6 starter documents), Skills (8), Memory, Analyses,
+   Instructions (routing and budget, MT5 safety box), Evals. In Evals pick "Offline (scripted model, tests the
+   guards)" and run: every offline case passes. This needs no AI key.
 PASS: all five yes. Close the app.
 
 ## 7. Packaged exe (V-PACKAGE)
@@ -116,6 +173,41 @@ PASS: doctor line "password stored"; verify PASS with `trade_mode: demo`, tick_v
 `last_m1_lag_s` between -90 and 180 (proves the server-time offset is handled). If the market is closed, log SKIPPED
 for the time part and re-run when it opens. Log login (not password), server, currency, digits, tick_value.
 
+## 10b. Block MT5's own AI trading path (V-MT5-AI) — required on every MT5 terminal
+MetaTrader 5 now has a built-in AI Assistant and an internal MCP server whose tools can send, modify and close
+orders with only a bearer token. Any local agent with that token (including you) could trade **around this
+app's risk engine**. Never connect an agent to MT5's terminal MCP server.
+
+🛑 **STOP.** Ask: "প্রতিটা MT5 terminal-এ (যেমন `C:\MT5\exness-demo-1`) Tools > Options > **MCP** tab-এ
+"Enable internal server" untick করো (Endpoint list-এ কিছু চালু থাকলে সেগুলোও off), তারপর **AI Assistant** tab-এ
+**Trading** = no trading (কখনো "execute" না), "Dangerous shell operations" off রাখো, OK চাপো, MT5 restart করো।
+হলে জানাও।" Junait changes these himself; you do not click inside MT5.
+Then, with every MT5 terminal **open**:
+```powershell
+powershell -File scripts\doctor.ps1
+```
+PASS: `mt5-mcp-server` is OK (nothing listens on 127.0.0.1:22346 / 22345 or on an MCP address found in the
+terminal's config). A FAIL means the server is still on: ask Junait to check the MCP tab again.
+When he has confirmed both tabs for every terminal, record it (doctor then shows `mt5-ai-trading` OK for 30 days,
+and asks again when a terminal is added):
+```powershell
+cd engine; .venv\Scripts\python -m tt_engine.doctor --ack-mt5-ai; cd ..
+```
+Repeat after every MT5 update (an update may add or reset AI options). Log PASS with the date.
+
+## 10c. Exness Trader API on a demo/trial key (V-EXNESS-API, optional)
+Only if Junait wants the API path beside MT5. Rules: `docs/BROKER_APIS.md`.
+🛑 **STOP.** Ask: "Exness Trader API test করতে চাও? Personal Area > API Management-এ নিজে একটা key বানাও:
+scope Trading (প্রথমে Read-only অথবা demo/trial account-এর জন্য Full access), expiry date, allowed IP = PC-এর
+public IP। তারপর app-এর ⚙ > Accounts > Connection "Exness Trader API"-তে Type demo, Environment demo, account number,
+Gateway host, API key id আর private key নিজে টাইপ করো, Save করে app restart করো। হলে জানাও।"
+Never see, copy or paste the key or the private key. Never tick "Allow live trading" or set Environment live.
+Then check in the app (no orders yet): the account turns green, balance matches the Exness web terminal, symbols list,
+XAUUSD chart loads, ticks move. Orders on it only inside step 11 with the same yes, on that demo/trial account:
+0.01 lot with SL, modify SL, partial close, close, journal row (net, R), each matching the Exness web terminal.
+PASS: all of that. Log what `docs/BROKER_APIS.md` "Verify on the PC" item 5 asks (WebSocket subprotocol, tick
+message shape, commission sign, swap deals, real limits) without any key, login or account number.
+
 ## 11. Demo orders (V-ORDERS, V-LATENCY)
 🛑 **STOP.** Ask: "Exness demo account-এ test order চালাব? (minimum lot, প্রতিটায় stop loss, শুধু demo) হ্যাঁ/না"
 Only after his yes, with the desktop app closed:
@@ -127,19 +219,127 @@ Log the JSON. The bench refuses live/prop accounts and any terminal that is not 
 Then in the app on the demo (Junait clicks, you watch the Positions panel and engine.log): limit order + cancel,
 SL/TP drag on chart, partial close, break-even, close all, kill switch. PASS: each does what it says; the journal
 shows the closed trades with R multiple.
+Also on the same demo, same yes (V-DEMO-FEATURES):
+1. Order form with Fixed lots and SL in Money: the SL price hint and the margin / pip value line match MT5's own
+   numbers for that symbol (gold: a $1 move is 10 pips). Log both.
+2. One-click on the **demo** only: turn it on, one Buy with SL pips set, check the fill and SL in MT5, turn it off.
+3. Close-all menu: open two minimum-lot positions, use "Close losing positions" (or "Close this symbol"), check that
+   only the matching ones closed.
+4. Loss-streak pause and symbol cooldown: ⚙ Settings > Risk rules for the demo account: "Pause after losses in a row"
+   2, "Pause length" 15, "Same-symbol cooldown" 5, Save. After two losing minimum-lot trades (tight SL), the status
+   bar shows "Paused after 2 losses until …" and the ticket refuses new orders with that reason; after one loss the
+   symbol shows under "Cooldown". Then set all three back to what they were (0 = off) and Save. Log what you saw.
+PASS: each item behaves as written. Never do any of this on a live or prop account.
+
+Also on the same demo, same yes (V-MANAGE, V-OCO):
+1. **Break-even and trailing:** one minimum-lot XAUUSD position with SL. Positions > Manage: Auto break-even (Trigger
+   in pips small enough to reach, for example 30), Trailing stop Fixed pips 30. Save rules. When profit passes the
+   trigger, the SL in MT5 moves to entry, then follows price, and only ever towards price. Check `engine.log` for
+   any "invalid stops" (retcode 10016) loop: the manager keeps every new SL beyond the broker's stops level.
+2. **ATR and swing:** repeat once with Mode ATR multiple and once with Swing low / high; the SL lands where the
+   modal said and never widens.
+3. **Partial take-profit:** a 0.02-lot position (so half is still a valid lot) with two TP ladder levels by price:
+   the first near the current price, 50%, the second further away, 50%. When the first hits, half the volume closes
+   and the **position ticket stays the same** in MT5 and in Positions (log both tickets). Restart the app before the
+   second level: the rules are still there and the first level is not closed again.
+4. **OCO around news:** before a high-impact event (or any time, with stops close to price), a buy stop above and a
+   sell stop below, minimum lot with SL, Link as OCO. When one fills, the other is gone from MT5 within a second or
+   two. Log the times.
+PASS: each item as written, no rejection loop in `engine.log`. Stop managing and close everything on the demo after.
 
 ## 12. Day boundary (V-DAYSTART)
 On the next trading day after step 11, open the app: the daily-loss meter must start from the day's opening
 balance (compare with MT5's History for that day). Log both numbers.
 
-## 13. Optional modules (each needs Junait)
+## 12b. Prop guard against the firm's dashboard (V-PROP-GUARD) and weekend start (V-WEEKEND)
+Look only: no orders, no settings changes on the prop account.
+🛑 **STOP.** Ask: "তোমার prop account-এর firm-এর day reset কখন (time zone আর hour)? ⚙ > Accounts-এ prop settings-এ
+reset time zone, summer time আর hour নিজে ঠিক করে দাও। firm-এর day change-এর পর firm-এর dashboard খুলে daily
+loss floor আর max loss floor দেখাবে?"
+1. After the firm's day change, compare the guard bar (or `GET /accounts` field `guard`) with the firm's dashboard:
+   day-start balance/equity, daily floor and max-loss floor. The reset happens at the firm's hour, not the
+   broker's. Log both sets of numbers as percentages of the limit only (no amounts, no login).
+2. Junait knows the guard is on by default for prop accounts: at 60% of a limit one warning, at the buffer (80%)
+   it closes everything and locks until the firm's day rolls. Tell him this in one line; he decides whether the
+   buffer suits that firm. You change nothing.
+3. **Weekend start** (any demo account): start the app on a Saturday or Sunday. `GET /accounts` shows
+   `day_start_provisional: true` for that account. After the market opens on Monday it turns false and the
+   daily-loss meter's start matches MT5 History for the day. Log both.
+PASS: numbers match the dashboard (within rounding); provisional start corrected.
+
+## 13. Statement import (V-IMPORT)
+🛑 **STOP.** Ask: "MT5-এর History tab-এ right-click > Report > HTML দিয়ে একটা account-এর report save করবে?
+তারপর app-এর Journal > Import statement দিয়ে নিজে file-টা দাও (label দাও, যেমন `exness-old`)। হলে জানাও।"
+Do not open, copy or paste the report yourself; it holds his account details.
+PASS: Journal shows a new source `import:<label>` with the same number of closed trades as the report's Positions
+section; Calendar shows daily P&L for those days; Breakdown shows rows by symbol and weekday; importing the same file
+again adds nothing. Log the trade count only (no login, no account number, no amounts).
+Also check Playbooks: add a playbook with two rules, tick one rule on one trade, reopen it: the tick is saved.
+
+## 13b. Restart safety and backups (V-RESTART, V-BACKUP)
+On the Exness **demo** only, after step 11 and with Junait's same yes:
+1. **Start-up report:** open one minimum-lot demo position **with** a stop loss from the app. Close the app. In MT5
+   (Junait, demo only) open one more minimum-lot position **without** a stop loss. Start the app. Within a few
+   seconds a toast "position without stop loss: … alert" appears and the bell shows it under Risk. Check
+   `GET /reliability/startup_report` through the app's engine (or `engine.log`, line "start-up reconciliation"):
+   the MT5-opened position is under `positions_without_sl` and `opened_outside_app`. Junait then sets an SL in
+   MT5 or closes it. PASS: alarm shown, report correct.
+2. **Single instance:** with the app open, start it again (`scripts\start.ps1` or the exe). PASS: no second
+   window or engine; the open window comes to the front.
+3. **Renderer crash:** open Task Manager > Details, add the "Command line" column, and end one
+   `Trading Terminal.exe` (or `electron.exe` in dev) process whose command line has `--type=renderer`.
+   PASS: the window reloads by itself within a second, positions still show, and `desktop.log` has a
+   "renderer gone … reloading" line (`%APPDATA%\Trading Terminal\` for the exe, `%APPDATA%\trading-terminal\`
+   in dev). Skip if Junait prefers.
+4. **Window state:** move and resize the window, close the app, start it again. PASS: same place and size.
+5. **Keep-awake:** with a demo position open, Junait runs `powercfg /requests` in an admin PowerShell: the
+   engine's python process is listed under SYSTEM. After the position closes it is gone within a second.
+   PASS: both (SKIPPED if he does not want to open an admin shell).
+6. **Backups:**
+   ```powershell
+   cd engine
+   .venv\Scripts\python -m tt_engine.backup now
+   .venv\Scripts\python -m tt_engine.backup list
+   cd ..
+   ```
+   PASS: a folder `%LOCALAPPDATA%\TradingTerminal\backups\YYYY-MM-DD_HHMM` with `terminal.db`, `settings.json`,
+   `manifest.json`, `"ok": true, "integrity": "ok"`. The app makes one nightly (after 03:00, or at the next start
+   when the PC was off) and keeps 14. Before an update run `... -m tt_engine.backup now --reason pre-update`.
+7. **Restore test** (🛑 ask: "backup থেকে restore test করব? আগের অবস্থাটা আলাদা pre-restore backup হিসেবে থাকবে।
+   হ্যাঁ/না"). Only after his yes: close the app, then
+   ```powershell
+   cd engine; .venv\Scripts\python -m tt_engine.backup restore <name from list> --confirm RESTORE; cd ..
+   ```
+   Start the app. PASS: the journal shows the trades as of that backup, and `backup list` shows a new
+   `pre-restore` entry. If anything looks wrong, restore that `pre-restore` entry the same way.
+8. **Log rotation:** `engine.log` never grows past 10 MB; old parts are `engine.log.1` … `engine.log.5`.
+9. **Away alerts (V-NOTIFY):** 🛑 ask: "Telegram-এ account alert চাও? bot token ⚙-এ নিজে দাও (price alert-এর
+   একই token), আর ⚙ > Notifications-এ তোমার chat id নিজে টাইপ করো, Save করো। হলে জানাও।" Then, on the demo:
+   the no-SL position from item 1 sends one Telegram message (not one per refresh); Junait closes the demo MT5
+   terminal for more than a minute: one "disconnected" message, then "connection is back" after he starts it.
+   PASS: each message arrives once. SKIPPED if he does not want Telegram.
+
+**Windows settings (tell Junait, he decides):** Settings > Windows Update > Advanced options > Active hours
+(set his trading hours so Windows does not restart then); Settings > System > Power: "When plugged in, put my
+device to sleep after" = Never if he leaves positions open while away. The app only blocks *automatic* sleep
+while positions are open; a manual sleep, a closed laptop lid or an update restart still stops the engine, and
+every position keeps its broker-side stop loss for that reason.
+
+## 14. Optional modules (each needs Junait)
 | ID | 🛑 Ask Junait | Then check |
 | --- | --- | --- |
-| V-AI | "কোন AI ব্যবহার করবে? key-টা ⚙ > AI keys-এ নিজে paste করো (Ollama হলে install করব?)" | AI panel: ask "XAUUSD H1 bias?"; an answer with levels appears and no order is sent |
+| V-AI | "কোন AI ব্যবহার করবে? key-টা ⚙ > AI keys-এ নিজে paste করো (Ollama হলে install করব?)" | AI panel: ask "XAUUSD H1 bias?"; an answer with levels appears, the cost per answer shows, no number is marked unverified (or the mark shows on one that is), and no order is sent. Then AI settings > Evals: run the live cases on that provider (it costs a little; say so first) and log the pass count. Deep: press Deep, ask once; the cost estimate shows before it runs; Junait decides whether to run it |
+| V-AI-OLLAMA | only if he wants embeddings or a free fallback: "Ollama install করব? তারপর `ollama pull nomic-embed-text`?" | AI settings > Knowledge: turn on the embedding model; a search finds a starter document by meaning. Instructions: Ollama is last in the fallback chain |
 | V-CLI | only if he uses the Claude Code subscription provider | `claude -p --help` lists `--tools`; AI panel answers with that provider |
 | V-TELEGRAM | "Telegram bot token ⚙-এ নিজে দাও, আর তোমার chat id বলো" | create a price alert with Telegram delivery near the current price; the message arrives |
 | V-RITHMIC | "Rithmic login আছে? ⚙ > Rithmic-এ নিজে দাও। `async_rithmic` install করব?" | follow docs/RITHMIC.md "First run" |
 | V-REMOTE | "phone থেকে app চালাতে চাও? Tailscale install করব (PC), আর তুমি phone-এ Tailscale install করে একই account-এ login করবে?" | follow `docs/REMOTE.md` (Junait sets up the authenticator and approves the phone himself) |
+
+## 15. CI on GitHub (V-CI)
+After the first push of a fix branch (see "Fix loop"), open the repo's Actions tab: the `CI` workflow ran on
+`windows-latest` and `ubuntu-latest`, both `test` jobs green; the audit job is a report only. Log the run's result.
+🛑 Branch protection for `main` (require the `test` checks) is Junait's GitHub setting: tell him where it is
+(Settings > Branches > Add rule > main > Require status checks) and let him decide. You do not change repo settings.
 
 ## Fix loop
 1. Read the error, find the cause (`engine/tt_engine/...` for the engine, `desktop/src/...` for the UI,
@@ -151,6 +351,8 @@ balance (compare with MT5's History for that day). Log both numbers.
    in one line. Do not push to `main` unless he says so.
 
 ## When everything required has passed
-Required: V-INSTALL, V-DOCTOR, V-KEYRING, V-APP-DEV, V-PACKAGE, V-FEEDS, V-OF-BINANCE, V-MT5-CONNECT, V-ORDERS,
-V-LATENCY (V-DAYSTART the next day). Update `STATUS.md` > VERIFY-ON-PC with PASS and the date for each, push,
+Required: V-INSTALL, V-DOCTOR, V-KEYRING, V-APP-DEV, V-APP-FEATURES, V-APP-NIGHT, V-PACKAGE, V-FEEDS, V-OF-BINANCE,
+V-MT5-CONNECT, V-MT5-AI, V-ORDERS, V-DEMO-FEATURES, V-MANAGE, V-OCO, V-LATENCY, V-RESTART, V-BACKUP, V-CI
+(V-DAYSTART the next day, V-WEEKEND on the next weekend). When Junait provides what they need: V-IMPORT, V-PROP-GUARD,
+V-NOTIFY, V-EXNESS-API. Update `STATUS.md` > VERIFY-ON-PC with PASS and the date for each, push,
 and give Junait a short summary in Bangla: what passed, what failed and what you fixed, what still waits on him.

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { Settings } from './Settings';
-import { setState, toast, useApp } from '../lib/store';
+import { AppMenu, Bell } from './AppChrome';
+import { setState, toast, useApp, type AccountView } from '../lib/store';
+import { fmtMoney, guardMeters } from './manageRules';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -15,9 +17,38 @@ function Meter({ used, limit, label }: { used: number; limit: number; label: str
   );
 }
 
-const WORKSPACES: [string, string][] = [['chart', 'Chart'], ['market', 'Market'], ['quant', 'Quant'], ['flow', 'Order flow']];
+/** Live equity guard: room left before each own / prop limit acts, coloured at the warning and the buffer. */
+function GuardBar({ a }: { a: AccountView }) {
+  const meters = guardMeters(a.guard, a.currency);
+  if (!meters.length) return (
+    <>
+      <Meter label="Daily" used={a.daily_loss_used_pct ?? 0} limit={a.daily_loss_limit_pct ?? 5} />
+      <Meter label="Max DD" used={a.drawdown_pct ?? 0} limit={a.max_dd_pct ?? 20} />
+    </>
+  );
+  return (
+    <div className="guard-bar" role="group" aria-label="Loss limits">
+      {meters.map((m) => (
+        <div key={m.rule} className={`guard-meter ${m.tone}`} title={m.tooltip}>
+          <span className="g-label">{m.short}</span>
+          <div className="g-track" role="meter" aria-label={`${m.short} loss used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(m.fill * 100)}
+            aria-valuetext={`${Math.round(m.fill * 100)}% of the limit used, ${fmtMoney(m.room, a.currency)} left`}>
+            <div className={`g-fill ${m.tone}`} style={{ width: `${m.fill * 100}%` }} />
+            <i className="g-tick warn" style={{ left: `${m.warnAt * 100}%` }} />
+            {m.breachAt < 1 && <i className="g-tick buffer" style={{ left: `${m.breachAt * 100}%` }} />}
+          </div>
+          <span className={`g-room ${m.tone}`}>{fmtMoney(m.room)} left</span>
+        </div>
+      ))}
+      {a.day_start_provisional && <span className="chip warn" title="The engine started during the trading day before the broker clock was confirmed (market closed or no fresh tick yet). Today's loss reference may still change once it is.">Day start provisional</span>}
+      {a.clock_ok === false && !a.day_start_provisional && <span className="chip warn" title="No fresh tick confirms the broker clock yet, so the trading-day window can't be trusted. Usually the market is closed.">Clock not confirmed</span>}
+    </div>
+  );
+}
 
-export function TopBar({ workspace, onWorkspace }: { workspace: string; onWorkspace: (w: string) => void }) {
+const WORKSPACES: [string, string][] = [['chart', 'Chart'], ['market', 'Market'], ['quant', 'Quant'], ['flow', 'Order flow'], ['tech', 'Technicals']];
+
+export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: string; onWorkspace: (w: string) => void; onShortcuts: () => void }) {
   const accounts = useApp((s) => s.accounts);
   const activeId = useApp((s) => s.activeAccount);
   const connected = useApp((s) => s.connected);
@@ -47,10 +78,9 @@ export function TopBar({ workspace, onWorkspace }: { workspace: string; onWorksp
         <>
           <div className="kv"><span>Equity</span><b>{a.equity.toFixed(2)} {a.currency}</b></div>
           <div className="kv"><span>Today</span><b className={(a.pnl_today ?? 0) >= 0 ? 'good' : 'bad'}>{(a.pnl_today ?? 0).toFixed(2)}</b></div>
-          <Meter label="Daily" used={a.daily_loss_used_pct ?? 0} limit={a.daily_loss_limit_pct ?? 5} />
-          <Meter label="Max DD" used={a.drawdown_pct ?? 0} limit={a.max_dd_pct ?? 20} />
+          <GuardBar a={a} />
           <div className="kv" title="order round trip, median / 95th percentile"><span>Latency</span><b>{a.latency_ms_p50 ?? '–'} / {a.latency_ms_p95 ?? '–'} ms</b></div>
-          {(a.locked || a.kill_switch) && <div className="locked">⛔ {a.kill_switch ? 'Kill switch' : a.lock_reason}</div>}
+          {(a.locked || a.kill_switch) && <div className="locked" role="status" title={a.kill_switch ? 'Kill switch is on: new orders are blocked' : `Locked: ${a.lock_reason}. New orders are blocked until it clears.`}>⛔ {a.kill_switch ? 'Kill switch' : a.lock_reason}</div>}
         </>
       )}
       <div className="spacer" />
@@ -60,7 +90,9 @@ export function TopBar({ workspace, onWorkspace }: { workspace: string; onWorksp
         ))}
       </nav>
       {window.tt && <button onClick={() => window.tt!.newWindow({ workspace })} title="Open another window (drag it to another monitor)">⧉</button>}
+      <Bell />
       <button onClick={() => setSettings(true)} title="Accounts and AI keys">⚙</button>
+      <AppMenu onShortcuts={onShortcuts} />
       <button className={`kill ${a?.kill_switch ? 'on' : ''}`} onClick={kill}>{a?.kill_switch ? 'Kill ON' : 'Kill'}</button>
       {settings && <Settings onClose={() => setSettings(false)} />}
     </header>
