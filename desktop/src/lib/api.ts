@@ -107,7 +107,8 @@ function openSocket() {
     emitLocal({ type: 'engine_connected' });
   };
   socket.onmessage = (m) => emitLocal(JSON.parse(m.data));
-  socket.onclose = () => {
+  socket.onclose = (ev) => {
+    if (isRemote() && (ev.code === 4401 || ev.code === 4403)) { location.href = '/login'; return; }
     emitLocal({ type: 'engine_disconnected' });
     setTimeout(openSocket, 1000);
   };

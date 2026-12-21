@@ -30,9 +30,19 @@ class Refused(SystemExit):
 
 
 def check_demo(cfg: Any, info: Any) -> None:
+    """Demo only. Prop challenge accounts often report trade_mode 0 too, so the terminal must also be
+    logged in to exactly the configured demo login and server (never 'whatever terminal is open')."""
     if cfg.kind != "demo":
         raise Refused(f"refused: account {cfg.id} is '{cfg.kind}', the bench runs on demo accounts only")
-    if cfg.platform == "mt5" and getattr(info, "trade_mode", -1) != 0:
+    if cfg.platform != "mt5":
+        return
+    if not cfg.login or not cfg.terminal_path:
+        raise Refused(f"refused: account {cfg.id} needs its login and terminal_path set")
+    if int(getattr(info, "login", 0) or 0) != int(cfg.login):
+        raise Refused(f"refused: terminal is logged in to {getattr(info, 'login', None)}, not the configured demo login {cfg.login}")
+    if cfg.server and str(getattr(info, "server", "")).lower() != cfg.server.lower():
+        raise Refused(f"refused: terminal server {getattr(info, 'server', '')!r} is not the configured {cfg.server!r}")
+    if getattr(info, "trade_mode", -1) != 0:
         raise Refused(f"refused: the MT5 terminal reports trade_mode={getattr(info, 'trade_mode', None)}, not a demo account")
 
 
@@ -56,6 +66,7 @@ def run(account: str, symbol: str, orders: int, settings_path: Path | None) -> d
         sl_points = max(inst.stops_level_points + 50, 500)
         opens, closes, slips, codes = [], [], [], []
         for i in range(min(orders, MAX_ORDERS)):
+            check_demo(cfg, worker.call("account_info"))  # the terminal could have switched accounts
             tick = worker.call("tick", bsym)
             sl = round(tick.bid - sl_points * inst.point, inst.digits)
             order = BrokerOrder(client_order_id=f"bench-{int(time.time())}-{i}", symbol=bsym, side=Side.BUY,

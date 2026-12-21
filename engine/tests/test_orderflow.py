@@ -58,6 +58,7 @@ def test_binance_spot_sequencing():
     s = BinanceSync(futures=False)
     s.snapshot(100)
     assert s.accept({"U": 90, "u": 99}) is False      # older than snapshot
+    assert s.accept({"U": 95, "u": 100}) is False     # u == lastUpdateId is already in a spot snapshot
     assert s.accept({"U": 95, "u": 105}) is True      # covers 101
     assert s.accept({"U": 106, "u": 110}) is True
     with pytest.raises(BookSyncError):
@@ -137,8 +138,13 @@ def test_bench_refuses_non_demo(tmp_path):
     with pytest.raises(bench.Refused):
         bench.check_demo(SimpleNamespace(kind="prop", platform="mt5", id="x"), SimpleNamespace(trade_mode=0))
     with pytest.raises(bench.Refused):  # settings say demo but the terminal reports a real account
-        bench.check_demo(SimpleNamespace(kind="demo", platform="mt5", id="x"), SimpleNamespace(trade_mode=2))
-    bench.check_demo(SimpleNamespace(kind="demo", platform="mt5", id="x"), SimpleNamespace(trade_mode=0))
+        bench.check_demo(SimpleNamespace(kind="demo", platform="mt5", id="x", login=1, terminal_path="t", server=""), SimpleNamespace(trade_mode=2, login=1, server=""))
+    demo = SimpleNamespace(kind="demo", platform="mt5", id="x", login=123, terminal_path="C:/MT5/x/terminal64.exe", server="Exness-MT5Trial")
+    bench.check_demo(demo, SimpleNamespace(trade_mode=0, login=123, server="Exness-MT5Trial"))
+    with pytest.raises(bench.Refused):  # terminal logged in to another account (e.g. a prop challenge on a demo server)
+        bench.check_demo(demo, SimpleNamespace(trade_mode=0, login=999, server="FTMO-Demo"))
+    with pytest.raises(bench.Refused):  # no login configured: would attach to whatever terminal is open
+        bench.check_demo(SimpleNamespace(kind="demo", platform="mt5", id="x", login=0, terminal_path="", server=""), SimpleNamespace(trade_mode=0, login=5))
     assert bench.main(["--account", "x"]) == 2  # no --confirm-demo
 
 

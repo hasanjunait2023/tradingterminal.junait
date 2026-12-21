@@ -13,7 +13,7 @@ import { Alerts } from './panels/Alerts';
 import { StrategyTester } from './panels/StrategyTester';
 import { Calendar, CryptoDerivs, News, Screener, Strength } from './panels/MarketPanels';
 import { OrderFlowPanel } from './orderflow/OrderFlow';
-import { useApp } from './lib/store';
+import { answerRemote, useApp } from './lib/store';
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
   chart: () => <ChartPanel />,
@@ -84,6 +84,7 @@ export function App() {
   const [workspace, setWorkspace] = useState(() => new URLSearchParams(location.search).get('workspace') || localStorage.getItem('tt.ws') || 'chart');
   const apiRef = useRef<DockviewApi | null>(null);
   const toasts = useApp((s) => s.toasts);
+  const remotePending = useApp((s) => s.remotePending);
   const narrow = useNarrow();
 
   const load = useCallback((ws: string) => {
@@ -115,6 +116,14 @@ export function App() {
         </div>
       )}
       <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
+      {remotePending.map((d) => (
+        <div key={d.id} className="remote-ask">
+          <b>New remote sign-in</b> {d.name.slice(0, 80)} from {d.ip} at {new Date(d.at).toLocaleTimeString()}.
+          Approve only if you are signing in right now (expires in 10 minutes).
+          <button className="primary" onClick={() => answerRemote(d.id, true)}>Approve</button>
+          <button className="danger" onClick={() => answerRemote(d.id, false)}>Refuse</button>
+        </div>
+      ))}
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}</div>
       <a className="vela-mark" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
     </div>

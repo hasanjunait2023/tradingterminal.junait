@@ -293,6 +293,8 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     @app.put("/settings/accounts", dependencies=A)
     async def put_account(acc: AccountConfig):
+        if acc.credential_ref and acc.credential_ref != f"mt5:{acc.id}":
+            raise HTTPException(400, f"credential_ref must be mt5:{acc.id}")
         ceiling: RiskProfile = engine.settings.risk_ceiling
         if not acc.risk.is_not_looser_than(ceiling):
             raise HTTPException(400, "risk settings above the ceiling in settings.json can only be changed in that file")
@@ -304,6 +306,12 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     @app.put("/settings/rithmic", dependencies=A)
     async def put_rithmic(cfg: RithmicConfig):
+        # the password reference is fixed and the gateway must be Rithmic's, so this route can never
+        # be used to send another stored secret somewhere else
+        host = cfg.url.split(":")[0].lower()
+        if not (host == "rithmic.com" or host.endswith(".rithmic.com")):
+            raise HTTPException(400, "the gateway URL must be a rithmic.com host")
+        cfg = cfg.model_copy(update={"password_ref": "rithmic:password"})
         engine.settings.rithmic = cfg
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
@@ -340,7 +348,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     @app.post("/remote/devices/{did}/approve", dependencies=A)
     async def remote_approve(did: str):
         if not devices.approve(did):
-            raise HTTPException(404, "no pending device with that id")
+            raise HTTPException(404, "no pending device with that id, or its sign-in is older than 10 minutes")
         engine.emit({"type": "remote_device_approved", "id": did})
         return {"ok": True}
 
@@ -348,6 +356,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     async def remote_revoke(did: str):
         if not devices.revoke(did):
             raise HTTPException(404, "no such device")
+        engine.emit({"type": "remote_device_removed", "id": did})
         return {"ok": True}
 
     @app.post("/secrets", dependencies=A)

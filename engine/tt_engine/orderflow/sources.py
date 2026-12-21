@@ -77,8 +77,8 @@ class BinanceSync:
         if self.last_id is None:
             raise BookSyncError("no snapshot")
         U, u = int(ev["U"]), int(ev["u"])
-        if u < self.last_id:
-            return False
+        if u < self.last_id or (not self.futures and u == self.last_id):
+            return False  # already in the snapshot (spot: u <= lastUpdateId; futures: u < lastUpdateId)
         if self.prev_u is None:
             lo = self.last_id if self.futures else self.last_id + 1
             if not (U <= lo <= u):
@@ -177,8 +177,7 @@ class BinanceSource:
             except BookSyncError as e:
                 log.info("%s %s book resync: %s", self.name, self.symbol, e)
                 on_status("resync", str(e))
-                await asyncio.sleep(0.5)  # reconnect and take a fresh snapshot
-                continue
+                # fall through to the backoff: snapshots are heavy on Binance's rate limit
             except Exception as e:  # noqa: BLE001
                 log.info("%s %s stream error: %s", self.name, self.symbol, e)
                 on_status("reconnecting", str(e)[:200])

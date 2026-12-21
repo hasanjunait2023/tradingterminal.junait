@@ -109,9 +109,13 @@ class Devices:
     def touch(self, did: str) -> None:
         self.store.execute("UPDATE remote_devices SET last_seen_ms=? WHERE id=?", (int(time.time() * 1000), did))
 
+    APPROVE_WITHIN_MS = 10 * 60_000  # a sign-in must be approved soon after it happened
+
     def approve(self, did: str) -> bool:
-        cur = self.store.execute("UPDATE remote_devices SET approved_ms=? WHERE id=? AND revoked=0 AND approved_ms IS NULL",
-                                 (int(time.time() * 1000), did))
+        now = int(time.time() * 1000)
+        cur = self.store.execute(
+            "UPDATE remote_devices SET approved_ms=? WHERE id=? AND revoked=0 AND approved_ms IS NULL AND created_ms>=?",
+            (now, did, now - self.APPROVE_WITHIN_MS))
         return cur.rowcount > 0
 
     def revoke(self, did: str) -> bool:
@@ -253,8 +257,18 @@ class Gateway:
         origin = _header(scope, b"origin")
         if not origin:
             return False
-        hosts = {h for h in (_header(scope, b"host"), _header(scope, b"x-forwarded-host"), self.get_settings().remote.host) if h}
+        fixed = self.get_settings().remote.host
+        if fixed:  # the configured Tailscale name is the only accepted origin (no Host-header trust)
+            return origin == f"https://{fixed}"
+        hosts = {h for h in (_header(scope, b"host"), _header(scope, b"x-forwarded-host")) if h}
         return any(origin in (f"https://{h}", f"http://{h}") for h in hosts)
+
+    def _host_ok(self, scope: dict) -> bool:
+        """With remote.host set, refuse requests addressed to any other name (DNS rebinding)."""
+        fixed = self.get_settings().remote.host
+        if not fixed:
+            return True
+        return fixed in (_header(scope, b"host"), _header(scope, b"x-forwarded-host"))
 
     def _device(self, scope: dict) -> Optional[dict[str, Any]]:
         return self.devices.by_token(_cookies(scope).get(COOKIE))
@@ -273,6 +287,11 @@ class Gateway:
                     await send({"type": "lifespan.shutdown.complete"})
                     return
         path = scope.get("path", "/")
+        if not self._host_ok(scope):
+            if scope["type"] == "websocket":
+                await receive()
+                return await send({"type": "websocket.close", "code": 4403})
+            return await self._json(send, 421, {"detail": "wrong host"})
         if scope["type"] == "websocket":
             return await self._ws(scope, receive, send)
         method = scope.get("method", "GET")
@@ -345,9 +364,28 @@ class Gateway:
             return await self._json(send, 401, {"detail": "sign in"})
         if method not in ("GET", "HEAD") and (_header(scope, b"x-tt-remote") != "1" or not self._same_origin(scope)):
             return await self._json(send, 403, {"detail": "cross-site request refused"})
-        why = blocked_reason(method, path, self.get_settings().remote.allow_trading)
+        allow = self.get_settings().remote.allow_trading
+        why = blocked_reason(method, path, allow)
         if why:
             return await self._json(send, 403, {"detail": why})
+        if method == "POST" and re.match(r"^/accounts/[^/]+/kill$", path) and not allow:
+            # without remote trading, a remote device may engage the kill switch but never release it
+            body = await self._body(receive)
+            try:
+                on = json.loads(body or b"{}").get("on", True)
+            except (ValueError, AttributeError):
+                on = None
+            if on is not True:
+                return await self._json(send, 403, {"detail": "the kill switch can only be released on the PC"})
+            sent = False
+
+            async def replay():
+                nonlocal sent
+                if not sent:
+                    sent = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                return await receive()
+            receive = replay
         self.devices.touch(d["id"])
         await self.inner(self._inner_scope(scope, path), receive, send)
 
@@ -366,7 +404,7 @@ class Gateway:
     async def _file(self, send, path: str) -> None:
         rel = path.lstrip("/") or "index.html"
         full = (self.static / rel).resolve()
-        if not str(full).startswith(str(self.static)) or not full.is_file():
+        if not full.is_relative_to(self.static) or not full.is_file():
             full = self.static / "index.html"  # single-page app fallback
             if not full.is_file():
                 return await self._send(send, 404, b"UI not built: run npm run build in desktop/", b"text/plain")

@@ -89,3 +89,4 @@ th.clickable { cursor:pointer; }
 .of-hint { font-size:11px; margin-left:auto; }
 button.on { background:#24303f; border-color:#3a4a60; }
 .spark { vertical-align: middle; }
+.remote-ask { position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:1000; background:#1d2633; border:1px solid var(--warn); border-radius:8px; padding:10px 14px; display:flex; gap:10px; align-items:center; max-width:90vw; box-shadow:0 6px 24px #0008; }

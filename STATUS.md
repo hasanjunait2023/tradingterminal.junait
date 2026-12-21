@@ -51,6 +51,9 @@ Fixed: pending-order SL widening bypassed risk (1); SL widening ignored daily/DD
 Open: (11) server-offset re-detection after a weekend start and instrument `tick_value` refresh for crosses and non-USD accounts (do in the MT5 phase).
 Known: the simulator resets its balance on restart while the stored peak equity stays, so the DD meter can show a little used on the paper account.
 
+## Review pass 2 (fresh-context subagent, 8 findings, all fixed)
+Binance spot sync dropped u == lastUpdateId too late and resynced without backoff (1); the latency bench could trade a prop challenge on a demo server: now needs the exact configured login and server, re-checked before every order (2); a remote device could release the kill switch (3); the Rithmic settings route could send another stored secret to any host: password ref fixed, rithmic.com only, MT5 refs fixed (4); device approval now expires after 10 minutes and uses a non-blocking banner (5); with remote.host set only that name and origin are accepted (6); static path check uses is_relative_to (7); a signed-out phone goes to the login page instead of reconnecting (8).
+
 ## Next
 1. Phase 2 (MT5 on his PC): run the setup guide, connect an Exness demo, run the VERIFY-ON-PC list, fix finding 11.
 2. Done: Rithmic connector (market data only), settings, `verify`/`bench` tools, packaging config, agent runbook.

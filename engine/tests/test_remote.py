@@ -95,7 +95,9 @@ def test_gateway_login_approval_and_forwarding(tmp_path):
     assert "cookie" not in fwd
     # state changes need the header and the same origin
     assert c.post("/api/accounts/a/kill").status_code == 403
-    assert c.post("/api/accounts/a/kill", headers=H).status_code == 200
+    assert c.post("/api/accounts/a/kill", headers=H).status_code == 200            # engage (default on)
+    assert c.post("/api/accounts/a/kill", json={"on": False}, headers=H).status_code == 403  # release: PC only
+    assert c.post("/api/accounts/a/kill", json={"on": True}, headers=H).status_code == 200
     assert c.post("/api/orders", json={}, headers=H).status_code == 403   # trading off by default
     assert c.post("/api/secrets", json={}, headers=H).status_code == 403
     # websocket: token injected, origin checked
@@ -115,3 +117,35 @@ def test_gateway_never_serves_outside_static(tmp_path):
     gw.devices.approve(did)
     assert "nope" not in c.get("/../secret.txt").text
     assert "nope" not in c.get("/%2e%2e/secret.txt").text
+
+
+def test_gateway_fixed_host_and_approval_window(tmp_path):
+    gw, _, _ = make_gateway(tmp_path)
+    gw.get_settings().remote.host = "pc.tail.ts.net"
+    c = TestClient(gw, base_url="https://evil.example")
+    assert c.get("/login").status_code == 421                                    # DNS rebinding name refused
+    c = TestClient(gw, base_url="https://pc.tail.ts.net")
+    code = remote.totp(RFC_SECRET, int(time.time() // 30))
+    assert c.post("/auth/login", json={"code": code}, headers={"X-TT-Remote": "1", "Origin": "http://pc.tail.ts.net"}).status_code == 403
+    r = c.post("/auth/login", json={"code": code}, headers={"X-TT-Remote": "1", "Origin": "https://pc.tail.ts.net"})
+    did = r.json()["device_id"]
+    gw.devices.store.execute("UPDATE remote_devices SET created_ms=created_ms-? WHERE id=?", (11 * 60_000, did))
+    assert gw.devices.approve(did) is False                                       # stale sign-in cannot be approved
+
+
+def test_rithmic_settings_cannot_redirect_secrets(tmp_path):
+    from tt_engine.config import default_settings
+    from tt_engine.db import Store
+    from tt_engine.engine import Engine
+    from tt_engine.server import create_app
+    eng = Engine(default_settings(), Store(tmp_path / "t.db"))
+    app = create_app(eng, "tok", start_engine=False)
+    c = TestClient(app)
+    H = {"X-TT-Token": "tok"}
+    bad = {"enabled": True, "user": "u", "url": "attacker.example:443", "app_name": "a", "password_ref": "remote:totp"}
+    assert c.put("/settings/rithmic", json=bad, headers=H).status_code == 400
+    ok = dict(bad, url="rituz00100.rithmic.com:443")
+    assert c.put("/settings/rithmic", json=ok, headers=H).status_code == 200
+    assert eng.settings.rithmic.password_ref == "rithmic:password"
+    acc = {"id": "d1", "name": "d1", "credential_ref": "remote:totp"}
+    assert c.put("/settings/accounts", json=acc, headers=H).status_code == 400

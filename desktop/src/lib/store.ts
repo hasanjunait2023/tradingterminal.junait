@@ -25,12 +25,14 @@ export interface AppState {
   quotes: Record<string, Quote>; // key account|symbol
   proposals: any[];
   toasts: { id: number; text: string; tone: 'info' | 'good' | 'bad' }[];
+  /** remote sign-ins waiting for approval on this PC */
+  remotePending: { id: string; name: string; ip: string; at: number }[];
 }
 
 let state: AppState = {
   connected: false, accounts: {}, positions: {}, pendings: {}, activeAccount: '',
   activeSymbol: localStorage.getItem('tt.symbol') || 'XAUUSD', activeTimeframe: localStorage.getItem('tt.tf') || '15',
-  quotes: {}, proposals: [], toasts: [],
+  quotes: {}, proposals: [], toasts: [], remotePending: [],
 };
 const subs = new Set<() => void>();
 let toastSeq = 0;
@@ -61,19 +63,16 @@ onEvent((e: EngineEvent) => {
   switch (e.type) {
     case 'engine_connected': setState({ connected: true }); break;
     case 'remote_device_pending': {
-      // New phone/browser signed in with the authenticator code: approve it here, on the PC only.
+      // A phone/browser signed in with the authenticator code; it waits for approval here, on the PC.
       const d = e.device || {};
-      const key = `tt.remote.asked.${d.id}`;
-      if (isRemote() || !d.id || localStorage.getItem(key)) break; // one prompt across all PC windows
-      localStorage.setItem(key, '1');
-      setTimeout(() => {
-        const ok = window.confirm(`New remote device wants access:\n\n${d.name}\nfrom ${d.ip}\n\nApprove it? Only approve a device you are signing in with right now.`);
-        api(`/remote/devices/${d.id}/${ok ? 'approve' : 'revoke'}`, { method: 'POST' })
-          .then(() => toast(ok ? 'Remote device approved' : 'Remote device refused', ok ? 'good' : 'info'))
-          .catch((err) => toast(`Remote device: ${err.message}`, 'bad'));
-      }, 0);
+      if (isRemote() || !d.id) break;
+      setState({ remotePending: [...state.remotePending.filter((x) => x.id !== d.id), { id: d.id, name: d.name, ip: d.ip, at: Date.now() }] });
       break;
     }
+    case 'remote_device_approved':
+    case 'remote_device_removed':
+      setState({ remotePending: state.remotePending.filter((x) => x.id !== e.id) });
+      break;
     case 'engine_disconnected': setState({ connected: false }); break;
     case 'account': {
       const a: AccountView = e.account;
@@ -132,4 +131,13 @@ function beep() {
       o.start(t0 + i * 0.18); o.stop(t0 + i * 0.18 + 0.17);
     }
   } catch { /* audio blocked until the first click */ }
+}
+
+/** Approve or refuse a pending remote device (non-blocking; every PC window shows the same banner). */
+export async function answerRemote(id: string, approve: boolean) {
+  setState({ remotePending: state.remotePending.filter((x) => x.id !== id) });
+  try {
+    await api(`/remote/devices/${id}/${approve ? 'approve' : 'revoke'}`, { method: 'POST' });
+    toast(approve ? 'Remote device approved' : 'Remote device refused', approve ? 'good' : 'info');
+  } catch (err: any) { toast(`Remote device: ${err.message}`, 'bad'); }
 }
