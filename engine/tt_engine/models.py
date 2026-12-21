@@ -118,6 +118,7 @@ class AccountInfo(BaseModel):
     margin: float = 0.0
     margin_free: float = 0.0
     leverage: int = 0
+    trade_mode: int = -1  # MT5: 0 demo, 1 contest, 2 real; -1 unknown (simulator)
 
 
 class RiskProfile(BaseModel):

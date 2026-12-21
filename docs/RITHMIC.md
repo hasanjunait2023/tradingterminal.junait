@@ -1,0 +1,40 @@
+# Rithmic: CME futures order flow (read-only)
+
+Forex and gold CFDs (Exness, prop-firm MT5) have no central order book, so a real footprint, DOM and
+heatmap need exchange data. For gold that means CME gold futures: **GC** (100 oz) or **MGC** (micro, 10 oz),
+whose order flow moves with XAUUSD. Rithmic is a futures data/order gateway; this app uses it for
+**market data only** and never sends an order through it.
+
+## What you need
+1. A Rithmic login. Either a prop firm's Rithmic account (their welcome mail lists user, password,
+   "system" name and gateway) or a Rithmic trial/paper login.
+2. CME real-time data on that login. Prop-firm Rithmic accounts normally include it. This app pays for nothing.
+3. An **app name** that Rithmic accepts. Rithmic gives third-party apps access to its production
+   gateways only after a short **conformance test** (you connect once with your app name and leave it
+   running while Rithmic checks it). Until then only the test gateway works:
+   `rituz00100.rithmic.com:443` with system `Rithmic Test`. Ask Rithmic's API support (through your
+   prop firm or rithmic.com) for conformance for "R|Protocol, market data only", and use the app name you
+   register there.
+4. The open-source library `async_rithmic` (MIT licence) in the engine's Python:
+   `engine\.venv\Scripts\pip install async_rithmic` (ask Junait first, see the runbook).
+
+## Set it up in the app
+⚙ Settings > Rithmic: tick Enabled, then User, System, Gateway URL, App name, App version, and type the
+password (it goes to Windows Credential Manager under `rithmic:password`, never into settings.json).
+Save, then in the Order flow workspace pick **Rithmic: CME futures**, type `MGC` (front month is picked
+automatically) or a contract like `MGCG7`, optionally with the exchange: `MGCG7.COMEX`.
+
+## First run (agent checks)
+```powershell
+cd engine
+.venv\Scripts\python -m tt_engine.verify orderflow --source rithmic --symbol MGC --seconds 120
+```
+PASS needs status live, trades > 0 and no crossed book. The engine log (`%LOCALAPPDATA%\TradingTerminal\engine.log`)
+prints "rithmic first tick fields: [...]" once. If PASS fails with trades = 0 while the status is live, compare
+those field names with `parse_trade` / `parse_book` in `engine/tt_engine/orderflow/rithmic.py`, add the missing
+name to the `_g(...)` lists, add a case to `tests/test_orderflow.py::test_rithmic_parsing`, run pytest, re-run the check.
+
+## Limits
+- Live data only for now: the footprint starts when the stream starts (Rithmic history needs its history plant).
+- Rithmic allows a login in a limited number of places at once; if R|Trader or another platform uses the same
+  login, one of them may be disconnected.

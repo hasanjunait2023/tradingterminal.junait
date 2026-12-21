@@ -76,6 +76,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <div className="muted">Base URL and model of each provider (OpenAI, OpenRouter, Ollama, your proxy, Claude CLI) are in settings.json in the data folder.</div>
         <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button></div>
         <TelegramKey />
+        <RithmicSettings />
         <div className="modal-actions"><button onClick={onClose}>Close</button></div>
       </div>
     </div>
@@ -83,6 +84,37 @@ export function Settings({ onClose }: { onClose: () => void }) {
 }
 
 /** Telegram bot token for alert delivery (create a bot with @BotFather; the chat id goes in each alert). */
+function RithmicSettings() {
+  const [cfg, setCfg] = useState<any>(null);
+  const [pw, setPw] = useState('');
+  useEffect(() => { api<any>('/settings').then((s) => setCfg(s.rithmic)).catch(() => {}); }, []);
+  if (!cfg) return null;
+  const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
+  const save = async () => {
+    try {
+      const { has_password, ...body } = cfg;
+      await api('/settings/rithmic', { method: 'PUT', json: body });
+      if (pw) { await api('/secrets', { json: { ref: cfg.password_ref, value: pw } }); setPw(''); setCfg({ ...cfg, has_password: true }); }
+      toast('Rithmic settings saved. Reopen the order-flow stream to use them.', 'good');
+    } catch (e: any) { toast(e.message, 'bad'); }
+  };
+  return (
+    <>
+      <h4>Rithmic (CME futures order flow, read-only) {cfg.has_password && <span className="badge">password saved</span>}</h4>
+      <div className="form-grid">
+        <label><span><input type="checkbox" checked={cfg.enabled} onChange={(e) => set('enabled', e.target.checked)} /> Enabled</span></label>
+        <label>User<input value={cfg.user} autoComplete="off" onChange={(e) => set('user', e.target.value)} /></label>
+        <label>System<input value={cfg.system_name} onChange={(e) => set('system_name', e.target.value)} title="Rithmic Paper Trading, Rithmic Test, or your prop firm's system" /></label>
+        <label>Gateway URL<input value={cfg.url} onChange={(e) => set('url', e.target.value)} /></label>
+        <label>App name<input value={cfg.app_name} onChange={(e) => set('app_name', e.target.value)} title="The name Rithmic approves in conformance" /></label>
+        <label>App version<input value={cfg.app_version} onChange={(e) => set('app_version', e.target.value)} /></label>
+        <label className="span2">Password (stored in Windows Credential Manager)<input type="password" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+      </div>
+      <div className="modal-actions"><button onClick={save}>Save Rithmic</button></div>
+    </>
+  );
+}
+
 function TelegramKey() {
   const [val, setVal] = useState('');
   const [has, setHas] = useState(false);

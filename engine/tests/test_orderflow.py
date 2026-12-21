@@ -95,3 +95,60 @@ def test_service_with_simulator():
         return st
     st = asyncio.run(main())
     assert st["footprint"]["step"] == 50  # auto step for a ~60k price
+
+
+def test_rithmic_parsing():
+    from tt_engine.orderflow.rithmic import parse_book, parse_symbol, parse_trade
+    assert parse_symbol("gc") == ("GC", "COMEX", True)
+    assert parse_symbol("GCG7.COMEX") == ("GCG7", "COMEX", False)
+    assert parse_symbol("MNQH27") == ("MNQH27", "CME", False)
+    assert parse_symbol("es") == ("ES", "CME", True)
+    t = parse_trade({"trade_price": 2650.5, "trade_size": 3, "aggressor": 1, "ssboe": 1_700_000_000, "usecs": 250_000})
+    assert t.price == 2650.5 and t.qty == 3 and t.buy and t.time_ms == 1_700_000_000_250
+    assert parse_trade({"tradePrice": 10, "tradeSize": 1, "aggressor": "SELL"}).buy is False
+    assert parse_trade({"trade_price": 10, "trade_size": 1}, last_price=11).buy is False  # tick rule
+    assert parse_trade({"bid_price": 10}) is None
+    bids, asks, clear = parse_book({"update_type": "SNAPSHOT_IMAGE", "bid_price": [10, 9.9], "bid_size": [5, 0], "ask_price": [10.1], "ask_size": [7]})
+    assert bids == [(10.0, 5.0), (9.9, 0.0)] and asks == [(10.1, 7.0)] and clear is False
+    assert parse_book({"update_type": 1})[2] is True
+    assert parse_book({"updateType": "MIDDLE", "askPrice": 10.2, "askSize": 1}) == ([], [(10.2, 1.0)], False)
+
+
+def test_rithmic_without_setup_reports_error():
+    from tt_engine.config import RithmicConfig
+    from tt_engine.orderflow.rithmic import RithmicSource
+
+    async def main():
+        statuses = []
+        src = RithmicSource("GC", RithmicConfig(), lambda ref: None)
+        task = asyncio.create_task(src.run(lambda t: None, lambda b, a, s: None, lambda st, d: statuses.append((st, d))))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        return statuses
+    st = asyncio.run(main())
+    assert st and st[0][0] == "error"
+
+
+def test_bench_refuses_non_demo(tmp_path):
+    from types import SimpleNamespace
+    from tt_engine import bench
+    with pytest.raises(bench.Refused):
+        bench.check_demo(SimpleNamespace(kind="live", platform="mt5", id="x"), SimpleNamespace(trade_mode=0))
+    with pytest.raises(bench.Refused):
+        bench.check_demo(SimpleNamespace(kind="prop", platform="mt5", id="x"), SimpleNamespace(trade_mode=0))
+    with pytest.raises(bench.Refused):  # settings say demo but the terminal reports a real account
+        bench.check_demo(SimpleNamespace(kind="demo", platform="mt5", id="x"), SimpleNamespace(trade_mode=2))
+    bench.check_demo(SimpleNamespace(kind="demo", platform="mt5", id="x"), SimpleNamespace(trade_mode=0))
+    assert bench.main(["--account", "x"]) == 2  # no --confirm-demo
+
+
+def test_bench_on_simulator(tmp_path):
+    from tt_engine import bench
+    from tt_engine.config import default_settings, save_settings
+    s = default_settings()
+    sim = next(a for a in s.accounts if a.platform == "sim")
+    sim.kind = "demo"
+    p = tmp_path / "settings.json"
+    save_settings(s, p)
+    out = bench.run(sim.id, "XAUUSD", 3, p)
+    assert out["orders"] == 3 and out["send_ms"]["p50"] >= 0

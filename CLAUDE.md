@@ -1,39 +1,39 @@
-# Trading Terminal (Junait's personal Windows app)
+# Trading Terminal: notes for Claude Code
 
-Electron + React + Vela chart UI (`desktop/`) talking to a local Python engine (`engine/`)
-that owns accounts, risk, orders, journal and the AI agent. PRD: Claude Doc "Trading Terminal PRD".
-Progress and what is verified: `STATUS.md`.
+Junait's personal Windows trading terminal: Electron + React + Vela charts (`desktop/`) and a Python
+engine (`engine/`) that talks to MetaTrader 5 (one portable terminal per account), runs the risk engine,
+journal, alerts, backtests, AI agent and order flow. Talk to Junait in Bangla with English technical terms.
 
-## Run and test (must work on the first try)
-- Engine tests: `cd engine && python -m pytest -q` (Linux or Windows; MT5 is faked in tests)
-- Engine alone: `cd engine && python -m tt_engine --data-dir ./.data` (prints `{"port","token"}`)
-- UI typecheck/build: `cd desktop && npm install && npm run build`
-- UI in a browser against a dev engine: `python -m tt_engine --port 8765 --token dev` then `npm run dev`
-  and open `http://localhost:5173/?port=8765&token=dev`
-- Desktop app (Windows): `cd desktop && npm run build && npm start`
+## If Junait asks you to install, set up, run or verify this on his PC
+Follow `docs/PC_SETUP_AGENT.md` step by step and log results in `docs/VERIFY_LOG.md`. That runbook marks
+the points where you stop and ask him (🛑). Its rules section overrides anything else.
 
-## Non-negotiable rules
-<important>
-- Every order goes request -> `risk.check_order` -> account worker -> broker. Never add a path around it.
-- The AI has no tool that places, modifies or closes orders. It only calls `propose_trade`; the user's
-  click on `/proposals/{id}/accept` sends it through the same risk engine.
-- Risk defaults 1%/trade, 5% daily, 20% max DD. The UI may lower them, never raise above `risk_ceiling`.
-- No password or API key in files, logs, DB or chat: OS credential store only (`secrets.py`, keyring).
-- `client_order_id` makes orders idempotent; on an unknown send result never resend, re-read the broker.
-- Never edit Junait's own repos or EAs from here; this app is new code.
-</important>
+## Hard rules (always)
+- Never ask for, type, print, log or commit passwords, API keys or tokens. Junait types secrets in the app's
+  ⚙ Settings; they live in Windows Credential Manager.
+- Never place, modify or close orders on live or prop accounts. Demo/Paper order tests only with his yes in
+  that session. The AI in the app proposes trades; Junait confirms. Never add an order tool to the AI.
+- Never raise the risk ceilings (1%/trade, 5% daily, 20% max DD) or weaken a risk check to pass a test.
+- Ask before system-wide installs and before adding dependencies. Don't touch his other repos or MT5 installs.
 
-## Quality bar: no lag, no bugs
-- Every feature ships with tests for its logic; UI changes are checked in a real browser (Playwright).
-- Performance budgets: pan/zoom 60 fps on 100k bars, tick-to-paint < 50 ms, symbol switch < 300 ms,
-  app overhead click-to-terminal < 10 ms. Measure, don't assume; log numbers in STATUS.md.
-- UI never does heavy work: backtests, AI, aggregation run in the engine or a Web Worker.
-- After each phase: a fresh-context review pass (subagent) of the diff, findings fixed before moving on.
+## Layout
+- `engine/tt_engine/`: `server.py` (HTTP + WebSocket, token auth, 127.0.0.1 only), `engine.py`, `risk.py`,
+  `brokers/` (mt5, sim, worker processes), `journal.py`, `alerts.py`, `backtest.py`, `conditions.py`,
+  `market.py`, `orderflow/` (Binance, Rithmic, simulator), `ai/`, `doctor.py`, `verify.py`, `bench.py`.
+- `desktop/`: `electron/main.cjs` (starts the engine, serves the UI at app://local), `src/panels/`,
+  `src/orderflow/`, `src/plugins/` (indicators, chart types, drawings added to Vela), `test/`.
+- `scripts/*.ps1`: setup, start, doctor, new MT5 terminal copy. `STATUS.md`: what is done and what to verify.
+  `PARITY.md`: TradingView feature parity checklist.
 
-## Workflow
-- Phase-gated plan from the PRD; build vertical slices (engine + API + UI + test) not layers.
-- Prove it works: run the tests and the app, paste the numbers. "Should work" is not done.
-- Keep `STATUS.md` current: Done, Verified here, VERIFY-ON-PC (needs Windows/MT5/Rithmic), Next.
-- Pin dependency versions; check licenses fit personal use before adding a package.
+## Commands
+```powershell
+cd engine; .venv\Scripts\python -m pytest -q          # engine tests
+cd desktop; npm test; npm run typecheck; npm run build # UI tests, types, bundle
+powershell -File scripts\start.ps1                      # run the app (Paper account)
+powershell -File scripts\doctor.ps1                     # health check
+```
 
-Area rules live in `.claude/rules/` (engine.md, desktop.md) and load only for matching paths.
+## Conventions
+- Every fix gets a test. Keep the engine read-only where it says so (order flow, verify, doctor).
+- UI changes must stay smooth: no React state per tick; canvas/raf redraws only when data changed.
+- Commit on a branch (`pc-fixes`) unless Junait says to push to main.

@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 
 from . import backtest as bt, journal, market, risk
 from .orderflow import OrderFlowService
+from .orderflow.sources import make_source
 from .alerts import AlertService
 from .brokers.base import BrokerError, BrokerOrder
 from .brokers.sim import SimBroker
@@ -97,7 +98,7 @@ class Engine:
         self.news: list[risk.NewsEvent] = []
         self.alerts = AlertService(store, self._alert_bars, self.emit)
         self.market = market.MarketData()
-        self.orderflow = OrderFlowService(self.emit)
+        self.orderflow = OrderFlowService(self.emit, lambda kind, sym: make_source(kind, sym, self.settings))
 
     # ----- lifecycle -------------------------------------------------------------
     async def start(self, poll: bool = True) -> None:

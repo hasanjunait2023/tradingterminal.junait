@@ -225,7 +225,11 @@ class SimSource:
             on_book(bids, asks, True)
 
 
-def make_source(kind: str, symbol: str) -> Source:
+def make_source(kind: str, symbol: str, settings=None) -> Source:
+    if kind == "rithmic":
+        from .. import secrets
+        from .rithmic import RithmicSource
+        return RithmicSource(symbol, getattr(settings, "rithmic", None), secrets.get_secret)
     if kind == "binance-futures":
         return BinanceSource(symbol, futures=True)
     if kind == "binance-spot":
@@ -238,5 +242,6 @@ def make_source(kind: str, symbol: str) -> Source:
 SOURCES = [
     {"id": "binance-futures", "label": "Binance USD-M futures (free, public)"},
     {"id": "binance-spot", "label": "Binance spot (free, public)"},
+    {"id": "rithmic", "label": "Rithmic: CME futures (your login)"},
     {"id": "sim", "label": "Simulator (test data)"},
 ]

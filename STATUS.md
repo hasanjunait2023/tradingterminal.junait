@@ -35,9 +35,11 @@ Updated 2026-12-21 14:15 UTC. Repo: github.com/hasanjunait2023/tradingterminal.j
 5. Electron packaging (`npm run dist`) and the engine start from the app.
 6. `claude -p --tools ""` flag on his installed Claude Code version (CLI provider).
 7. Day-start rebuild from deals at the broker's day boundary.
-8. Live Binance order flow (blocked from this build container): open the Order flow workspace with BTCUSDT on Binance futures; status must read live and the book must stay uncrossed for 10 minutes.
-9. Calendar and news feeds (also blocked here).
-10. Pine strategies inside the packaged Electron app (the worker file is generated at install by `npm run pine-worker`).
+8. Live Binance order flow (blocked from this build container): `python -m tt_engine.verify orderflow`.
+9. Calendar and news feeds (also blocked here): `python -m tt_engine.verify feeds`.
+10. Packaged exe on Windows (`npm run dist`). The app:// loading, engine start and Pine worker were checked here in Electron on Linux.
+11. Rithmic live data with his login (docs/RITHMIC.md).
+The agent runbook with exact commands and PASS checks for all of these: `docs/PC_SETUP_AGENT.md`.
 
 ## Review pass (fresh-context subagent, 15 findings)
 Fixed: pending-order SL widening bypassed risk (1); SL widening ignored daily/DD/prop/lock (2); unknown send result could duplicate (3, comment + reconcile + block); AI could pick another account and the card hid it (4); 1%-exact market orders refused after one tick (5, `max_volume`); ticket could send a stale lot (6); stale tick sizing (7); group order abort (8); CLI provider unrestricted (9); MT5 pending filling fallback and stop-limit modify, "keep" semantics for SL/TP (10); day start mid-day (12); double accept marked failed (13); chart lines after account switch + duplicate AI drawings across windows (14); orders without SL never allowed (15).
@@ -46,6 +48,6 @@ Known: the simulator resets its balance on restart while the stored peak equity 
 
 ## Next
 1. Phase 2 (MT5 on his PC): run the setup guide, connect an Exness demo, run the VERIFY-ON-PC list, fix finding 11.
-2. Rithmic connector for CME futures order flow (gold = GC/MGC) with his own credentials, docs/RITHMIC.md.
+2. Done: Rithmic connector (market data only), settings, `verify`/`bench` tools, packaging config, agent runbook.
 3. Remote access + PWA: engine serves the web UI behind a separate gateway (passkey/TOTP, device approval) reached through Tailscale.
 4. Seconds/tick timeframes on the main chart, packaging config, final review pass.

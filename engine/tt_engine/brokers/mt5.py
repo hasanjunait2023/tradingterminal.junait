@@ -144,7 +144,8 @@ class MT5Broker(BrokerAdapter):
         if a is None:
             raise BrokerError("MT5 account_info is empty (terminal disconnected?)")
         return AccountInfo(login=a.login, server=a.server, currency=a.currency, balance=a.balance, equity=a.equity,
-                           margin=a.margin, margin_free=a.margin_free, leverage=a.leverage)
+                           margin=a.margin, margin_free=a.margin_free, leverage=a.leverage,
+                           trade_mode=int(getattr(a, "trade_mode", -1)))
 
     def symbols(self) -> list[str]:
         return [s.name for s in (self.mt5.symbols_get() or [])]

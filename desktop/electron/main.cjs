@@ -1,24 +1,36 @@
 // Electron main process: starts the Python engine, opens windows, hands the engine
 // address + token to the renderer through the preload bridge. One engine, many windows.
-const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, net, protocol, screen, shell } = require('electron');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+const { pathToFileURL } = require('node:url');
+
+// The UI is served from app://local instead of file:// so it has a real origin: workers (Pine runs
+// in one) load from the same origin, and the page CSP applies cleanly. Must run before 'ready'.
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+const DIST = path.resolve(__dirname, '..', 'dist');
 
 let engine = null;          // { port, token, data_dir }
 let engineProc = null;
 const windows = new Set();
 
 function engineDir() {
-  // packaged: resources/engine ; dev: ../engine next to desktop/
-  const packaged = path.join(process.resourcesPath || '', 'engine');
-  return app.isPackaged ? packaged : path.resolve(__dirname, '..', '..', 'engine');
+  // dev: ../engine next to desktop/. Packaged (personal build): the repo's engine folder, whose path
+  // `npm run dist` writes into resources/engine-path.txt, so the exe uses the repo's .venv.
+  if (!app.isPackaged) return path.resolve(__dirname, '..', '..', 'engine');
+  try {
+    const p = fs.readFileSync(path.join(process.resourcesPath, 'engine-path.txt'), 'utf8').trim();
+    if (p && fs.existsSync(path.join(p, 'tt_engine'))) return p;
+  } catch { /* fall through */ }
+  return path.join(process.resourcesPath || '', 'engine');
 }
 
 function pythonCmd() {
   if (process.env.TT_PYTHON) return process.env.TT_PYTHON;
   const venv = path.join(engineDir(), '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-  try { require('node:fs').accessSync(venv); return venv; } catch { /* fall back */ }
+  try { fs.accessSync(venv); return venv; } catch { /* fall back */ }
   return process.platform === 'win32' ? 'py' : 'python3';
 }
 
@@ -52,7 +64,7 @@ function createWindow(opts = {}) {
   });
   const query = { workspace: opts.workspace || 'chart' };
   if (process.env.TT_DEV_URL) win.loadURL(`${process.env.TT_DEV_URL}?workspace=${query.workspace}`);
-  else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { query });
+  else win.loadURL(`app://local/index.html?workspace=${encodeURIComponent(query.workspace)}`);
   win.once('ready-to-show', () => { win.show(); if (opts.fullscreen) win.setFullScreen(true); });
   // external links open in the system browser, never inside the app
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -66,7 +78,19 @@ ipcMain.handle('engine:info', () => engine);
 ipcMain.handle('window:new', (_e, opts) => { createWindow(opts || {}); return true; });
 ipcMain.handle('window:displays', () => screen.getAllDisplays().map((d, i) => ({ index: i, label: d.label || `Display ${i + 1}`, bounds: d.bounds })));
 
+function serveApp() {
+  protocol.handle('app', (req) => {
+    const u = new URL(req.url);
+    let rel = decodeURIComponent(u.pathname);
+    if (rel === '/' || rel === '') rel = '/index.html';
+    const full = path.normalize(path.join(DIST, rel));
+    if (u.host !== 'local' || !full.startsWith(DIST + path.sep)) return new Response('not found', { status: 404 });
+    return net.fetch(pathToFileURL(full).toString());
+  });
+}
+
 app.whenReady().then(async () => {
+  serveApp();
   try { await startEngine(); } catch (e) { engine = { error: String(e) }; }
   createWindow({ workspace: 'chart' });
 });

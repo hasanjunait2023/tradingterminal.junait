@@ -53,12 +53,25 @@ class AIConfig(BaseModel):
     language: str = "bn"
 
 
+class RithmicConfig(BaseModel):
+    """Rithmic market data for CME futures order flow (read-only; the app never trades through it).
+    The password lives in Windows Credential Manager under password_ref, never in this file."""
+    enabled: bool = False
+    user: str = ""
+    system_name: str = "Rithmic Paper Trading"  # or your prop firm's system, e.g. "Apex", "TopstepTrader"
+    url: str = "rituz00100.rithmic.com:443"     # test gateway; production URLs come after Rithmic's conformance test
+    app_name: str = ""                           # the app name Rithmic approves for you in conformance
+    app_version: str = "1.0"
+    password_ref: str = "rithmic:password"
+
+
 class Settings(BaseModel):
     version: int = 1
     accounts: list[AccountConfig] = Field(default_factory=list)
     groups: dict[str, list[GroupMember]] = Field(default_factory=dict)
     risk_ceiling: RiskProfile = Field(default_factory=RiskProfile)
     ai: AIConfig = Field(default_factory=AIConfig)
+    rithmic: RithmicConfig = Field(default_factory=RithmicConfig)
     engine_port: int = 0  # 0 = pick a free port at start
 
     def account(self, account_id: str) -> AccountConfig:

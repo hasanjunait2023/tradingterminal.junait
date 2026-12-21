@@ -23,7 +23,7 @@ from .alerts import AlertRule
 from .backtest import StrategySpec
 from .ai.agent import Agent, BudgetExceeded
 from .ai.providers import ProviderError
-from .config import Settings, save_settings
+from .config import RithmicConfig, Settings, save_settings
 from .db import now_ms
 from .engine import Engine
 from .models import AccountConfig, OrderRequest, OrderSource, RiskProfile
@@ -69,8 +69,8 @@ class BacktestBody(BaseModel):
 
 
 class OrderFlowBody(BaseModel):
-    source: str = Field("binance-futures", pattern=r"^(binance-futures|binance-spot|sim)$")
-    symbol: str = Field(..., pattern=r"^[A-Za-z0-9/_-]{2,24}$")
+    source: str = Field("binance-futures", pattern=r"^(binance-futures|binance-spot|rithmic|sim)$")
+    symbol: str = Field(..., pattern=r"^[A-Za-z0-9/_.-]{1,24}$")
     bar_ms: int = Field(60_000, ge=1000, le=86_400_000)
     step: Optional[float] = Field(None, gt=0)
     backfill_min: int = Field(30, ge=0, le=240)
@@ -93,7 +93,7 @@ class ChatBody(BaseModel):
 
 
 # Electron loads file:// (Origin "null"); the Vite dev server runs on 5173. Any other web page is refused.
-ALLOWED_ORIGINS = ["null", "file://", "http://localhost:5173", "http://127.0.0.1:5173"]
+ALLOWED_ORIGINS = ["app://local", "null", "file://", "http://localhost:5173", "http://127.0.0.1:5173"]
 
 
 def create_app(engine: Engine, token: str, settings_file: Any = None, start_engine: bool = True) -> FastAPI:
@@ -286,6 +286,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
             p["has_key"] = secrets.has_secret(p["key_ref"]) if p["key_ref"] else None
         for a in s["accounts"]:
             a["has_password"] = secrets.has_secret(a["credential_ref"]) if a["credential_ref"] else None
+        s["rithmic"]["has_password"] = secrets.has_secret(s["rithmic"]["password_ref"])
         return s
 
     @app.put("/settings/accounts", dependencies=A)
@@ -298,6 +299,13 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
         return {"ok": True, "note": "restart the engine to connect a new or changed account"}
+
+    @app.put("/settings/rithmic", dependencies=A)
+    async def put_rithmic(cfg: RithmicConfig):
+        engine.settings.rithmic = cfg
+        if settings_file is not None:
+            save_settings(engine.settings, settings_file)
+        return {"ok": True}
 
     @app.post("/secrets", dependencies=A)
     async def put_secret(body: SecretBody):

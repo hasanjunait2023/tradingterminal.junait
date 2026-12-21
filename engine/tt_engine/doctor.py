@@ -86,7 +86,7 @@ def _settings() -> list[Check]:
         tp = Path(a.terminal_path) if a.terminal_path else None
         if not tp or not tp.exists():
             out.append(Check(f"account:{a.id}", "FAIL", f"terminal not found: {a.terminal_path or '(empty)'}",
-                             "Point terminal_path at a portable terminal64.exe (see AGENT_SETUP.md step 5)"))
+                             "Point terminal_path at a portable terminal64.exe (see docs/PC_SETUP_AGENT.md step 5)"))
             continue
         if not (tp.parent / "Config").exists() and not (tp.parent / "config").exists():
             out.append(Check(f"account:{a.id}", "WARN", "terminal folder has no Config: was it started once with /portable?",
@@ -106,6 +106,24 @@ def _settings() -> list[Check]:
             out.append(Check(f"ai:{p.id}", "OK" if has_secret(p.key_ref) else "WARN",
                              "key stored" if has_secret(p.key_ref) else "no key stored",
                              "" if has_secret(p.key_ref) else "Junait pastes the key in ⚙ > AI keys"))
+    r = s.rithmic
+    if r.enabled:
+        try:
+            importlib.import_module("async_rithmic")
+            lib = True
+        except ImportError:
+            lib = False
+        if not lib:
+            out.append(Check("rithmic", "WARN", "enabled but async_rithmic is not installed",
+                             "Ask Junait, then: engine\\.venv\\Scripts\\pip install async_rithmic (docs/RITHMIC.md)"))
+        elif not (r.user and r.app_name):
+            out.append(Check("rithmic", "WARN", "user or app name missing", "Junait fills ⚙ > Rithmic"))
+        elif not has_secret(r.password_ref):
+            out.append(Check("rithmic", "WARN", "no password stored", "Junait types it in ⚙ > Rithmic"))
+        else:
+            out.append(Check("rithmic", "OK", f"{r.system_name} via {r.url}, password stored"))
+    if not has_secret("telegram:bot"):
+        out.append(Check("telegram", "OK", "no bot token (Telegram alerts off; optional)"))
     return out
 
 

@@ -10,7 +10,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "start": "electron .",
-    "dist": "npm run build && electron-builder --win portable",
+    "dist": "npm run build && node scripts/write-engine-path.mjs && electron-builder --win portable",
     "test": "node --experimental-strip-types --no-warnings --test \"test/**/*.test.ts\"",
     "pine-worker": "node scripts/extract-pine-worker.mjs",
     "predev": "npm run pine-worker",
@@ -39,5 +39,28 @@
     "electron-builder": "^26",
     "typescript": "^5.9",
     "vite": "^7"
+  },
+  "build": {
+    "appId": "local.junait.tradingterminal",
+    "productName": "Trading Terminal",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/engine-path.txt",
+        "to": "engine-path.txt"
+      }
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "public/icon.svg"
+    },
+    "asar": true
   }
 }

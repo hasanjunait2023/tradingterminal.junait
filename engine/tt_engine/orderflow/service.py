@@ -105,6 +105,9 @@ class OrderFlowService:
             raise ValueError("row step must be positive")
         key = self.make_key(source, symbol, bar_ms, step)
         st = self.streams.get(key)
+        if st is not None and st.status == "error":
+            self._stop(st)  # a stream that failed on setup is retried with the current settings
+            st = None
         if st is None:
             st = Stream(key=key, source=self.factory(source, symbol), bar_ms=bar_ms, step=step)
             self.streams[key] = st
@@ -119,12 +122,18 @@ class OrderFlowService:
 
     def state(self, key: str) -> dict[str, Any]:
         st = self.streams.get(key)
+        if st is not None and st.status == "error":
+            self._stop(st)  # a stream that failed on setup is retried with the current settings
+            st = None
         if st is None:
             raise KeyError(key)
         return st.state()
 
     def watch(self, key: str, on: bool) -> None:
         st = self.streams.get(key)
+        if st is not None and st.status == "error":
+            self._stop(st)  # a stream that failed on setup is retried with the current settings
+            st = None
         if st is None:
             return
         st.watchers = max(0, st.watchers + (1 if on else -1))
