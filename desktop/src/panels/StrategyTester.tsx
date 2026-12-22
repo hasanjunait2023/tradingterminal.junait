@@ -31,7 +31,7 @@ function Equity({ points }: { points: { time: number; equity: number }[] }) {
     const lo = Math.min(...ys), hi = Math.max(...ys);
     const X = (i: number) => (i / (points.length - 1)) * (w - 8) + 4;
     const Y = (v: number) => h - 6 - ((v - lo) / (hi - lo || 1)) * (h - 12);
-    g.strokeStyle = '#2a3442'; g.beginPath(); g.moveTo(0, Y(points[0]!.equity)); g.lineTo(w, Y(points[0]!.equity)); g.stroke();
+    g.strokeStyle = '#7f838c55'; g.beginPath(); g.moveTo(0, Y(points[0]!.equity)); g.lineTo(w, Y(points[0]!.equity)); g.stroke();
     g.strokeStyle = ys[ys.length - 1]! >= ys[0]! ? '#26a69a' : '#ef5350'; g.lineWidth = 1.5; g.beginPath();
     points.forEach((p, i) => (i ? g.lineTo(X(i), Y(p.equity)) : g.moveTo(X(i), Y(p.equity))));
     g.stroke();
@@ -82,7 +82,7 @@ function Fan({ paths, median }: { paths: number[][]; median: number[] }) {
     const X = (i: number) => (i / Math.max(1, len - 1)) * (w - 8) + 4;
     const Y = (v: number) => h - 6 - ((v - lo) / (hi - lo || 1)) * (h - 12);
     const start = paths[0]![0]!;
-    g.strokeStyle = '#2a3442'; g.beginPath(); g.moveTo(0, Y(start)); g.lineTo(w, Y(start)); g.stroke();
+    g.strokeStyle = '#7f838c55'; g.beginPath(); g.moveTo(0, Y(start)); g.lineTo(w, Y(start)); g.stroke();
     g.lineWidth = 1;
     for (const p of paths) {
       g.strokeStyle = p[p.length - 1]! >= start ? 'rgba(38,166,154,.28)' : 'rgba(239,83,80,.28)';

@@ -196,41 +196,48 @@ class OrderFlowService:
         st.ready_event.set()
         await live
 
+    def _push_one(self, st: Any, now: int) -> None:
+        """One push for one stream (called by the pump every PUSH_MS)."""
+        if st.watchers == 0 and time.monotonic() - st.idle_since > IDLE_STOP_S:
+            self._stop(st)
+            return
+        if not st.ready:
+            return
+        if st.agg is None:
+            mid = st.book.mid()
+            if mid is None:
+                return
+            st.ensure_agg(mid)
+        ev: dict[str, Any] = {"type": "of", "key": st.key}
+        if st.out_trades:
+            ev["trades"], st.out_trades = st.out_trades[-MAX_TRADES_PER_PUSH:], []
+        if st.out_closed:
+            ev["closed"], st.out_closed = st.out_closed, []
+        if st.out_liq:
+            ev["liq"], st.out_liq = st.out_liq, []
+        if st.book_dirty:
+            ev["book"] = st.book.top(80)
+            st.book_dirty = False
+        col = st.heat.sample(st.source.clock_ms() if hasattr(st.source, "clock_ms") else now, st.book, st.agg.step)
+        if col is not None:
+            ev["col"] = list(col)
+        if st.agg.bars and now - st.last_bar_push >= BAR_PUSH_MS:
+            ev["bar"] = st.agg.bars[-1].to_json()
+            ev["cvd"] = st.agg.cvd
+            st.last_bar_push = now
+        if st.status_dirty:
+            ev["status"], ev["detail"] = st.status, st.detail
+            st.status_dirty = False
+        if len(ev) > 2:
+            self.emit(ev)
+
     async def _pump_loop(self) -> None:
         while self.streams:
             await asyncio.sleep(PUSH_MS / 1000)
             now = _now()
             for st in list(self.streams.values()):
-                if st.watchers == 0 and time.monotonic() - st.idle_since > IDLE_STOP_S:
-                    self._stop(st)
-                    continue
-                if not st.ready:
-                    continue
-                if st.agg is None:
-                    mid = st.book.mid()
-                    if mid is None:
-                        continue
-                    st.ensure_agg(mid)
-                ev: dict[str, Any] = {"type": "of", "key": st.key}
-                if st.out_trades:
-                    ev["trades"], st.out_trades = st.out_trades[-MAX_TRADES_PER_PUSH:], []
-                if st.out_closed:
-                    ev["closed"], st.out_closed = st.out_closed, []
-                if st.out_liq:
-                    ev["liq"], st.out_liq = st.out_liq, []
-                if st.book_dirty:
-                    ev["book"] = st.book.top(80)
-                    st.book_dirty = False
-                col = st.heat.sample(st.source.clock_ms() if hasattr(st.source, "clock_ms") else now, st.book, st.agg.step)
-                if col is not None:
-                    ev["col"] = list(col)
-                if st.agg.bars and now - st.last_bar_push >= BAR_PUSH_MS:
-                    ev["bar"] = st.agg.bars[-1].to_json()
-                    ev["cvd"] = st.agg.cvd
-                    st.last_bar_push = now
-                if st.status_dirty:
-                    ev["status"], ev["detail"] = st.status, st.detail
-                    st.status_dirty = False
-                if len(ev) > 2:
-                    self.emit(ev)
+                try:
+                    self._push_one(st, now)
+                except Exception:  # noqa: BLE001 - one bad stream must not freeze every open panel
+                    log.exception("order flow push for %s failed", st.key)
         self._pump = None

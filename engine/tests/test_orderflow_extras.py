@@ -345,7 +345,11 @@ def test_replay_through_service_with_seek(tmp_path):
         stream = svc.streams[key]
         src = stream.source
         src.bind(stream, svc.emit)
-        await asyncio.sleep(0.6)  # ~36 s of session at 60x
+        # ~36 s of session at 60x; wait on the condition, not a fixed time (slow PCs, a loaded CI)
+        for _ in range(200):
+            if stream.agg is not None and len(stream.agg.bars) >= 5 and len(stream.heat.cols) >= 2:
+                break
+            await asyncio.sleep(0.05)
         assert stream.agg is not None and len(stream.agg.bars) >= 5
         assert stream.heat.cols and abs(stream.heat.cols[-1][0] - src.clock_ms()) < 2500  # heat in session time
         gaps = [b[0] - a[0] for a, b in zip(stream.heat.cols, list(stream.heat.cols)[1:])]
@@ -606,7 +610,13 @@ def test_routes_end_to_end(tmp_path, monkeypatch):
         rec = c.post("/orderflow/recordings/start", headers=H, json={"source": "sim", "symbol": "SIMETH"}).json()
         assert rec["symbol"] == "SIMETH"
         assert c.post("/orderflow/recordings/start", headers=H, json={"source": "replay", "symbol": "X"}).status_code == 422
-        time.sleep(1.5)
+        # wait for the first written trades instead of a fixed sleep (slow PCs, a loaded CI)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            act = {a["id"]: a for a in c.get("/orderflow/recordings", headers=H).json()["active"]}
+            if act.get(rec["id"], {}).get("trades", 0) > 0:
+                break
+            time.sleep(0.1)
         assert c.post("/orderflow/recordings/stop", headers=H, json={"id": rec["id"]}).json()["trades"] > 0
         cfg = c.post("/orderflow/recordings/settings", headers=H, json={"session_cap_mb": 50, "retention_days": 7}).json()
         assert cfg["session_cap"] == 50 * 1024 * 1024 and cfg["retention_days"] == 7

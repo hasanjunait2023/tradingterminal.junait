@@ -125,6 +125,14 @@ def default_worker_factory(cfg: AccountConfig) -> Any:
     raise BrokerError(f"platform {cfg.platform} has no connector yet")
 
 
+
+class UnknownAccount(KeyError):
+    """No account with that id (a KeyError, so existing `except KeyError` callers still work). The API
+    answers it with 404 and the message instead of a bare 500."""
+
+    def __str__(self) -> str:  # KeyError would quote the message
+        return str(self.args[0]) if self.args else "no such account"
+
 class Engine:
     def __init__(self, settings: Settings, store: Store, worker_factory: WorkerFactory = default_worker_factory) -> None:
         self.settings = settings
@@ -225,7 +233,7 @@ class Engine:
     # ----- reads -----------------------------------------------------------------------
     def rt(self, account_id: str) -> AccountRuntime:
         if account_id not in self.accounts:
-            raise KeyError(f"no account {account_id}")
+            raise UnknownAccount(f"no account {account_id}")
         return self.accounts[account_id]
 
     async def _call(self, rt: AccountRuntime, method: str, *args: Any, **kw: Any) -> Any:
@@ -1015,9 +1023,14 @@ class Engine:
 
     async def _poll_loop(self) -> None:
         while True:
-            await self._poll_once()
-            self.kick_manager()
-            keepawake.update(any(rt.positions for rt in self.accounts.values()))  # no Windows sleep while exposed
+            try:
+                await self._poll_once()
+                self.kick_manager()
+                keepawake.update(any(rt.positions for rt in self.accounts.values()))  # no Windows sleep while exposed
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - one bad pass must never end polling (equity guard, manager)
+                log.exception("poll pass failed; the next pass runs in 0.5 s")
             await asyncio.sleep(0.5)
 
     async def _tick_loop(self) -> None:

@@ -93,7 +93,7 @@ export function Alerts() {
               <label>Name (optional)<input value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
               <label className="inline"><input type="checkbox" checked={f.app} onChange={(e) => set('app', e.target.checked)} /> App + sound</label>
               <label className="inline"><input type="checkbox" checked={f.telegram} onChange={(e) => set('telegram', e.target.checked)} /> Telegram</label>
-              {f.telegram && <label className="span2">Telegram chat id<input value={f.chat} onChange={(e) => set('chat', e.target.value)} placeholder="bot token goes in ⚙ Settings" /></label>}
+              {f.telegram && <label className="span2">Telegram chat id<input value={f.chat} onChange={(e) => set('chat', e.target.value)} placeholder="bot token goes in Settings" /></label>}
               <label className="inline"><input type="checkbox" checked={f.webhook} onChange={(e) => set('webhook', e.target.checked)} /> Webhook</label>
               {f.webhook && <label className="span2">Webhook URL (https)<input value={f.url} onChange={(e) => set('url', e.target.value)} /></label>}
             </div>

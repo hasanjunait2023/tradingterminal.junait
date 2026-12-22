@@ -7,6 +7,7 @@ import { disarmAllOneClick } from './OneClick';
 import { hotkeySheetGroup } from './TradeHotkeys';
 import { workspaceExportEntries, workspaceImportEntries } from './tradeRules';
 import { TiltMeter } from './Journal2';
+import { Icon } from './Icon';
 
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
 export function StatusBar() {
@@ -58,7 +59,7 @@ export function Bell() {
   const shown = list.filter((n) => filter === 'all' || n.kind === filter).slice(0, 100);
   return (
     <div className="bell" ref={ref}>
-      <button aria-label="Notifications" title="Notifications" onClick={() => setOpen(!open)}>🔔{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</button>
+      <button aria-label="Notifications" title="Notifications" onClick={() => setOpen(!open)}><Icon name="bell" />{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</button>
       {open && (
         <div className="bell-panel">
           <div className="panel-bar">
@@ -130,12 +131,12 @@ export function AppMenu({ onShortcuts }: { onShortcuts: () => void }) {
   }, [open]);
   return (
     <div className="appmenu" ref={ref}>
-      <button aria-label="Menu" title="Menu" onClick={() => setOpen(!open)}>☰</button>
+      <button aria-label="Menu" title="Menu" onClick={() => setOpen(!open)}><Icon name="menu" /></button>
       {open && (
         <div className="menu right">
-          <div className="menu-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>Theme: <b>{theme === 'dark' ? 'Dark' : 'Light'}</b> (switch)</div>
-          <div className="menu-item" onClick={() => { sounds.set('alerts', !sounds.alerts); force((x) => x + 1); }}>Sound for alerts: <b>{sounds.alerts ? 'on' : 'off'}</b></div>
-          <div className="menu-item" onClick={() => { sounds.set('closes', !sounds.closes); force((x) => x + 1); }}>Sound when a trade closes: <b>{sounds.closes ? 'on' : 'off'}</b></div>
+          <div className="menu-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>Theme <span className="muted">{theme === 'dark' ? 'Dark' : 'Light'} <span className="kbd">Alt+T</span></span></div>
+          <div className="menu-item" onClick={() => { sounds.set('alerts', !sounds.alerts); force((x) => x + 1); }}>Sound for alerts <span className="muted">{sounds.alerts ? 'On' : 'Off'}</span></div>
+          <div className="menu-item" onClick={() => { sounds.set('closes', !sounds.closes); force((x) => x + 1); }}>Sound when a trade closes <span className="muted">{sounds.closes ? 'On' : 'Off'}</span></div>
           <div className="menu-sep" />
           <div className="menu-item" onClick={() => { setOpen(false); onShortcuts(); }}>Keyboard shortcuts <span className="kbd">Ctrl+/</span></div>
           <div className="menu-sep" />

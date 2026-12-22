@@ -1,24 +1,24 @@
 /* Strategy tester research additions and the Data manager panel */
-button.link { background: none; border: none; padding: 0; color: var(--accent, #4c8dff); cursor: pointer; text-decoration: underline dotted; font: inherit; }
-.panel-bar .sep { width: 1px; align-self: stretch; background: var(--border, #2a3442); margin: 0 6px; }
+button.link { background: none; border: none; padding: 0; color: var(--accent-text); cursor: pointer; text-decoration: underline dotted; font: inherit; }
+.panel-bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 6px; }
 .research-row { margin: 6px 0; }
-.repaint-result { padding: 6px 8px; border-radius: 6px; margin: 4px 0; border: 1px solid var(--border, #2a3442); }
-.repaint-result.ok { border-color: rgba(38, 166, 154, .5); }
-.repaint-result.bad { border-color: rgba(239, 83, 80, .5); }
+.repaint-result { padding: 6px 8px; border-radius: var(--r); margin: 4px 0; border: 1px solid var(--line); }
+.repaint-result.ok { border-color: color-mix(in srgb, var(--good) 50%, var(--line)); }
+.repaint-result.bad { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); }
 .repaint-result .trades-scroll { max-height: 180px; margin-top: 6px; }
 .data-source { display: inline-flex; gap: 4px; align-items: center; }
 .metric-grid.costs b { font-size: 12px; }
-.forward-tests { margin-top: 10px; border-top: 1px solid var(--border, #2a3442); padding-top: 6px; }
+.forward-tests { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
 .fw-table { width: 100%; }
-.fw-table tr.on { background: rgba(76, 141, 255, .08); }
+.fw-table tr.on { background: var(--hover); }
 .fw-table .row-actions { display: flex; gap: 4px; justify-content: flex-end; }
 .fw-detail { padding: 6px 0; }
 .fw-compare { margin: 6px 0; }
-.data-manager { padding: 8px; overflow: auto; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; }
-.data-manager section { border: 1px solid var(--border, #2a3442); border-radius: 6px; padding: 8px; }
-.data-manager h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; opacity: .8; }
+.data-manager { padding: 12px; overflow: auto; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; }
+.data-manager section { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 8px 12px; }
+.data-manager h4 { margin: 0 0 8px; font-size: 13px; font-weight: 500; }
 .data-manager table { width: 100%; }
-.data-manager tr.on { background: rgba(76, 141, 255, .08); }
-.data-manager .progress { height: 4px; background: var(--border, #2a3442); border-radius: 2px; overflow: hidden; margin-top: 6px; }
-.data-manager .progress > div { height: 100%; background: var(--accent, #4c8dff); transition: width .3s; }
+.data-manager tr.on { background: var(--hover); }
+.data-manager .progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+.data-manager .progress > div { height: 100%; background: var(--accent); }
 .data-manager .qa-list { max-height: 220px; overflow: auto; }

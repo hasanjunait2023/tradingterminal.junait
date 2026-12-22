@@ -99,7 +99,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
     const pos = drag ?? (s ? toSlider(model.nowMs(), s.start_ms, s.end_ms) : 0);
     return (
       <div className="of-replay replay-on">
-        <b className="rp-tag">REPLAY</b>
+        <b className="rp-tag">Replay</b>
         <button title="Back to the start" onClick={() => s && control('seek', s.start_ms)}>⏮</button>
         <button className="rp-play" title={s?.paused ? 'Play' : 'Pause'} onClick={() => control(s?.paused || s?.ended ? 'play' : 'pause')}>{s?.paused || s?.ended ? '▶' : '⏸'}</button>
         <button title="Back 10 seconds" onClick={() => control('step', -10_000)}>−10s</button>

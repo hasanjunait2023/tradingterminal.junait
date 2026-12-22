@@ -4,6 +4,7 @@ import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import './ai.css';
+import { Icon } from './Icon';
 
 interface RouteUse { cost_usd: number; model_calls: number; provider?: string; model?: string }
 interface Usage { tokens_in: number; tokens_out: number; cost_usd: number; priced: boolean; model_calls: number; providers: string[]; day_spend_usd?: number; month_spend_usd?: number; deep?: boolean; cache_read?: number; cache_write?: number; cache_saved_usd?: number; route?: string; routes?: Record<string, RouteUse>; route_notes?: string[] }
@@ -239,7 +240,7 @@ export function AIChat() {
 
   function onEvent(ev: any) {
     if (ev.type === 'text' && ev.text) push({ role: 'ai', text: ev.text });
-    else if (ev.type === 'tool') push({ role: 'tool', text: `⚙ ${ev.name}${ev.stage ? ` · ${ev.stage}` : ''}` });
+    else if (ev.type === 'tool') push({ role: 'tool', text: `Tool: ${ev.name}${ev.stage ? ` · ${ev.stage}` : ''}` });
     else if (ev.type === 'error') push({ role: 'error', text: ev.message });
     else if (ev.type === 'grounding' && ev.stage === 'revise') push({ role: 'note', text: `Number check: ${ev.unverified.length} number(s) not found in the tool data (${ev.unverified.slice(0, 6).join(', ')}). Asking the AI to fix them…` });
     else if (ev.type === 'grounding' && ev.stage === 'final') patchLastAi({ unverified: ev.unverified?.length ? ev.unverified : undefined, marks: ev.marks || [] });
@@ -348,7 +349,7 @@ export function AIChat() {
         </select>
         <div className="ai-head-actions">
           <button type="button" className="ai-brief-btn" aria-label={`Morning briefs${briefNew ? `, ${briefNew} new` : ''}`} title="Morning briefs (scheduled in AI settings › Routing)"
-            onClick={() => (briefs ? setBriefs(null) : openBriefs())}>🔔{briefNew > 0 && <span className="ai-brief-badge">{briefNew}</span>}</button>
+            onClick={() => (briefs ? setBriefs(null) : openBriefs())}><Icon name="bell" />{briefNew > 0 && <span className="ai-brief-badge">{briefNew}</span>}</button>
           <button onClick={() => { setSession(null); setMsgs([]); setDeepAsk(null); }}>New chat</button>
           <button className="ai-settings-btn" aria-haspopup="dialog" title="Knowledge base, skills, memory, analyses, instructions and evals"
             onClick={() => setShowSettings(true)}>AI settings</button>
@@ -372,7 +373,7 @@ export function AIChat() {
               ))}
             </ul>
             {briefOpen && <div className="ai-brief-text" aria-label="Brief text">{briefOpen.text || briefOpen.error}
-              {(() => { try { const u = JSON.parse(briefOpen.unverified || '[]'); return u.length ? <div className="ai-unverified">⚠ Unverified numbers: {u.join(', ')}</div> : null; } catch { return null; } })()}</div>}
+              {(() => { try { const u = JSON.parse(briefOpen.unverified || '[]'); return u.length ? <div className="ai-unverified"><Icon name="alert" size={14} /> Unverified numbers: {u.join(', ')}</div> : null; } catch { return null; } })()}</div>}
           </div>
         )}
         {msgs.map((m, i) => {
@@ -402,7 +403,7 @@ export function AIChat() {
             <div key={i} className={`msg ${m.role}`}>
               {m.role === 'ai' ? <MarkedText text={m.text} marks={m.unverified} sources={m.marks} onSource={openSource} /> : m.text}
               {m.role === 'ai' && m.unverified?.length ? (
-                <div className="ai-unverified" role="note">⚠ These numbers were not found in tool results, knowledge or your message: {m.unverified.join(', ')}. Treat them as unverified.</div>
+                <div className="ai-unverified" role="note"><Icon name="alert" size={14} /> These numbers were not found in tool results, knowledge or your message: {m.unverified.join(', ')}. Treat them as unverified.</div>
               ) : null}
               {m.role === 'ai' && m.usage ? (
                 <div className="ai-usage" title={`${m.usage.model_calls} model call(s) · ${m.usage.providers.join(', ')}${m.usage.routes ? ` · ${routesTitle(m.usage)}` : ''}${m.usage.day_spend_usd != null ? ` · today $${m.usage.day_spend_usd.toFixed(3)}` : ''}${m.usage.month_spend_usd != null ? ` · this month $${m.usage.month_spend_usd.toFixed(2)}` : ''}`}>

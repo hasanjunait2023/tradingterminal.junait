@@ -13,7 +13,7 @@ type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
 const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 34, RIGHT_PAD = 36;
 const LUT = heatPalette();
-const C = { bg: '#0b0e14', grid: '#161d27', text: '#d7dde8', muted: '#7d8899', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
+const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
 interface View { rowH: number; center: number; follow: boolean; msPerPx: number; timeOff: number; barW: number; barOff: number }
 
@@ -425,7 +425,7 @@ function drawTpo(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m:
 
 function drawAxis(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View, nRows: number,
   rowPrice: (i: number) => number, rowY: (p: number) => number, yOf: (p: number) => number, dec: number, every: number) {
-  ctx.fillStyle = '#0e131b'; ctx.fillRect(mainW, 0, AXIS_W, mainH);
+  ctx.fillStyle = '#1a1b1e'; ctx.fillRect(mainW, 0, AXIS_W, mainH);
   ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.fillStyle = C.muted;
   const y = Math.min(mainH - 9, Math.max(9, yOf(m.last)));
   for (let i = 0; i < nRows; i++) {
@@ -440,7 +440,7 @@ function drawAxis(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m
 
 function drawDom(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: number, m: OrderFlowModel, v: View, nRows: number,
   rowPrice: (i: number) => number, rowY: (p: number) => number) {
-  ctx.fillStyle = '#0d1219'; ctx.fillRect(x0, 0, w, mainH);
+  ctx.fillStyle = '#18191c'; ctx.fillRect(x0, 0, w, mainH);
   const g = m.groupedBook();
   const colW = Math.floor(w / 3);
   let maxBook = 1, maxVol = 1;
@@ -477,13 +477,13 @@ function drawDom(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: nu
       if (text) { ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.fillText(fmtQty(r.vol), x0 + 2 * colW + 4, r.y + v.rowH / 2); }
     }
   }
-  ctx.fillStyle = '#0e131b'; ctx.fillRect(x0, 0, w, 16);
+  ctx.fillStyle = '#1a1b1e'; ctx.fillRect(x0, 0, w, 16);
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = C.muted; ctx.textAlign = 'center';
   ctx.fillText('Bids', x0 + colW / 2, 8); ctx.fillText('Asks', x0 + colW * 1.5, 8); ctx.fillText('Traded', x0 + colW * 2.5, 8);
 }
 
 function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View) {
-  ctx.fillStyle = '#0e131b'; ctx.fillRect(0, y0, mainW + AXIS_W, STATS_H);
+  ctx.fillStyle = '#1a1b1e'; ctx.fillRect(0, y0, mainW + AXIS_W, STATS_H);
   ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.textAlign = 'center';
   const n = m.bars.length, first = Math.floor(v.barOff);
   for (let k = 0; ; k++) {
@@ -502,8 +502,8 @@ function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: 
 }
 
 function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View, mode: Mode) {
-  ctx.fillStyle = '#0d1118'; ctx.fillRect(0, y0, mainW + AXIS_W, CVD_H);
-  ctx.strokeStyle = '#1f2733'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
+  ctx.fillStyle = '#18191c'; ctx.fillRect(0, y0, mainW + AXIS_W, CVD_H);
+  ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
   const pts: [number, number][] = [];
   if (mode === 'heatmap') {
     const now = m.nowMs() - v.timeOff;

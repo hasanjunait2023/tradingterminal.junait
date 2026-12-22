@@ -554,13 +554,18 @@ class QuoteRecorder:
                         self.take(ev)
                 except asyncio.TimeoutError:
                     pass
-                if time.monotonic() - last_flush >= 2.0:
-                    last_flush = time.monotonic()
-                    if self.buf:
-                        await asyncio.to_thread(self.flush)
-                if time.monotonic() - last_prune >= 6 * 3600:
-                    last_prune = time.monotonic()
-                    await asyncio.to_thread(self.store.prune)
+                except Exception as e:  # noqa: BLE001 - one bad tick event must not end recording
+                    log.warning("live quote recorder: %s", e)
+                try:  # a failed write or prune (disk full, file busy) must not end recording for good
+                    if time.monotonic() - last_flush >= 2.0:
+                        last_flush = time.monotonic()
+                        if self.buf:
+                            await asyncio.to_thread(self.flush)
+                    if time.monotonic() - last_prune >= 6 * 3600:
+                        last_prune = time.monotonic()
+                        await asyncio.to_thread(self.store.prune)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("live quote recorder: %s", e)
         finally:
             self.engine.unsubscribe_events(q)
             if self.buf:

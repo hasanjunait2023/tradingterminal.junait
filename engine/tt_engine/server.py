@@ -12,6 +12,7 @@ import contextlib
 import functools
 import math
 import json
+import logging
 import re
 import secrets as pysecrets
 import uuid
@@ -33,7 +34,8 @@ from .ai.providers import ProviderError
 from .config import RemoteConfig, RithmicConfig, Settings, save_settings
 from . import remote as rmt
 from .db import now_ms
-from .engine import Engine
+from .brokers.base import BrokerError
+from .engine import Engine, UnknownAccount
 from .trade_manager import ManageRules, OcoBody
 from .models import AccountConfig, OrderRequest, OrderSource, RiskProfile, Side
 
@@ -209,6 +211,37 @@ class ChatBody(BaseModel):
 ALLOWED_ORIGINS = ["app://local", "null", "file://", "http://localhost:5173", "http://127.0.0.1:5173"]
 
 
+class CatchAllErrors:
+    """Pure ASGI: an exception no route handled is written to engine.log (uvicorn alone prints it to
+    stderr, which the app keeps only 4 kB of) and answered as JSON 500 from inside the CORS layer, so the
+    app sees "internal error" instead of a blocked response ("Failed to fetch"). The exception text is
+    not sent (it may hold a URL with a key); engine.log has it, redacted."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def send2(msg: Any) -> None:
+            nonlocal started
+            if msg.get("type") == "http.response.start":
+                started = True
+            await send(msg)
+
+        try:
+            await self.app(scope, receive, send2)
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("tt_engine.server").exception("unhandled error in %s %s", scope.get("method"), scope.get("path"))
+            if started:
+                raise
+            resp = SafeJSONResponse(status_code=500, content={"detail": f"internal error ({type(e).__name__}); see engine.log"})
+            await resp(scope, receive, send)
+
+
 def create_app(engine: Engine, token: str, settings_file: Any = None, start_engine: bool = True) -> FastAPI:
     ui_waiters: dict[str, asyncio.Future] = {}
     agents: dict[str, Agent] = {}
@@ -228,6 +261,18 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     @app.exception_handler(RequestValidationError)
     async def _bad_request(_request: Any, exc: RequestValidationError) -> SafeJSONResponse:
         return SafeJSONResponse(status_code=422, content={"detail": finite_json(jsonable_errors(exc))})
+
+    # an unknown account or a broker refusal (unknown symbol, unsupported timeframe, terminal down) is an
+    # answer with its reason, not a bare 500 the app can only show as "HTTP 500"
+    @app.exception_handler(UnknownAccount)
+    async def _unknown_account(_request: Any, exc: UnknownAccount) -> SafeJSONResponse:
+        return SafeJSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(BrokerError)
+    async def _broker_error(_request: Any, exc: BrokerError) -> SafeJSONResponse:
+        return SafeJSONResponse(status_code=502, content={"detail": f"broker: {str(exc)[:300]}"})
+
+    app.add_middleware(CatchAllErrors)  # inside CORS, so even a 500 reaches the app with its reason
     app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS,
                        allow_methods=["*"], allow_headers=["*"])
 

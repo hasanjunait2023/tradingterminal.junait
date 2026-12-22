@@ -129,6 +129,8 @@ def main() -> None:
 
     try:
         asyncio.run(serve_all())
+    except KeyboardInterrupt:
+        pass  # Ctrl+C: uvicorn has already shut down gracefully and re-raised the signal; no traceback
     finally:
         lock.release()
 

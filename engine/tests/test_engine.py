@@ -16,6 +16,10 @@ T0 = int(time.time() * 1000)  # sim clock = now (deal-sync window and tick-age g
 
 
 def make_engine(n_accounts=1, **acct_kw):
+    # The sim clock starts when each engine is made: a time taken at import goes stale (> 30 s tick-age
+    # guard) once a long full-suite run reaches this file, and orders are then refused.
+    global T0
+    T0 = int(time.time() * 1000)
     sims = {}
 
     def factory(cfg):

@@ -10,7 +10,7 @@ import { MultiVenueModel, VENUE_COLORS, cvdSplit, cvdSummary, rowBreakdown, sumC
 const LUT = heatPalette();
 const AXIS_W = 70, RIGHT_PAD = 30;
 let CVD_H = 90; // set per frame: about a quarter of the panel, 60-110 px
-const C = { bg: '#0b0e14', grid: '#161d27', text: '#d7dde8', muted: '#7d8899', spot: '#4dd0e1', perp: '#ff9f40', last: '#3d8bfd' };
+const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', spot: '#4dd0e1', perp: '#ff9f40', last: '#3d8bfd' };
 
 function storedVenues(): string[] | null {
   const raw = localStorage.getItem('tt.mv.venues');
@@ -193,7 +193,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   }
   ctx.restore();
   // price axis
-  ctx.fillStyle = '#0e131b'; ctx.fillRect(mainW, 0, AXIS_W, mainH);
+  ctx.fillStyle = '#1a1b1e'; ctx.fillRect(mainW, 0, AXIS_W, mainH);
   ctx.fillStyle = C.muted; ctx.textAlign = 'right';
   const every = Math.max(1, Math.ceil(20 / v.rowH));
   for (let i = 0; i < nRows; i++) {
@@ -228,8 +228,8 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
 
 function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, w: number, m: MultiVenueModel, msPerPx: number,
   xOf: (t: number) => number, enabled: Set<string>) {
-  ctx.fillStyle = '#0d1118'; ctx.fillRect(0, y0, w, CVD_H);
-  ctx.strokeStyle = '#1f2733'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(w, y0 + 0.5); ctx.stroke();
+  ctx.fillStyle = '#18191c'; ctx.fillRect(0, y0, w, CVD_H);
+  ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(w, y0 + 0.5); ctx.stroke();
   const from = m.cols.length ? m.cols[m.cols.length - 1].t - mainW * msPerPx : -Infinity;
   const pts = cvdSplit(m.cvd, enabled, m.kinds(), from);
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left';
@@ -241,7 +241,7 @@ function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, w: nu
   for (const p of pts) { lo = Math.min(lo, p.spot, p.perp); hi = Math.max(hi, p.spot, p.perp); }
   if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
   const yOf = (c: number) => y0 + 8 + (1 - (c - lo) / (hi - lo)) * (CVD_H - 16);
-  ctx.strokeStyle = '#2a3442'; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(0, Math.round(yOf(0)) + 0.5); ctx.lineTo(mainW, Math.round(yOf(0)) + 0.5); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = '#33363c'; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(0, Math.round(yOf(0)) + 0.5); ctx.lineTo(mainW, Math.round(yOf(0)) + 0.5); ctx.stroke(); ctx.setLineDash([]);
   for (const [key, col] of [['spot', C.spot], ['perp', C.perp]] as const) {
     ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath();
     pts.forEach((p, i) => { const x = xOf(p.t), y = yOf(p[key]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });

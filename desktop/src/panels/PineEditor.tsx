@@ -24,7 +24,7 @@ const pine = StreamLanguage.define({
       if (KEYWORDS.has(w)) return 'keyword';
       if (TYPES.has(w)) return 'typeName';
       if (NAMESPACES.has(w) && stream.peek() === '.') return 'namespace';
-      if (stream.peek() === '(') return 'function';
+      if (stream.peek() === '(') return 'variableName.function'; // 'function' alone is a tag modifier: no colour, console warning
       return 'variableName';
     }
     if (stream.match(/^(:=|==|!=|<=|>=|=>|\?|:|[-+*/%<>=])/)) return 'operator';
@@ -35,7 +35,7 @@ const pine = StreamLanguage.define({
 });
 
 const style = HighlightStyle.define([
-  { tag: t.comment, color: '#6a7686', fontStyle: 'italic' },
+  { tag: t.comment, color: '#7f838c' },
   { tag: t.meta, color: '#c792ea' },
   { tag: t.string, color: '#c3e88d' },
   { tag: t.number, color: '#f78c6c' },
@@ -47,7 +47,7 @@ const style = HighlightStyle.define([
 ]);
 
 const lightStyle = HighlightStyle.define([
-  { tag: t.comment, color: '#6a737d', fontStyle: 'italic' },
+  { tag: t.comment, color: '#6a6f7a' },
   { tag: t.meta, color: '#8250df' },
   { tag: t.string, color: '#0a7d32' },
   { tag: t.number, color: '#b35900' },
@@ -62,9 +62,9 @@ const lightTheme = EditorView.theme({
   '&': { height: '100%', background: '#ffffff', color: '#1f2328', fontSize: '13px' },
   '.cm-content': { fontFamily: 'JetBrains Mono, Consolas, monospace', caretColor: '#1f2328' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#1f2328' },
-  '.cm-gutters': { background: '#f6f8fa', color: '#8c959f', border: 'none', borderRight: '1px solid #e0e4ea' },
-  '.cm-activeLine': { background: '#f2f5fa' },
-  '.cm-activeLineGutter': { background: '#eaeef2' },
+  '.cm-gutters': { background: '#ffffff', color: '#8c909a', border: 'none', borderRight: '1px solid #e1e3e8' },
+  '.cm-activeLine': { background: '#f5f6f8' },
+  '.cm-activeLineGutter': { background: '#eceef1' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { background: '#b6d4fe !important' },
   '.cm-matchingBracket': { background: '#d8e6ff', outline: '1px solid #9db8e8' },
 }, { dark: false });
@@ -74,10 +74,10 @@ const appTheme = (): 'dark' | 'light' => (document.documentElement.dataset.theme
 const themeExt = (th: 'dark' | 'light') => (th === 'light' ? [lightTheme, syntaxHighlighting(lightStyle)] : [theme, syntaxHighlighting(style)]);
 
 const theme = EditorView.theme({
-  '&': { height: '100%', background: '#0e131a', color: '#d7dde8', fontSize: '13px' },
+  '&': { height: '100%', background: '#151619', color: '#e3e5e9', fontSize: '13px' },
   '.cm-content': { fontFamily: 'JetBrains Mono, Consolas, monospace', caretColor: '#fff' },
-  '.cm-gutters': { background: '#0e131a', color: '#4b5565', border: 'none' },
-  '.cm-activeLine': { background: '#141b25' },
+  '.cm-gutters': { background: '#151619', color: '#5c6068', border: 'none' },
+  '.cm-activeLine': { background: '#1c1d21' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { background: '#264f78 !important' },
 }, { dark: true });
 

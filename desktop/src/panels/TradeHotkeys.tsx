@@ -17,6 +17,7 @@ import { getOneClick, useOneClick } from './OneClick';
 import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, comboOf, hotkeyBlocked, isTypingTarget, nothingToDo, parseBindings, reversePlan, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
 import { isRealMoney, realMoneyConfirmed, realMoneyWord } from './tradeRules';
 import './hotkeys.css';
+import { Icon } from './Icon';
 
 const BIND_KEY = 'tt.hotkeys.bindings';
 const OFF_KEY = 'tt.hotkeys.armed-off'; // a "disarmed at" stamp that reaches every window; never an "on"
@@ -172,7 +173,7 @@ export function TradeHotkeysHost() {
   const names = armed.map((x) => `${accounts[x]?.name ?? x} (${(accounts[x]?.kind ?? '?').toUpperCase()})`).join(', ');
   return (
     <div className={`hotkeys-armed ${armed.some((x) => isRealMoney(accounts[x]?.kind)) ? 'real' : ''}`} role="status" aria-live="polite" title={`Armed on: ${names}`}>
-      <b>⌨ Hotkeys armed</b> <span>{here ? names : `on ${names}, not on this account`}</span>
+      <Icon name="keyboard" /><b>Hotkeys armed</b> <span>{here ? names : `on ${names}, not on this account`}</span>
       <button onClick={() => disarmAllHotkeys()}>Disarm</button>
     </div>
   );

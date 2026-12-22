@@ -1,11 +1,12 @@
 // Adds every tt.* native indicator to the live chart and checks it mounts, computes and logs no errors.
 import { chromium } from 'playwright';
+const TT_PORT = process.env.TT_PORT || process.env.PORT || '8765'; // engine port (8765 = his dev engine)
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1600, height: 950 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' || (m.type() === 'warning' && m.text().includes('[tt.'))) errors.push(m.type() + ': ' + m.text()); });
-await page.goto('http://localhost:5173/?port=8765&token=dev', { waitUntil: 'domcontentloaded' });
+await page.goto(`http://localhost:5173/?port=${TT_PORT}&token=dev`, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.__ttWorkspace?.chart, null, { timeout: 30000 });
 await page.waitForTimeout(3000);
 const res = await page.evaluate(async () => {

@@ -320,7 +320,12 @@ class ForwardRunner:
 
     async def loop(self) -> None:
         while True:
-            for r in self.store.query("SELECT id FROM forward_tests WHERE status='running'"):
+            try:
+                running = self.store.query("SELECT id FROM forward_tests WHERE status='running'")
+            except Exception as e:  # noqa: BLE001 - a busy database must not end the loop for good
+                log.warning("forward tests: could not read the running tests: %s", e)
+                running = []
+            for r in running:
                 try:
                     await self.step(r["id"])
                 except Exception as e:  # noqa: BLE001 - a broker hiccup: keep running, show the error

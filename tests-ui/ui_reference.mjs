@@ -2,6 +2,7 @@
 // units and one-click, positions tabs + bulk close menu, status bar, bell, theme, shortcuts,
 // every Pine template compiling, and the trader indicators (MTF panel, FX strength, ATR trail).
 import { chromium } from 'playwright';
+const TT_PORT = process.env.TT_PORT || process.env.PORT || '8765'; // engine port (8765 = his dev engine)
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1700, height: 1000 } });
 const errors = [];
@@ -13,7 +14,7 @@ const shot = (n) => page.screenshot({ path: `/tmp/ref-${n}.png` });
 
 console.error('step1');
 // 1) Technicals workspace: gauges, timeframe ratings, tables, pivots, calculator
-await page.goto('http://localhost:5173/?port=8765&token=dev&workspace=tech', { waitUntil: 'domcontentloaded' });
+await page.goto(`http://localhost:5173/?port=${TT_PORT}&token=dev&workspace=tech`, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.__ttWorkspace?.chart, null, { timeout: 30000 });
 await page.waitForSelector('.gauge-label', { timeout: 30000 });
 await page.waitForTimeout(2500);
@@ -36,7 +37,7 @@ out.ticketFromPlan = await page.$eval('.ticket', (e) => ({ sl: e.querySelector('
 
 console.error('step2', JSON.stringify(out.ticketFromPlan));
 // 2) chart workspace: SL in pips, one-click strip, positions tabs + bulk menu, status bar, bell, theme, shortcuts
-await page.goto('http://localhost:5173/?port=8765&token=dev&workspace=chart', { waitUntil: 'domcontentloaded' });
+await page.goto(`http://localhost:5173/?port=${TT_PORT}&token=dev&workspace=chart`, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.__ttWorkspace?.chart, null, { timeout: 30000 });
 await page.waitForTimeout(2500);
 await page.click('.dv-tab:has-text("Order")');

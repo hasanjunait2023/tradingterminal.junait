@@ -5,6 +5,7 @@ import { toast } from '../lib/store';
 import { ROUTE_HELP, ROUTE_IDS, SAME_AS_CHAT, resolvedLine, routeErrors, routesDirty, routesFormFrom, routesPayload, spendLine,
   type RouteId, type RoutesForm } from './aiRoutes.ts';
 import './ai.css';
+import { Icon } from './Icon';
 
 // AI settings: everything the assistant knows and keeps is visible and editable here: the knowledge base,
 // skills (with version history), long-term memory, the analysis track record, custom instructions and evals.
@@ -190,7 +191,7 @@ function KnowledgeTab() {
             return (
               <li key={id} className={doc.id === id ? 'on' : ''}>
                 <button type="button" className="ais-item" onClick={() => open(id)}>
-                  <span className="ais-item-title">{d.pinned ? '📌 ' : ''}{d.title}</span>
+                  <span className="ais-item-title">{d.pinned ? <><Icon name="pin" size={14} /> </> : ''}{d.title}</span>
                   <span className="ais-item-meta"><span className={`ais-chip k-${d.kind}`}>{d.kind}</span>{d.source && d.source !== 'user' ? <span className="muted">{d.source === 'builtin' ? 'built-in' : d.source === 'ai' ? 'by AI' : d.source}</span> : null}</span>
                   <span className="ais-item-snip muted">{d.snippet ?? d.preview}</span>
                 </button>
@@ -390,7 +391,7 @@ function MemoryTab() {
         <table className="ais-table"><thead><tr><th>Kind</th><th>Memory</th><th>Symbol</th><th>From</th><th>Saved</th><th /></tr></thead><tbody>
           {items.map((m) => (
             <tr key={m.id} className={m.expired ? 'expired' : ''}>
-              <td><span className={`ais-chip m-${m.kind}`}>{m.kind}</span>{m.pinned && <span title="pinned" aria-label="pinned"> 📌</span>}</td>
+              <td><span className={`ais-chip m-${m.kind}`}>{m.kind}</span>{m.pinned && <span title="pinned" aria-label="pinned" className="muted"> <Icon name="pin" size={14} /></span>}</td>
               <td className="ais-wrap">{editing === m.id
                 ? <input autoFocus value={editText} aria-label="Edit memory text" onChange={(e) => setEditText(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') { patch(m.id, { text: editText }); setEditing(null); } if (e.key === 'Escape') setEditing(null); }} />
@@ -542,6 +543,7 @@ function InstructionsTab({ providers }: { providers: any[] }) {
   const [v, setV] = useState({ text: '', default_provider: '', analysis_provider: '' });
   const [saved, setSaved] = useState<any>(null);
   const [preview, setPreview] = useState<any>(null);
+  // the fields stay disabled until this answer is in, so it can never overwrite text typed meanwhile
   useEffect(() => { api('/ai/instructions').then((r) => { setV(r); setSaved(r); }).catch(err); }, []);
   async function save() {
     try { const r = await api('/ai/instructions', { method: 'PUT', json: v }); setSaved(r); setV(r); toast('Instructions saved; new chats use them', 'good'); }
@@ -554,17 +556,17 @@ function InstructionsTab({ providers }: { providers: any[] }) {
   return (
     <div className="ais-col ais-instr-scroll">
       <label className="ais-instr">Custom instructions (added to every chat; they can't override the safety rules)
-        <textarea rows={7} value={v.text} maxLength={8000} onChange={(e) => setV({ ...v, text: e.target.value })}
+        <textarea rows={7} value={v.text} maxLength={8000} disabled={!saved} onChange={(e) => setV({ ...v, text: e.target.value })}
           placeholder="e.g. Keep answers under 8 lines. Always give the H4 bias first. My watchlist is XAUUSD, EURUSD, GBPUSD." />
       </label>
       <div className="ais-row">
         <label>Default provider for new chats
-          <select value={v.default_provider} onChange={(e) => setV({ ...v, default_provider: e.target.value })}>
+          <select value={v.default_provider} disabled={!saved} onChange={(e) => setV({ ...v, default_provider: e.target.value })}>
             <option value="">(from settings.json)</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}</option>)}
           </select>
         </label>
         <label>Provider for market analysis (Auto routing, deep analysis)
-          <select value={v.analysis_provider} onChange={(e) => setV({ ...v, analysis_provider: e.target.value })}>
+          <select value={v.analysis_provider} disabled={!saved} onChange={(e) => setV({ ...v, analysis_provider: e.target.value })}>
             <option value="">(same as default)</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}</option>)}
           </select>
         </label>
@@ -755,7 +757,7 @@ function BriefBox({ providers }: { providers: any[] }) {
   return (
     <section className="ais-box" aria-label="Morning brief">
       <h4>Morning brief</h4>
-      <div className="muted ais-note">Runs on this PC at the time below (the PC's local time) with read-only tools: calendar, news fields, levels and your risk room for the watchlist. It never proposes trades or creates alerts, memories or notes. It goes to the 🔔 in the AI chat, and to Telegram when account notifications have a Telegram chat id. Budget caps apply.</div>
+      <div className="muted ais-note">Runs on this PC at the time below (the PC's local time) with read-only tools: calendar, news fields, levels and your risk room for the watchlist. It never proposes trades or creates alerts, memories or notes. It goes to the briefs bell in the AI chat, and to Telegram when account notifications have a Telegram chat id. Budget caps apply.</div>
       <div className="ais-row">
         <label className="ais-inline"><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /> On</label>
         <label>Time (HH:MM)<input aria-label="Brief time" value={form.time} aria-invalid={!timeOk} onChange={(e) => setForm({ ...form, time: e.target.value })} /></label>

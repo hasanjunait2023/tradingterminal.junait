@@ -16,8 +16,10 @@ reviews, and the exposure file the update script reads.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import base64
 import logging
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -133,7 +135,20 @@ def watch_exposure(engine: Any, base: Optional[Path]) -> None:
 def register(app: FastAPI, engine: Any, deps: list[Any]) -> None:
     store = engine.store
     file_db = store.path != ":memory:"
-    root = media.media_root(store, None if file_db else Path(tempfile.mkdtemp(prefix="tt-media-")))
+    root_box: list[Path] = []
+
+    def root() -> Path:
+        """<data folder>/journal_media; an in-memory store (tests) gets a temp folder, made only on first
+        use and removed at exit (making one per app left thousands behind)."""
+        if not root_box:
+            if file_db:
+                root_box.append(media.media_root(store))
+            else:
+                tmp = Path(tempfile.mkdtemp(prefix="tt-media-"))
+                atexit.register(shutil.rmtree, tmp, True)
+                root_box.append(tmp)
+        return root_box[0]
+
     missed.ensure(store)
     review.ensure(store)
     watch_exposure(engine, Path(store.path).parent if file_db else None)
@@ -144,7 +159,7 @@ def register(app: FastAPI, engine: Any, deps: list[Any]) -> None:
             return
         state["pruned_ms"] = now_ms()
         try:
-            await asyncio.to_thread(media.prune, store, root)
+            await asyncio.to_thread(media.prune, store, root())
         except Exception as e:  # noqa: BLE001
             log.info("screenshot prune skipped: %s", e)
 
@@ -152,7 +167,7 @@ def register(app: FastAPI, engine: Any, deps: list[Any]) -> None:
     @app.post("/journal/media/{account_id}/{position_id}", dependencies=deps)
     async def add_shot(account_id: str, position_id: int, body: ShotBody):
         try:
-            item = await asyncio.to_thread(media.add, store, root, account_id, position_id, body.kind, body.image_b64,
+            item = await asyncio.to_thread(media.add, store, root(), account_id, position_id, body.kind, body.image_b64,
                                            body.symbol, body.timeframe, body.note, body.skipped_reason)
         except media.MediaError as e:
             raise HTTPException(400, str(e)) from e
@@ -166,14 +181,14 @@ def register(app: FastAPI, engine: Any, deps: list[Any]) -> None:
 
     @app.delete("/journal/media/{account_id}/{position_id}/{media_id}", dependencies=deps)
     async def del_shot(account_id: str, position_id: int, media_id: str):
-        if not await asyncio.to_thread(media.remove, store, root, account_id, position_id, media_id):
+        if not await asyncio.to_thread(media.remove, store, root(), account_id, position_id, media_id):
             raise HTTPException(404, "no such screenshot on this trade")
         return {"ok": True}
 
     @app.get("/journal/media-file/{media_id}", dependencies=deps)
     async def shot_file(media_id: str, format: Literal["raw", "dataurl"] = "raw"):
         try:
-            p = media.file_path(root, media_id)
+            p = media.file_path(root(), media_id)
         except media.MediaError as e:
             raise HTTPException(400, str(e)) from e
         if not p.exists():
@@ -189,14 +204,14 @@ def register(app: FastAPI, engine: Any, deps: list[Any]) -> None:
 
     @app.get("/journal/media-usage", dependencies=deps)
     async def shot_usage():
-        return {**await asyncio.to_thread(media.usage, root), **media.limits(store),
+        return {**await asyncio.to_thread(media.usage, root()), **media.limits(store),
                 "max_image_mb": media.MAX_IMAGE_BYTES // (1024 * 1024)}
 
     @app.put("/journal/media-limits", dependencies=deps)
     async def shot_limits(body: LimitsBody):
         lim = media.set_limits(store, body.max_total_mb, body.keep_days)
         state["pruned_ms"] = 0
-        pr = await asyncio.to_thread(media.prune, store, root)
+        pr = await asyncio.to_thread(media.prune, store, root())
         return {**lim, "pruned": pr}
 
     # ----- tilt -------------------------------------------------------------------------------

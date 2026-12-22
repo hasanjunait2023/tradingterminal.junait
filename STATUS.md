@@ -2,6 +2,20 @@
 
 Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 381 of 404 present, 13 partial, 4 still to build, 6 not possible free).
 
+## 2026-12-22 afternoon: bug hunt and UI unslop
+
+Bug hunt (root cause first, a failing test before each fix; tests in `engine/tests/test_bughunt.py`, `desktop/test/apiErrors.test.ts`, `tests-ui/ui_ai_instructions_race.mjs`):
+- The engine's poll loop could stop for good after one error (account refresh, equity guard, trade manager); now each pass is guarded and logged. Same for forward tests, the quote recorder and the order-flow pumps (one bad stream no longer freezes the others).
+- Unknown account or a broker refusal gave a bare 500 the app showed as "Failed to fetch"; now 404/502 with a reason, and unexpected errors are written to engine.log as JSON 500 without the exception text.
+- The app showed a JSON parse error in place of the real error; AI settings > Instructions could lose typed text when the saved values loaded late; Pine editor function colouring and its console warning; a temp folder per in-memory app; Ctrl+C printed a traceback.
+- Flaky tests fixed at the root (sim clock at import in `test_engine.py`, fixed sleeps in `test_orderflow_extras.py`); browser tests read the engine port from env; `ui_seconds` now really checks bars.
+- Toasts no longer block clicks under them; all 9 phone tabs fit at 390 px; the Vela credit no longer covers Vela's phone toolbar.
+- Not fixed (low): Settings risk form resets unsaved edits when an account connects or disconnects; huge integer query values give a JSON 500 not 400; Electron stops the engine with kill() (WAL keeps the data safe).
+
+UI unslop (method from the unslop skill by Damir Sokolovsky, github.com/heydamir/unslop, CC BY 4.0; text only, none of its scripts run): one graphite token set for dark and light matched to the Vela chart, one accent, red/green only for P/L and direction, amber for prop and warnings, line icons (Lucide, ISC) in place of emoji, sentence-case labels, tabular figures, one radius scale, no gradients or glows. Rules in `docs/DESIGN.md`; screenshots in `docs/screens/before/` and `docs/screens/after/` (40 each, dark and light, desktop and phone).
+
+Tests after this round: engine 606 passed; desktop unit 113 passed; all 21 browser scripts pass on fresh engines with no page or console errors.
+
 ## 2026-12-22: trade side, hotkeys, research, order flow, AI, journal and updates
 Six build agents in parallel. All of it is tested here on the simulator, fake brokers and mocked feeds; the live
 checks are VERIFY-ON-PC 27-38.

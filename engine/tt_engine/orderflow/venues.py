@@ -451,7 +451,10 @@ class MultiVenueService:
                 if time.monotonic() - ms.seen > self.IDLE_S:
                     self.close(ms.key)
                     continue
-                ev = ms.sample(self.now())
-                if ev:
-                    self.emit({"type": "ofmv", "key": ms.key, **ev})
+                try:
+                    ev = ms.sample(self.now())
+                    if ev:
+                        self.emit({"type": "ofmv", "key": ms.key, **ev})
+                except Exception:  # noqa: BLE001 - one bad stream must not freeze the others
+                    log.exception("multi-venue push for %s failed", ms.key)
         self._pump = None

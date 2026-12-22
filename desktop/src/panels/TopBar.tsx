@@ -5,6 +5,7 @@ import { AppMenu, Bell } from './AppChrome';
 import { setState, toast, useApp, type AccountView } from '../lib/store';
 import { fmtMoney, guardMeters } from './manageRules';
 import { newsLockChip } from './newsLockRules';
+import { Icon } from './Icon';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -76,16 +77,16 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
       <select className="acct-select" value={activeId} style={{ borderColor: a?.color }}
         onChange={(e) => setState({ activeAccount: e.target.value })}>
         {Object.values(accounts).map((x) => (
-          <option key={x.id} value={x.id}>{x.name} · {x.kind.toUpperCase()}{x.status !== 'connected' ? ' (offline)' : ''}</option>
+          <option key={x.id} value={x.id}>{x.name} · {x.kind}{x.status !== 'connected' ? ' (offline)' : ''}</option>
         ))}
       </select>
       {a && a.equity != null && (
         <>
-          <div className="kv"><span>Equity</span><b>{a.equity.toFixed(2)} {a.currency}</b></div>
+          <div className="kv"><span>Equity</span><b>{a.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {a.currency}</b></div>
           <div className="kv"><span>Today</span><b className={(a.pnl_today ?? 0) >= 0 ? 'good' : 'bad'}>{(a.pnl_today ?? 0).toFixed(2)}</b></div>
           <GuardBar a={a} />
           <div className="kv" title="order round trip, median / 95th percentile"><span>Latency</span><b>{a.latency_ms_p50 ?? '–'} / {a.latency_ms_p95 ?? '–'} ms</b></div>
-          {(a.locked || a.kill_switch) && <div className="locked" role="status" title={a.kill_switch ? 'Kill switch is on: new orders are blocked' : `Locked: ${a.lock_reason}. New orders are blocked until it clears.`}>⛔ {a.kill_switch ? 'Kill switch' : a.lock_reason}</div>}
+          {(a.locked || a.kill_switch) && <div className="locked" role="status" title={a.kill_switch ? 'Kill switch is on: new orders are blocked' : `Locked: ${a.lock_reason}. New orders are blocked until it clears.`}><Icon name="stop" />{a.kill_switch ? 'Kill switch' : a.lock_reason}</div>}
         </>
       )}
       <div className="spacer" />
@@ -94,9 +95,9 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
           <button key={w} className={workspace === w ? 'on' : ''} onClick={() => onWorkspace(w)}>{label}</button>
         ))}
       </nav>
-      {window.tt && <button onClick={() => window.tt!.newWindow({ workspace })} title="Open another window (drag it to another monitor)">⧉</button>}
+      {window.tt && <button onClick={() => window.tt!.newWindow({ workspace })} title="Open another window (drag it to another monitor)" aria-label="New window"><Icon name="window" /></button>}
       <Bell />
-      <button onClick={() => setSettings(true)} title="Accounts and AI keys">⚙</button>
+      <button onClick={() => setSettings(true)} title="Accounts and AI keys" aria-label="Settings"><Icon name="settings" /></button>
       <AppMenu onShortcuts={onShortcuts} />
       <button className={`kill ${a?.kill_switch ? 'on' : ''}`} onClick={kill}>{a?.kill_switch ? 'Kill ON' : 'Kill'}</button>
       {settings && <Settings onClose={() => setSettings(false)} />}

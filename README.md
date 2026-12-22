@@ -308,3 +308,8 @@ trading. `doctor` fails if an MCP server is listening and reminds you until you 
 `.github/workflows/ci.yml` runs on every push and pull request, on Windows and Linux: engine tests, desktop type
 check, unit tests, production build, plus `pip-audit` and `npm audit` as reports. To block merges that fail it, turn
 on branch protection for `main` in GitHub (Settings > Branches > require the `test` checks).
+
+## Design and credits
+Colours, spacing and type come from one token set at the top of `desktop/src/styles.css`; the rules are in
+`docs/DESIGN.md`. The interface clean-up followed the unslop method by Damir Sokolovsky (@heydamir,
+github.com/heydamir/unslop, CC BY 4.0). Icons use Lucide paths (ISC). Charts are Vela by LuxAlgo.
