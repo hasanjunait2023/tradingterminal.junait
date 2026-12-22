@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { api, isRemote, onEvent, type EngineEvent } from './api';
 import { noticeDedupeKey, notifyTone, riskEventPairsWith, riskEventText, riskEventTone, type GuardLevel } from '../panels/manageRules';
 import type { NewsLockView } from '../panels/newsLock';
+import { dismissToast as dropToast, isCriticalRiskAction, pushToast, type ToastItem } from '../panels/toastRules';
 
 export interface AccountView {
   id: string; name: string; color: string; kind: 'live' | 'demo' | 'prop'; platform: string; broker: string;
@@ -34,7 +35,7 @@ export interface AppState {
   activeTimeframe: string;
   quotes: Record<string, Quote>; // key account|symbol
   proposals: any[];
-  toasts: { id: number; text: string; tone: 'info' | 'good' | 'bad' }[];
+  toasts: ToastItem[];
   /** remote sign-ins waiting for approval on this PC */
   remotePending: { id: string; name: string; ip: string; at: number }[];
   /** event log behind the bell: fills, closes, risk events, alerts (newest first, kept on this PC) */
@@ -136,11 +137,13 @@ export function setState(patch: Partial<AppState>) {
 export function useApp<T>(sel: (s: AppState) => T): T {
   return useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb); }, () => sel(state));
 }
-export function toast(text: string, tone: 'info' | 'good' | 'bad' = 'info') {
+/** Routine toasts fade in 6 s; critical ones stay pinned until dismissed (toastRules). */
+export function toast(text: string, tone: 'info' | 'good' | 'bad' = 'info', critical = false) {
   const id = ++toastSeq;
-  setState({ toasts: [...state.toasts, { id, text, tone }].slice(-5) });
-  setTimeout(() => setState({ toasts: state.toasts.filter((t) => t.id !== id) }), 6000);
+  setState({ toasts: pushToast(state.toasts, { id, text, tone, critical }) });
+  if (!critical) setTimeout(() => setState({ toasts: dropToast(state.toasts, id) }), 6000);
 }
+export function dismissToast(id: number) { setState({ toasts: dropToast(state.toasts, id) }); }
 
 onEvent((e: EngineEvent) => {
   switch (e.type) {
@@ -155,7 +158,7 @@ onEvent((e: EngineEvent) => {
       const text = `${acc ? `${accName(acc)}: ` : ''}${e.message}`;
       if (seenRecently(noticeDedupeKey(acc, e.message))) break;
       const tone = notifyTone(e.severity);
-      toast(e.message, tone);
+      toast(e.message, tone, e.severity === 'critical');
       notify(e.kind === 'manage' ? 'info' : 'risk', text, tone);
       if (e.severity === 'critical' && sounds.alerts) beep();
       break;
@@ -165,7 +168,7 @@ onEvent((e: EngineEvent) => {
       const acc = e.account_id || '';
       if (seenRecently(noticeDedupeKey(acc, e.text))) break;
       const tone: Notice['tone'] = e.tone === 'bad' ? 'bad' : e.tone === 'good' ? 'good' : 'info';
-      toast(`${e.title ? `${e.title}: ` : ''}${e.text}`, tone);
+      toast(`${e.title ? `${e.title}: ` : ''}${e.text}`, tone, e.kind === 'risk' && tone === 'bad');
       notify(e.kind === 'risk' ? 'risk' : 'system', `${acc ? `${accName(acc)}: ` : ''}${e.text}`, tone);
       break;
     }
@@ -180,7 +183,9 @@ onEvent((e: EngineEvent) => {
     case 'remote_device_removed':
       setState({ remotePending: state.remotePending.filter((x) => x.id !== e.id) });
       break;
-    case 'engine_disconnected': setState({ connected: false }); break;
+    case 'engine_disconnected':
+      if (state.connected) toast('Engine disconnected — prices and guards are not updating', 'bad', true);
+      setState({ connected: false }); break;
     case 'account': {
       const a: AccountView = e.account;
       const patch: Partial<AppState> = {
@@ -214,7 +219,7 @@ onEvent((e: EngineEvent) => {
       if (e.action === 'alert' && String(e.rule).startsWith('position without stop loss')) break;
       const show = () => {
         if (e.action === 'blocked') toast(`Blocked: ${e.rule}`, 'bad');
-        else toast(riskEventText(e.rule, e.action), riskEventTone(e.action));
+        else toast(riskEventText(e.rule, e.action), riskEventTone(e.action), isCriticalRiskAction(e.action));
         notify('risk', `${accName(e.account_id)}: ${riskEventText(e.rule, e.action)}`, riskEventTone(e.action));
       };
       const pairKind = riskEventPairsWith(e.action);

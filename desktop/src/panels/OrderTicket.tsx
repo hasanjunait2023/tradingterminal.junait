@@ -5,6 +5,8 @@ import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
 import { entryMovedMeaningfully, levelsInputKey, levelsNeedEntry } from './tradeRules';
+import { QuoteAgeChip, useNow } from './QuoteAgeChip';
+import { pricesStale, quoteFreshness } from './quoteAge';
 
 type Side = 'buy' | 'sell';
 type OType = 'market' | 'limit' | 'stop';
@@ -182,11 +184,13 @@ export function OrderTicket() {
   };
   const lotStep = inst?.instrument.lot_step ?? 0.01;
   const spread = quote ? quote.ask - quote.bid : null;
+  const stalePrices = pricesStale(quoteFreshness(quote?.time_ms, useNow()));
   return (
     <div className={frame}>
       <div className="ticket-head">
         <span className="sym">{symbol}</span>
         <span className="acct" style={{ color: account?.color }}>{account?.name ?? 'no account'} · {account?.kind}</span>
+        <QuoteAgeChip timeMs={quote?.time_ms} symbol={symbol} />
       </div>
       <div className="seg small">
         <button className={mode === 'regular' ? 'on' : ''} onClick={() => setMode('regular')}>Regular form</button>
@@ -194,9 +198,9 @@ export function OrderTicket() {
         <button className={mode === 'hotkeys' ? 'on' : ''} onClick={() => setMode('hotkeys')}>Hotkeys</button>
       </div>
       <div className="quotes">
-        <button className={`q sell ${side === 'sell' ? 'on' : ''}`} onClick={() => setSide('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
+        <button className={`q sell ${side === 'sell' ? 'on' : ''}${stalePrices ? ' stale' : ''}`} onClick={() => setSide('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
         <span className="spread" title="spread">{spread != null ? `${spread.toFixed(digits)}${inst ? ` · ${(spread / inst.pip_size).toFixed(1)} pips` : ''}` : ''}</span>
-        <button className={`q buy ${side === 'buy' ? 'on' : ''}`} onClick={() => setSide('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
+        <button className={`q buy ${side === 'buy' ? 'on' : ''}${stalePrices ? ' stale' : ''}`} onClick={() => setSide('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
       </div>
       {mode === 'hotkeys' ? <HotkeySettings /> : mode === 'oneclick' ? <OneClickSettings /> : (
         <>

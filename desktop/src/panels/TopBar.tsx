@@ -1,11 +1,12 @@
-import { useState } from 'react';
-import { api } from '../lib/api';
+import { useEffect, useState } from 'react';
+import { api, onEvent } from '../lib/api';
 import { Settings } from './Settings';
 import { AppMenu, Bell } from './AppChrome';
 import { setState, toast, useApp, type AccountView } from '../lib/store';
 import { fmtMoney, guardMeters } from './manageRules';
 import { newsLockChip } from './newsLock';
 import { Icon } from './Icon';
+import { copierChip } from './copierRules';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -52,6 +53,24 @@ function GuardBar({ a }: { a: AccountView }) {
   );
 }
 
+/** Copier state at a glance in every workspace (UX-20): chip only while copying or errored. */
+function CopierChip() {
+  const accounts = useApp((s) => s.accounts);
+  const [chip, setChip] = useState<ReturnType<typeof copierChip>>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => api('/copier').then((d) => { if (alive) setChip(copierChip(d.status, d.config, Object.values(accounts))); }).catch(() => {});
+    load();
+    const id = setInterval(load, 10_000);
+    const off = onEvent((e) => { if (e.type === 'copier') load(); });
+    return () => { alive = false; clearInterval(id); off(); };
+    // accounts only label the chip; re-polling on every account tick would churn the API
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!chip) return null;
+  return <span className={`chip ${chip.tone}`} role="status" title={chip.title}>{chip.text}</span>;
+}
+
 const WORKSPACES: [string, string][] = [['chart', 'Chart'], ['market', 'Market'], ['quant', 'Quant'], ['flow', 'Order flow'], ['tech', 'Technicals']];
 
 export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: string; onWorkspace: (w: string) => void; onShortcuts: () => void }) {
@@ -89,6 +108,7 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
           {(a.locked || a.kill_switch) && <div className="locked" role="status" title={a.kill_switch ? 'Kill switch is on: new orders are blocked' : `Locked: ${a.lock_reason}. New orders are blocked until it clears.`}><Icon name="stop" />{a.kill_switch ? 'Kill switch' : a.lock_reason}</div>}
         </>
       )}
+      <CopierChip />
       <div className="spacer" />
       <nav className="ws-switch">
         {WORKSPACES.map(([w, label]) => (
