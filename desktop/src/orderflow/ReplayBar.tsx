@@ -123,7 +123,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
     );
   }
 
-  const recordable = source !== 'replay';
+  const recordable = source !== 'replay' && !!source && !!symbol;
   return (
     <div className="of-replay">
       {recordable ? (
@@ -161,7 +161,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
               <option value="binance-futures">USD-M futures</option><option value="binance-spot">Spot</option></select></label>
             <label className="inline">From <input type="datetime-local" value={bfFrom} onChange={(e) => setBfFrom(e.target.value)} /></label>
             <label className="inline">To <input type="datetime-local" value={bfTo} onChange={(e) => setBfTo(e.target.value)} /></label>
-            <div className="rp-bf-actions"><span className="muted">{symbol}</span><button className="primary" onClick={startBackfill} disabled={!!running}>Start</button></div>
+            <div className="rp-bf-actions"><span className="muted">{symbol}</span><button className="primary" onClick={startBackfill} disabled={!!running || !symbol}>Start</button></div>
           </div>
         ) : null}
       </div>

@@ -3,8 +3,10 @@
 // all of them streaming while this panel is open (a keepalive every 15 s).
 import { useEffect, useRef, useState } from 'react';
 import { api, onEvent } from '../lib/api';
-import { toast } from '../lib/store';
+import { toast, useApp } from '../lib/store';
+import { bannerText, loadMappings, resolveVenueFollow } from './symbolMap';
 import { decimalsFor, fmtQty, heatPalette, percentile } from './model';
+import './orderflow-extra.css';
 import { MultiVenueModel, VENUE_COLORS, cvdSplit, cvdSummary, rowBreakdown, sumColumn } from './venues';
 
 const LUT = heatPalette();
@@ -21,6 +23,11 @@ function storedVenues(): string[] | null {
 
 export function MultiVenuePanel() {
   const [symbol, setSymbol] = useState(() => localStorage.getItem('tt.mv.sym') || 'BTCUSDT');
+  // UX-04: follow the chart symbol by default; futures proxies (GC) explain themselves here.
+  const [follow, setFollow] = useState(() => localStorage.getItem('tt.mv.follow') !== '0');
+  const chartSymbol = useApp((st) => st.activeSymbol);
+  const resolution = resolveVenueFollow(chartSymbol, loadMappings(localStorage.getItem('tt.of.map')));
+  const effSymbol = follow ? (resolution.kind === 'mapped' ? resolution.mapping.symbol : '') : symbol;
   const [symInput, setSymInput] = useState(symbol);
   const [all, setAll] = useState<{ id: string; label: string; kind: string }[]>([]);
   const [hidden, setHidden] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem('tt.mv.hidden') || '[]')));
@@ -34,15 +41,17 @@ export function MultiVenuePanel() {
   hiddenRef.current = hidden; view.current.dirty = true;
 
   useEffect(() => { localStorage.setItem('tt.mv.sym', symbol); }, [symbol]);
+  useEffect(() => { localStorage.setItem('tt.mv.follow', follow ? '1' : '0'); }, [follow]);
   useEffect(() => { localStorage.setItem('tt.mv.hidden', JSON.stringify([...hidden])); }, [hidden]);
   useEffect(() => { api('/orderflow/venues').then((r) => setAll(r.venues)).catch(() => {}); }, []);
   useEffect(() => { const id = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(id); }, []); // header figures
 
   useEffect(() => {
     let cancelled = false, key = '';
+    if (!effSymbol) { model.current = new MultiVenueModel(); view.current.dirty = true; setStatus('unmapped'); return; } // following a symbol these venues cannot stream
     setStatus('connecting');
     const venues = storedVenues() || undefined;
-    api('/orderflow/venues/open', { json: { symbol, venues, rows: 160 } })
+    api('/orderflow/venues/open', { json: { symbol: effSymbol, venues, rows: 160 } })
       .then((st) => { if (cancelled) return; model.current.load(st); key = st.key; view.current.center = NaN; setStatus('live'); setTick((x) => x + 1); })
       .catch((e) => { if (!cancelled) { setStatus('error'); toast(`Multi-venue: ${(e as Error).message}`, 'bad'); } });
     const off = onEvent((e) => {
@@ -50,12 +59,12 @@ export function MultiVenuePanel() {
         view.current.dirty = true;
         if (e.venues) setTick((x) => x + 1);
       } else if (e.type === 'engine_connected' && key) {
-        api('/orderflow/venues/open', { json: { symbol, venues, rows: 160 } }).then((st) => model.current.load(st)).catch(() => {});
+        api('/orderflow/venues/open', { json: { symbol: effSymbol, venues, rows: 160 } }).then((st) => model.current.load(st)).catch(() => {});
       }
     });
     const ka = setInterval(() => { if (key) api('/orderflow/venues/keepalive', { json: { key } }).catch(() => {}); }, 15000);
     return () => { cancelled = true; off(); clearInterval(ka); };
-  }, [symbol]);
+  }, [effSymbol]);
 
   useEffect(() => {
     const cv = canvas.current!, hostEl = host.current!;
@@ -105,8 +114,12 @@ export function MultiVenuePanel() {
   return (
     <div className="of-panel mv-panel">
       <div className="panel-bar wrap">
-        <form onSubmit={(e) => { e.preventDefault(); const s = symInput.trim().toUpperCase(); if (s) setSymbol(s); }}>
-          <input value={symInput} onChange={(e) => setSymInput(e.target.value.toUpperCase())} style={{ width: 100 }} title="Symbol on every venue, e.g. BTCUSDT" />
+        <label className="inline" title="Follow the chart symbol via the order-flow mapping table (manual pick turns this off)">
+          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+          Follow chart ({chartSymbol})
+        </label>
+        <form onSubmit={(e) => { e.preventDefault(); const s = symInput.trim().toUpperCase(); if (s) { setFollow(false); setSymbol(s); } }}>
+          <input value={follow && effSymbol ? effSymbol : symInput} onChange={(e) => { if (follow) setFollow(false); setSymInput(e.target.value.toUpperCase()); }} style={{ width: 100 }} title="Symbol on every venue, e.g. BTCUSDT (typing + Enter turns Follow chart off)" />
         </form>
         <div className="mv-venues">
           {listed.map((v) => (
@@ -124,6 +137,10 @@ export function MultiVenuePanel() {
         </span>
         <span className={status === 'live' ? 'good' : status === 'error' ? 'bad' : 'warn'}>{status}</span>
       </div>
+      {follow && resolution.kind === 'mapped' && resolution.mapping.proxy
+        ? <div className="of-banner" role="note">⚠ {bannerText(resolution)}</div> : null}
+      {follow && resolution.kind === 'unmapped'
+        ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
       <div className="of-canvas" ref={host}><canvas ref={canvas} /></div>
     </div>
   );

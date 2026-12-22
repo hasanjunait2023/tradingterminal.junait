@@ -3,7 +3,9 @@
 // something changed, so it stays smooth with a fast stream.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, onEvent, watchOrderFlow } from '../lib/api';
-import { toast } from '../lib/store';
+import { toast, useApp } from '../lib/store';
+import { bannerText, loadMappings, resolveFollow, type OfMapping } from './symbolMap';
+import { MappingTable } from './MappingTable';
 import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, imbalances, percentile, tpoProfiles, type FpBar } from './model';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
@@ -30,6 +32,23 @@ export function OrderFlowPanel() {
   const [busy, setBusy] = useState(false);
   const [streamKey, setStreamKey] = useState('');
   const [fx, setFx] = useFx();
+  // UX-04: follow the chart symbol by default (XAUUSD -> GC futures proxy, bannered as a proxy).
+  // Manual source/symbol above are kept for when Follow is off; replay overrides follow while it runs.
+  const [follow, setFollow] = useState(() => localStorage.getItem('tt.of.follow') !== '0');
+  const [mappings, setMappings] = useState<OfMapping[]>(() => loadMappings(localStorage.getItem('tt.of.map')));
+  const [showMap, setShowMap] = useState(false);
+  const chartSymbol = useApp((st) => st.activeSymbol);
+  const resolution = resolveFollow(chartSymbol, mappings);
+  const following = follow && source !== 'replay';
+  const eff = following
+    ? (resolution.kind === 'mapped' ? { source: resolution.mapping.source, symbol: resolution.mapping.symbol } : null)
+    : { source, symbol };
+  const effSource = eff?.source ?? '', effSymbol = eff?.symbol ?? '';
+  const saveMappings = (rows: OfMapping[] | null) => {
+    if (rows === null) { localStorage.removeItem('tt.of.map'); setMappings(loadMappings(null)); }
+    else { localStorage.setItem('tt.of.map', JSON.stringify(rows)); setMappings(rows); }
+  };
+  const pickManual = (src: string, sym: string) => { setFollow(false); setSource(src); setSymbol(sym); setSymInput(sym); };
 
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -51,7 +70,8 @@ export function OrderFlowPanel() {
   useEffect(() => {
     localStorage.setItem('tt.of.src', source); localStorage.setItem('tt.of.sym', symbol);
     localStorage.setItem('tt.of.tf', String(tf)); localStorage.setItem('tt.of.step', step); localStorage.setItem('tt.of.mode', mode);
-  }, [source, symbol, tf, step, mode]);
+    localStorage.setItem('tt.of.follow', follow ? '1' : '0');
+  }, [source, symbol, tf, step, mode, follow]);
 
   useEffect(() => { api('/orderflow/sources').then(setSources).catch(() => {}); }, []);
 
@@ -59,10 +79,15 @@ export function OrderFlowPanel() {
   useEffect(() => {
     let key = '';
     let cancelled = false;
+    if (!effSource || !effSymbol) { // following an unmapped chart symbol: explain, never show stale/BTC flow
+      model.current = new OrderFlowModel(); ui.current.dirty = true;
+      setBusy(false); setStatus('unmapped'); setStreamKey('');
+      return;
+    }
     setBusy(true);
     setStatus('connecting');
     const stepNum = step === 'auto' ? null : Number(step);
-    api('/orderflow/open', { json: { source, symbol, bar_ms: tf, step: stepNum && stepNum > 0 ? stepNum : null } })
+    api('/orderflow/open', { json: { source: effSource, symbol: effSymbol, bar_ms: tf, step: stepNum && stepNum > 0 ? stepNum : null } })
       .then((st) => {
         if (cancelled) return;
         model.current.load(st);
@@ -81,11 +106,11 @@ export function OrderFlowPanel() {
         if (e.status) setStatus(e.status);
       } else if (e.type === 'engine_connected' && key) {
         // engine restarted: the stream is gone there, reopen it
-        api('/orderflow/open', { json: { source, symbol, bar_ms: tf, step: stepNum } }).then((st) => { model.current.load(st); }).catch(() => {});
+        api('/orderflow/open', { json: { source: effSource, symbol: effSymbol, bar_ms: tf, step: stepNum } }).then((st) => { model.current.load(st); }).catch(() => {});
       }
     });
     return () => { cancelled = true; off(); if (key) watchOrderFlow(key, false); setStreamKey(''); };
-  }, [source, symbol, tf, step]);
+  }, [effSource, effSymbol, tf, step]);
 
   // Render loop.
   useEffect(() => {
@@ -160,12 +185,17 @@ export function OrderFlowPanel() {
   return (
     <div className="of-panel">
       <div className="panel-bar wrap">
-        <select value={source} onChange={(e) => setSource(e.target.value)} title="Data source">
-          {(sources.length ? sources : [{ id: source, label: source }]).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+        <label className="inline" title="Order flow follows the chart symbol via the mapping table (XAUUSD shows the GC futures proxy, bannered). Picking a source/symbol manually turns this off.">
+          <input type="checkbox" checked={follow} disabled={source === 'replay'} onChange={(e) => setFollow(e.target.checked)} />
+          Follow chart ({chartSymbol})
+        </label>
+        <select value={effSource || source} onChange={(e) => pickManual(e.target.value, effSymbol || symbol)} title="Data source (manual pick turns Follow chart off)">
+          {(sources.length ? sources : [{ id: effSource || source, label: effSource || source }]).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>
-        <form onSubmit={(e) => { e.preventDefault(); const s = symInput.trim().toUpperCase(); if (s) setSymbol(s); }}>
-          <input value={symInput} onChange={(e) => setSymInput(e.target.value.toUpperCase())} style={{ width: 110 }} title="Symbol, e.g. BTCUSDT" />
+        <form onSubmit={(e) => { e.preventDefault(); const s = symInput.trim().toUpperCase(); if (s) pickManual(effSource || source, s); }}>
+          <input value={following && effSymbol ? effSymbol : symInput} onChange={(e) => { if (follow) setFollow(false); setSymInput(e.target.value.toUpperCase()); }} style={{ width: 110 }} title="Flow symbol, e.g. GC or BTCUSDT (typing + Enter turns Follow chart off)" />
         </form>
+        <button className={showMap ? 'on' : ''} onClick={() => setShowMap(!showMap)} title="Edit the chart-symbol to order-flow mapping table">Mapping</button>
         <select value={tf} onChange={(e) => setTf(Number(e.target.value))} title="Footprint bar length">
           {TFS.map(([l, ms]) => <option key={ms} value={ms}>{l}</option>)}
         </select>
@@ -176,11 +206,16 @@ export function OrderFlowPanel() {
           <button className={mode === 'tpo' ? 'on' : ''} onClick={() => setMode('tpo')} title="Market profile: one letter per 30 minutes at each price traded">TPO</button>
         </div>
         <FlowTools fx={fx} setFx={setFx} streamKey={streamKey} model={model.current} markDirty={markDirty} />
-        <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder">DOM</button>
+        <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder (display only — clicking it never places an order)">DOM · display only</button>
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan · double-click: follow</span>
       </div>
-      <ReplayBar source={source} symbol={symbol} streamKey={streamKey} model={model.current} onReplay={openReplay} onExit={exitReplay} markDirty={markDirty} />
+      {following && resolution.kind === 'mapped' && resolution.mapping.proxy
+        ? <div className="of-banner" role="note">⚠ {bannerText(resolution)}</div> : null}
+      {following && resolution.kind === 'unmapped'
+        ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
+      {showMap ? <MappingTable mappings={mappings} onChange={saveMappings} /> : null}
+      <ReplayBar source={effSource} symbol={effSymbol} streamKey={streamKey} model={model.current} onReplay={openReplay} onExit={exitReplay} markDirty={markDirty} />
       <div className="of-canvas" ref={host}><canvas ref={canvas} /></div>
     </div>
   );
@@ -480,6 +515,8 @@ function drawDom(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: nu
   ctx.fillStyle = '#1a1b1e'; ctx.fillRect(x0, 0, w, 16);
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = C.muted; ctx.textAlign = 'center';
   ctx.fillText('Bids', x0 + colW / 2, 8); ctx.fillText('Asks', x0 + colW * 1.5, 8); ctx.fillText('Traded', x0 + colW * 2.5, 8);
+  ctx.fillStyle = '#1a1b1e'; ctx.fillRect(x0, mainH - 16, w, 16);
+  ctx.fillStyle = C.muted; ctx.fillText('DOM · display only', x0 + w / 2, mainH - 8);
 }
 
 function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View) {
