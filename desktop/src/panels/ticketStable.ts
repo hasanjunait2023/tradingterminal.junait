@@ -19,7 +19,7 @@ export type StableUnit = 'price' | 'pips' | 'money' | 'equity_pct' | 'r';
 
 export interface TicketInputs {
   accountId: string; symbol: string; side: StableSide;
-  type: 'market' | 'limit' | 'stop'; price: string;
+  type: 'market' | 'limit' | 'stop' | 'stop_limit'; price: string;
   sizeBy: 'risk' | 'lots'; lots: string; riskPct: string;
   sl: string; slUnit: StableUnit; tp: string; tpUnit: StableUnit;
 }

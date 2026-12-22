@@ -11,7 +11,6 @@ import { workspaceExportEntries, workspaceImportEntries } from './tradeRules';
 import { TiltMeter } from './Journal2';
 import { latencyChip } from '../lib/latency';
 import { Icon } from './Icon';
-import { api } from '../lib/api';
 
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
 export function DiskGuard() {

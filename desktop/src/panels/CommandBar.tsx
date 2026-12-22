@@ -59,7 +59,7 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
         else if (c.action === 'new-window') window.tt?.newWindow({});
         else if (c.action === 'alert-symbol') window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'alerts', title: 'Alerts' } }));
         else if (c.action?.startsWith('close-')) {
-          const which = c.action === 'close-all' ? undefined : c.action.replace('close-', '');
+          const which = c.action === 'close-all' ? undefined : (c.action.replace('close-', '') as 'profitable' | 'losing');
           const what = which ? `every ${which} position` : 'every position and order';
           if (confirm(`Close ${what}?`)) contract.closeAll(getState().activeAccount, which ? { which } : {});
         }

@@ -146,7 +146,7 @@ export async function runHotkeyAction(action: HotkeyAction, acc = getState().act
         if (!plan.length) { toast(`Partial close ${symbol}: position too small to split at ${partialPct}%`, 'bad'); break; }
         let done = 0; const errs: string[] = [];
         for (const leg of plan) {
-          const r = await api(`/positions/${a}/${leg.ticket}/close`, { json: { volume: leg.volume } }).catch((e) => ({ ok: false, message: e.message }));
+          const r = await contract.closePosition(acc, leg.ticket, { volume: leg.volume }).catch((e: Error) => ({ ok: false, message: e.message }));
           if (r.ok === false) errs.push(`#${leg.ticket}: ${r.message}`); else done++;
         }
         toast(errs.length ? `Partial close ${symbol} ${partialPct}%: ${done} closed, ${errs.length} refused (${errs[0]})`
@@ -156,13 +156,13 @@ export async function runHotkeyAction(action: HotkeyAction, acc = getState().act
       case 'closeAll': {
         // the one hotkey that asks first, even armed: it flattens the whole account
         if (!confirm(`Close ALL ${positions.length} position(s) and cancel ${pendings.length} pending order(s) on this account?`)) break;
-        const rs: any[] = await api(`/accounts/${a}/close_all`, { json: { which: 'all' } });
+        const rs: any[] = await contract.closeAll(acc, { which: 'all' });
         const bad = (rs || []).filter((r) => r.ok === false);
         toast(bad.length ? `Close all: ${bad.length} not done (${refused(bad[0])})` : 'Closed everything on this account', bad.length ? 'bad' : 'good');
         break;
       }
       case 'cancelAll': {
-        const rs: any[] = await api(`/accounts/${a}/close_all`, { json: { which: 'pendings' } });
+        const rs: any[] = await contract.closeAll(acc, { which: 'pendings' });
         const bad = (rs || []).filter((r) => r.ok === false);
         toast(bad.length ? `Cancel all pendings: ${bad.length} not cancelled (${refused(bad[0])})` : 'Cancelled all pending orders', bad.length ? 'bad' : 'good');
         break;
