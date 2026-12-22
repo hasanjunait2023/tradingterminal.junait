@@ -30,6 +30,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 log = logging.getLogger(__name__)
 
+from . import diskguard as dg  # noqa: E402
+
 MIN = 60_000
 DAY = 86_400_000
 CHUNK_MINUTES = 4_000  # one broker page (< 5000 bars, MT5's usual page) per backfill request
@@ -51,7 +53,7 @@ def source_key(cfg: Any) -> str:
 class DataSettings(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     ticks_days: int = Field(30, ge=1, le=3650, description="ticks older than this are deleted")
-    m1_days: int = Field(0, ge=0, le=36500, description="0 keeps one-minute bars for ever")
+    m1_days: int = Field(0, ge=0, le=36500, description="0 keeps one-minute bars for ever; a finite retention deletes history, so it is only ever Junait's explicit setting, never a default")
     use_for_backtests: bool = True
     record_live_quotes: bool = True
 
@@ -361,9 +363,10 @@ def tick_quality(times: np.ndarray, bid: np.ndarray, ask: np.ndarray) -> dict[st
 class Backfiller:
     """Fills the store from the broker in pages, newest first, skipping covered time."""
 
-    def __init__(self, engine: Any, store: MarketStore) -> None:
+    def __init__(self, engine: Any, store: MarketStore, disk_free=None) -> None:
         self.engine = engine
         self.store = store
+        self.disk_free = disk_free or dg.disk_free
         self.job: Optional[dict[str, Any]] = None
         self._task: Optional[asyncio.Task] = None
         self._phase: dict[tuple[str, str, int], int] = {}
@@ -493,6 +496,9 @@ class Backfiller:
     def start(self, account_id: str, symbol: str, days: int, ticks_days: int = 0, timeframe: str = "1") -> dict[str, Any]:
         if self._task and not self._task.done():
             raise HTTPException(429, "a backfill is already running; wait for it to finish")
+        free = self.disk_free(Path(store_path(self.engine)).parent if store_path(self.engine) != ":memory:" else ".")
+        if not dg.recording_allowed(free):
+            raise HTTPException(507, dg.block_message("history backfill download", free))
         self.resolve(account_id, symbol)  # KeyError -> 404 upstream
         end = now_ms()
         self.job = {"account_id": account_id, "symbol": symbol, "timeframe": timeframe, "days": days, "ticks_days": ticks_days,
@@ -516,9 +522,11 @@ class Backfiller:
 class QuoteRecorder:
     """Keeps the live bid/ask the engine already polls for open charts (spread history for the backtester)."""
 
-    def __init__(self, engine: Any, store: MarketStore) -> None:
+    def __init__(self, engine: Any, store: MarketStore, disk_free=None) -> None:
         self.engine = engine
         self.store = store
+        self.disk_free = disk_free or dg.disk_free
+        self._disk_warned = False
         self.buf: dict[tuple[str, str], list[tuple[int, float, float]]] = {}
         self.last: dict[tuple[str, str], int] = {}
 
@@ -537,6 +545,14 @@ class QuoteRecorder:
         self.buf.setdefault(key, []).append((t, float(ev["bid"]), float(ev["ask"])))
 
     def flush(self) -> int:
+        if self.buf and not dg.recording_allowed(self.disk_free(Path(self.store.path).parent
+                                                                 if self.store.path != ":memory:" else ".")):
+            if not self._disk_warned:
+                log.warning("live quote recording paused: disk guard (free space below 2 GiB); orders unaffected")
+                self._disk_warned = True
+            self.buf = {}
+            return 0
+        self._disk_warned = False
         n = 0
         buf, self.buf = self.buf, {}
         for (src, sym), rows in buf.items():
@@ -604,7 +620,8 @@ def register(app: Any, engine: Any, deps: list[Any], start: bool = True) -> Back
     async def data_status():
         rows = await asyncio.to_thread(store.status)
         return {"series": rows, "settings": store.settings().model_dump(), "job": filler.job,
-                "file_bytes": store.file_bytes(), "path": store.path}
+                "file_bytes": store.file_bytes(), "path": store.path,
+                "disk": dg.disk_status(Path(store.path).parent if store.path != ":memory:" else ".")}
 
     @app.post("/data/backfill", dependencies=deps)
     async def data_backfill(body: BackfillBody):

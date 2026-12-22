@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from .. import diskguard as dg
 from .core import Book, Trade
 
 log = logging.getLogger(__name__)
@@ -366,7 +367,8 @@ class Recorder:
     def __init__(self, root: Path, source_factory: Callable[[str, str], Any], emit: Callable[[dict], None] = lambda e: None,
                  session_cap: int = DEFAULT_SESSION_CAP, total_cap: int = DEFAULT_TOTAL_CAP,
                  retention_days: float = DEFAULT_RETENTION_DAYS, clock: Callable[[], float] = time.time,
-                 protect: Callable[[], set[str]] = set) -> None:
+                 protect: Callable[[], set[str]] = set,
+                 disk_free: Callable[[Any], int] = dg.disk_free) -> None:
         self.root = root
         self.factory = source_factory
         self.emit = emit
@@ -376,15 +378,32 @@ class Recorder:
         self.clock = clock
         self.active: dict[str, Recording] = {}
         self.protect = protect  # sessions open in replay, never pruned
+        self.disk_free = disk_free  # injectable for tests; F4 disk guard
         self.custom: dict[str, Any] = {}  # settings the user changed; the rest follow the defaults of this version
         self.state_file = root / "recorder.json"
 
     def _now_ms(self) -> int:
         return int(self.clock() * 1000)
 
+    def free_bytes(self) -> int:
+        return self.disk_free(self.root)
+
+    def existing_bytes(self) -> int:
+        return sum(m.get("bytes", 0) for m in list_sessions(self.root))
+
+    def new_recording_allowance(self) -> int:
+        """Bytes a new session may write (F4): headroom under the configured total cap, also
+        bounded by 25% of free space. Limits only the new session — existing recordings are
+        never deleted because free space shrank; prune() enforces the configured cap alone,
+        which is Junait's explicit choice."""
+        return dg.new_recording_allowance(self.total_cap, self.existing_bytes(), self.free_bytes())
+
     def settings(self) -> dict[str, Any]:
+        free = self.free_bytes()
         return {"session_cap": self.session_cap, "total_cap": self.total_cap, "retention_days": self.retention_days,
-                "root": str(self.root)}
+                "root": str(self.root),
+                "new_recording_allowance": dg.new_recording_allowance(self.total_cap, self.existing_bytes(), free),
+                "disk_free_bytes": free, "disk_level": dg.disk_level(free)}
 
     def configure(self, session_cap: Optional[int] = None, total_cap: Optional[int] = None,
                   retention_days: Optional[float] = None) -> dict[str, Any]:
@@ -445,9 +464,20 @@ class Recorder:
         existing = self.find(source, symbol)
         if existing:
             return existing.info()
+        free = self.free_bytes()
+        if not dg.recording_allowed(free):
+            raise ValueError(dg.block_message("order-flow recording", free))
         src = self.factory(source, symbol)  # raises ValueError for an unknown source
+        # prune enforces only the configured cap/retention (Junait's explicit choices);
+        # free space limits the new session below, it never deletes existing recordings.
         await asyncio.to_thread(prune, self.root, self.retention_days, self.total_cap,
                                 set(self.active) | set(self.protect()))
+        allowance = self.new_recording_allowance()
+        if allowance <= 0:
+            raise ValueError("disk guard: no room for a new recording under the configured total cap "
+                             f"({self.total_cap // 1048576} MB) and free space; existing recordings were "
+                             "left untouched — delete old sessions or raise the cap in Settings, then retry. "
+                             "Orders are never blocked.")
         now = self._now_ms()
         sid = make_session_id(source, symbol, now)
         n = 2
@@ -456,7 +486,7 @@ class Recorder:
             n += 1
         writer = SessionWriter(session_path(self.root, sid),
                                {"source": source, "symbol": symbol, "kind": "live", "depth": depth,
-                                "created_ms": now}, self.session_cap)
+                                "created_ms": now}, min(self.session_cap, allowance))
         rec = Recording(sid, source, symbol, writer, depth=max(20, min(2000, int(depth))))
         self.active[sid] = rec
         rec.tasks.append(asyncio.create_task(self._run_source(rec, src)))
@@ -531,6 +561,7 @@ class Recorder:
     async def _run_flush(self, rec: Recording) -> None:
         last_flush = time.monotonic()
         last_prune = time.monotonic()
+        last_disk_check = time.monotonic()
         last_emit = 0.0
         while not rec.stopped:
             await asyncio.sleep(rec.book_every_ms / 1000)
@@ -544,6 +575,12 @@ class Recorder:
                 log.info("recording %s write failed: %s", rec.sid, e)
                 asyncio.create_task(self.stop(rec.sid, "error", f"write failed: {e}"[:200]))
                 return
+            if time.monotonic() - last_disk_check > 60:
+                last_disk_check = time.monotonic()
+                if not dg.recording_allowed(self.free_bytes()):
+                    asyncio.create_task(self.stop(rec.sid, "capped",
+                                                  "disk guard: free space fell below 2 GiB; recording stopped, orders unaffected"))
+                    return
             if rec.bytes >= rec.writer.max_bytes:
                 asyncio.create_task(self.stop(rec.sid, "capped", f"reached the {rec.writer.max_bytes // 1048576} MB session cap"))
                 return
