@@ -8,8 +8,9 @@ import { AUTO_SPECS } from './auto.ts';
 import { SESSION_SPECS } from './sessions.ts';
 import { STAT_SPECS } from './stats.ts';
 import { TRADER_SPECS } from './trader.ts';
+import { PRAVEX_SPECS } from './pravex.ts';
 
-export const ALL_SPECS: Spec[] = [...OSCILLATOR_SPECS, ...AUTO_SPECS, ...SESSION_SPECS, ...STAT_SPECS, ...TRADER_SPECS];
+export const ALL_SPECS: Spec[] = [...OSCILLATOR_SPECS, ...AUTO_SPECS, ...SESSION_SPECS, ...STAT_SPECS, ...TRADER_SPECS, ...PRAVEX_SPECS];
 
 const DASH = (s?: string) => (s === 'dashed' || s === 'dotted' ? s : 'solid') as 'solid' | 'dashed' | 'dotted';
 
@@ -57,13 +58,12 @@ export function toVela(type: string, bars: readonly Bar[], out: Output): Record<
     id: id('label', `label${j}`, j), paneId: '', xloc: 'bar_time', x: T(l.index), y: l.price, yloc: 'price', text: l.text, style: l.style ?? 'label_left',
     color: l.color, textColor: l.textColor ?? '#ffffff', size: 'small', textAlign: 'left', fontFamily: 'default',
   }));
-  const tables = out.table
-    ? [{
-        id: id('table', 'table', 0), paneId: '', position: out.table.position, columns: Math.max(...out.table.rows.map((r) => r.length)), rows: out.table.rows.length,
-        bgColor: 'rgba(19,23,34,0.85)', frameColor: '#2a2e39', frameWidth: 1, borderColor: '#2a2e39', borderWidth: 1, merges: [],
-        cells: out.table.rows.map((r, ri) => r.map((text, ci) => ({ text, textColor: '#d1d4dc', bgColor: out.table!.colors?.[ri]?.[ci] ?? undefined, hAlign: 'center', vAlign: 'center', textSize: 'small', fontFamily: 'default', bold: ri === 0, italic: false }))),
-      }]
-    : [];
+  const allTables = [...(out.table ? [out.table] : []), ...(out.tables ?? [])];
+  const tables = allTables.map((t, ti) => ({
+    id: id('table', `table${ti}`, ti), paneId: '', position: t.position, columns: Math.max(...t.rows.map((r) => r.length)), rows: t.rows.length,
+    bgColor: 'rgba(19,23,34,0.85)', frameColor: '#2a2e39', frameWidth: 1, borderColor: '#2a2e39', borderWidth: 1, merges: [],
+    cells: t.rows.map((r, ri) => r.map((text, ci) => ({ text, textColor: '#d1d4dc', bgColor: t.colors?.[ri]?.[ci] ?? undefined, hAlign: 'center', vAlign: 'center', textSize: 'small', fontFamily: 'default', bold: ri === 0, italic: false }))),
+  }));
   const backgrounds = (out.backgrounds ?? []).map((g, j) => ({ id: id('background', `bg${j}`, j), paneId: '', from: g.from, to: g.to, color: g.color }));
   return { series, fills, priceLines, lines, boxes, labels, tables, backgrounds };
 }
@@ -92,7 +92,7 @@ function register(spec: Spec) {
         if (!ctx) return;
         try {
           const bars = ctx.bars() as Bar[];
-          const out = spec.compute(bars, inputs, { series: extra, visible, timeframe: ctx.timeframe });
+          const out = spec.compute(bars, inputs, { series: extra, visible, timeframe: ctx.timeframe, symbol: ctx.symbol });
           ctx.emit(toVela(spec.type, bars, out));
         } catch (e) {
           console.warn(`[${spec.type}]`, e);

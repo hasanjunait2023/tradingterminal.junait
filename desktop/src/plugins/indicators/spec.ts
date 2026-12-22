@@ -30,6 +30,8 @@ export interface Output {
   boxes?: Box[];
   labels?: Label[];
   table?: Table;
+  /** several tables at once (e.g. strength board + mini panel) */
+  tables?: Table[];
   backgrounds?: Bg[];
   /** candles painted over the price pane, one per input bar, with an optional per-bar color */
   candles?: { colors: Array<string | null> };
@@ -56,6 +58,8 @@ export interface ComputeEnv {
   /** visible bar index range, for viewport-aware indicators */
   visible?: { from: number; to: number };
   timeframe: string;
+  /** chart symbol, when the host provides it (crypto vs FX/gold labelling) */
+  symbol?: string;
 }
 
 export interface Spec {
