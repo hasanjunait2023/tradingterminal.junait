@@ -12,6 +12,7 @@ import { AI_PANEL_KEY, aiWidthFromPointer, parseAiPanel, serializeAiPanel, toggl
 // chart/order path a byte or a render before Boss asks for it.
 const AIChat = lazy(() => import('./panels/AIChat').then((m) => ({ default: m.AIChat })));
 import { Watchlist } from './panels/Watchlist';
+import { OnboardingTour } from './panels/OnboardingTour';
 import { CommandBar } from './panels/CommandBar';
 import { Alerts } from './panels/Alerts';
 import { StrategyTester } from './panels/StrategyTester';
@@ -258,6 +259,7 @@ export function App() {
       <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
       <TradeHotkeysHost />
       {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
+      <OnboardingTour />
       {remotePending.map((d) => (
         <div key={d.id} className="remote-ask">
           <b>New remote sign-in</b> {d.name.slice(0, 80)} from {d.ip} at {new Date(d.at).toLocaleTimeString()}.

@@ -1,0 +1,12 @@
+/* First-run onboarding tour card. Reuses .modal/.modal-card from styles.css. */
+.modal.onboarding { z-index: 70; }
+.onboarding-card { width: min(480px, 94vw); }
+.onboarding-body { margin: 4px 0 2px; line-height: 1.55; color: var(--text-2); }
+.onboarding-dots { display: flex; gap: 6px; justify-content: center; padding: 6px 0 2px; }
+.onboarding-dots button {
+  width: 8px; height: 8px; border-radius: 50%; padding: 0;
+  border: 1px solid var(--line); background: var(--raised);
+}
+.onboarding-dots button.on { background: var(--accent); border-color: var(--accent); }
+.onboarding-actions { align-items: center; }
+.onboarding-actions .spacer { flex: 1; }

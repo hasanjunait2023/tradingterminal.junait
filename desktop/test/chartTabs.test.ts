@@ -2,8 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ALL_PRESETS, CUSTOM_LAYOUTS, LAYOUT_ROWS, activeTab, addTab, activateTab, closeTab,
-  initialTabs, linkSyncKinds, linksFromSyncState, moveTab, newTab, parseLinks,
+  ALL_PRESETS, CUSTOM_LAYOUTS, LAYOUT_ROWS, MAX_TABS, PairTabQueue, activeTab, addTab,
+  activateTab, closeTab, initialTabs, linkSyncKinds, linksFromSyncState, moveTab, newTab,
+  normalizePairSymbol, openPairTab, parseLinks,
   parseLinksOrNull, parseTabs, parseTabsOrNull,
   patchTab, presetCells, seedTabsFromWorkspace, serializeTabs, serializeTabsWithReport,
   tabsEnabledForLayout, workspaceBootPlan,
@@ -168,4 +169,49 @@ test('serialize report names tabs whose oversized doc was dropped', () => {
   const back = parseTabsOrNull(json)!;
   assert.equal(back.tabs[0].doc, undefined);
   assert.deepEqual(back.tabs[1].doc, { layout: '1' });
+});
+
+// ----- watchlist double-click: open pair in a new tab --------------------------
+
+test('openPairTab appends + activates a fresh tab, previous tab untouched', () => {
+  let s = initialTabs('XAUUSD', '15', '4');
+  s = patchTab(s, s.activeId, { doc: { layout: '4', cells: ['gold'] } });
+  const before = s.tabs[0];
+  const opened = openPairTab(s, 'EURUSD', '60');
+  assert.ok(opened);
+  assert.equal(opened.state.tabs.length, 2);
+  assert.equal(activeTab(opened.state).symbol, 'EURUSD');
+  assert.equal(activeTab(opened.state).timeframe, '60');
+  assert.equal(activeTab(opened.state).layoutId, '1');
+  // the pair Boss was on keeps symbol/timeframe/layout/doc exactly
+  assert.deepEqual(opened.state.tabs[0], before);
+  // same symbol may open again as its own tab
+  const again = openPairTab(opened.state, 'EURUSD', '60');
+  assert.equal(again?.state.tabs.length, 3);
+  assert.notEqual(again?.tab.id, opened.tab.id);
+});
+
+test('openPairTab normalizes and rejects invalid symbols and the tab cap', () => {
+  const s = initialTabs('XAUUSD', '15');
+  assert.equal(openPairTab(s, ' eurusd ', '15')?.tab.symbol, 'EURUSD');
+  assert.equal(openPairTab(s, 'BTCUSDm', '15')?.tab.symbol, 'BTCUSDm'.toUpperCase());
+  for (const bad of ['', ' ', 'E', 'EUR USD', 'EUR/USD', '<script>', null, undefined, 42, {}]) {
+    assert.equal(openPairTab(s, bad, '15'), null, JSON.stringify(bad));
+    assert.equal(normalizePairSymbol(bad), null, JSON.stringify(bad));
+  }
+  let full = s;
+  while (full.tabs.length < MAX_TABS) full = addTab(full, newTab('EURUSD', '15'));
+  assert.equal(openPairTab(full, 'GBPUSD', '15'), null);
+});
+
+test('PairTabQueue holds one request, drains once, expires stale ones', () => {
+  const q = new PairTabQueue(10_000);
+  assert.equal(q.take(0), null);
+  assert.equal(q.push('bad symbol!', 0), false);
+  assert.equal(q.push('eurusd', 1_000), true);
+  assert.equal(q.push('GBPUSD', 2_000), true); // latest double-click wins
+  assert.equal(q.take(3_000), 'GBPUSD');
+  assert.equal(q.take(3_000), null); // drained
+  q.push('USDJPY', 0);
+  assert.equal(q.take(10_001), null); // expired: never pops open later
 });
