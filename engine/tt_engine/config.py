@@ -90,8 +90,8 @@ class SignalsConfig(BaseModel):
     single brain; results reach this PC through a relay the engine polls (n8n cannot reach
     localhost), and "hi" triggers the workflow webhook. The relay token lives in the
     credential store under token_ref, never in this file. Empty URLs = feature off."""
-    relay_url: str = ""   # GET returns the latest result JSON (or a list of results)
-    run_url: str = ""     # n8n webhook POSTed {"text": "hi"} when Boss runs it from the terminal
+    relay_url: str = ""   # relay BASE url; engine polls {base}/latest?since=<id>, hi POSTs {base}/hi
+    run_url: str = ""     # optional hi override; empty = derive {relay base}/hi
     poll_seconds: int = Field(5, ge=2, le=300)
     token_ref: str = "signals:relay"
 

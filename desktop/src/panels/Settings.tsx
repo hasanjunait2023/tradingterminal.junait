@@ -300,10 +300,10 @@ function SignalsSettings() {
   return (
     <>
       <h4>Signals — Seating Time (n8n) {cfg.has_token && <span className="badge">token saved</span>}</h4>
-      <div className="muted">The n8n workflow stays the single brain. It posts each result to the relay; the engine polls the relay and shows GO / WAIT / SKIP in the top bar. “hi · Run now” in the strip triggers the workflow webhook.</div>
+      <div className="muted">The n8n workflow stays the single brain. It posts each result to the relay; the engine polls the relay and shows GO / WAIT / SKIP in the top bar. “hi · Run now” in the strip triggers the workflow through the relay.</div>
       <div className="form-grid">
-        <label className="span2">Relay URL (GET returns latest result JSON)<input value={cfg.relay_url} autoComplete="off" onChange={(e) => set('relay_url', e.target.value)} /></label>
-        <label className="span2">Run URL (n8n webhook for “hi”)<input value={cfg.run_url} autoComplete="off" onChange={(e) => set('run_url', e.target.value)} /></label>
+        <label className="span2">Relay base URL (e.g. https://n8n.ecomex.cloud/seating-relay)<input value={cfg.relay_url} autoComplete="off" onChange={(e) => set('relay_url', e.target.value)} /></label>
+        <label className="span2">Run URL override for “hi” (empty = relay base + /hi)<input value={cfg.run_url} autoComplete="off" onChange={(e) => set('run_url', e.target.value)} /></label>
         <label>Poll every (seconds)<input inputMode="numeric" value={cfg.poll_seconds} onChange={(e) => set('poll_seconds', e.target.value)} /></label>
         <label>Relay token (Windows Credential Manager)<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
       </div>

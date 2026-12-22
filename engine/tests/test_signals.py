@@ -102,3 +102,69 @@ def test_routes_ingest_latest_history_run_unset():
     assert len(client.get("/signals/history", headers=h).json()["signals"]) == 1
     assert client.post("/signals/run", headers=h).status_code == 400
     assert client.get("/signals/latest").status_code == 401
+
+
+TEXT_EMOJI = """🎯 NEW YORK SCALP · 19:33
+
+🟢 GO
+• এখন কিছু নেই — অপেক্ষা করো
+
+🟡 WAIT
+• Silver 📉 SELL 77 → OR break
+• NZD/USD 📈 BUY 76 → 4H/1H/15m align
+
+🔴 SKIP
+• EUR/JPY 21 · GBP/JPY 38 · USD/JPY 43"""
+
+
+def test_parse_emoji_between_symbol_and_side():
+    p = parse_text(TEXT_EMOJI)
+    assert p["wait"][0]["chart_symbol"] == "XAGUSD" and p["wait"][0]["side"] == "sell"
+    assert p["wait"][0]["score"] == 77 and p["wait"][0]["note"] == "OR break"
+    assert p["wait"][1]["chart_symbol"] == "NZDUSD" and p["wait"][1]["side"] == "buy"
+    assert p["wait"][1]["score"] == 76
+
+
+def test_text_only_no_ts_dedupes_across_polls():
+    events = []
+    s = svc(events=events)
+    _, c1 = s.ingest({"text": TEXT_EMOJI})
+    _, c2 = s.ingest({"text": TEXT_EMOJI})  # same payload re-polled seconds later
+    assert c1 and not c2 and len(events) == 1
+    assert len(s.history()) == 1
+
+
+def test_live_relay_shape_and_symbol_mapping():
+    async def go():
+        calls = []
+        result = {"id": "2026-12-22T14:25:04.787Z", "ts": "2026-12-22T14:25:04.787Z",
+                  "session": "New York",
+                  "go": [{"symbol": "WTI Oil", "side": "BUY", "score": 85}],
+                  "wait": [{"symbol": "USD/CAD", "side": "SELL", "score": 78, "note": "4H/1H/15m align"},
+                           {"symbol": "Silver", "side": "SELL", "score": 74, "note": "OR break"}],
+                  "skip": [{"symbol": "EUR/JPY", "side": None, "score": 26}],
+                  "text": "🎯 NEW YORK SCALP · 20:25"}
+        def handler(request):
+            calls.append((request.method, str(request.url), request.headers.get("x-seating-token")))
+            if request.method == "GET":
+                if "since=2026" in str(request.url):
+                    return httpx.Response(200, json={"changed": False, "result": None})
+                return httpx.Response(200, json={"changed": True, "result": result})
+            return httpx.Response(202, json={"ok": True})
+        settings = Settings(signals=SignalsConfig(relay_url="https://n8n.ecomex.cloud/seating-relay"))
+        s = svc(settings)
+        s.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        assert await s.poll_once() == 1
+        assert await s.poll_once() == 0  # since=<id> -> changed false
+        latest = s.latest()
+        assert latest["go"][0]["chart_symbol"] == "USOIL"
+        assert latest["wait"][0]["chart_symbol"] == "USDCAD"
+        assert latest["wait"][1]["chart_symbol"] == "XAGUSD"
+        assert latest["skip"][0]["chart_symbol"] == "EURJPY" and latest["skip"][0]["side"] == ""
+        out = await s.run_now()  # derives {base}/hi
+        assert out["ok"]
+        assert calls[0][1] == "https://n8n.ecomex.cloud/seating-relay/latest"
+        assert "since=2026-12-22T14%3A25%3A04.787Z" in calls[1][1] or "since=2026" in calls[1][1]
+        assert calls[-1][0] == "POST" and calls[-1][1].endswith("/seating-relay/hi")
+        await s.http.aclose()
+    asyncio.run(go())

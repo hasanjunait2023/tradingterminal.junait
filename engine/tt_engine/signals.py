@@ -1,9 +1,10 @@
 """Seating Time signals: the n8n workflow is the single brain, the terminal displays + triggers.
 
 n8n (old VPS) cannot reach the PC's localhost engine, so results travel through a relay:
-the workflow posts each result JSON to a relay URL, and this engine polls that relay
-(settings.signals.relay_url, token in the credential store) and ingests new payloads.
-"hi" in the terminal POSTs to settings.signals.run_url (the n8n webhook); the result
+the workflow posts each result JSON to a relay, and this engine polls
+GET {relay base}/latest?since=<id> (settings.signals.relay_url = base URL,
+X-Seating-Token header, token in the credential store) and ingests new payloads.
+"hi" in the terminal POSTs {relay base}/hi; the result
 comes back through the same relay/ingest path. Direct POST /signals/ingest also works
 for a relay that can reach the engine.
 
@@ -55,9 +56,11 @@ CREATE INDEX IF NOT EXISTS signals_ts ON signals(ts_ms DESC);
 
 # display name -> chart symbol (only well-known aliases; anything else is uppercased, slashes removed)
 ALIASES = {
-    "SILVER": "XAGUSD", "GOLD": "XAUUSD", "OIL": "USOIL", "WTI": "USOIL", "BRENT": "UKOIL",
+    "SILVER": "XAGUSD", "GOLD": "XAUUSD", "OIL": "USOIL", "WTI": "USOIL", "WTIOIL": "USOIL",
+    "OILUSD": "USOIL", "CRUDEOIL": "USOIL", "BRENT": "UKOIL", "BRENTOIL": "UKOIL",
     "BITCOIN": "BTCUSD", "ETHEREUM": "ETHUSD",
 }
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
 
 _SECTION = re.compile(r"^\s*[🟢🟡🔴⚪]?\s*(GO|WAIT|SKIP)\b", re.I)
 _ITEM = re.compile(
@@ -121,7 +124,7 @@ def parse_text(text: str) -> dict[str, Any]:
         for part in parts:
             if not part:
                 continue
-            im = _ITEM.match(part)
+            im = _ITEM.match(re.sub(r"\s+", " ", _EMOJI.sub(" ", part)).strip())
             if im and im.group("sym").strip().lower() not in ("এখন",):
                 out[section].append(_item({
                     "symbol": im.group("sym").strip(), "side": im.group("side") or "",
@@ -161,11 +164,13 @@ def normalize(payload: Any, source: str = "schedule", received_ms: Optional[int]
             break
     text = str(payload.get("text") or payload.get("message") or "").strip()
     parsed = parse_text(text) if text else {"session": "", "clock": "", "go": [], "wait": [], "skip": []}
+    raw_ts = payload.get("ts", payload.get("time_ms", payload.get("timestamp")))
     rec: dict[str, Any] = {
+        "ts_explicit": raw_ts is not None and str(raw_ts).strip() != "",
         "external_id": str(payload.get("id") or payload.get("execution_id") or "") or None,
         "session": str(payload.get("session") or parsed["session"] or "").strip(),
         "clock": str(payload.get("clock") or parsed["clock"] or ""),
-        "ts_ms": _ts_ms(payload.get("ts", payload.get("time_ms", payload.get("timestamp"))), received),
+        "ts_ms": _ts_ms(raw_ts, received),
         "source": str(payload.get("source") or source or "schedule"),
         "text": text,
     }
@@ -183,8 +188,13 @@ def normalize(payload: Any, source: str = "schedule", received_ms: Optional[int]
 def dedupe_key(rec: dict[str, Any]) -> str:
     if rec.get("external_id"):
         return f"id:{rec['external_id']}"
-    body = json.dumps({k: rec[k] for k in ("session", "ts_ms", "go", "wait", "skip", "text")},
-                      ensure_ascii=False, sort_keys=True)
+    # Fallback ts (received time) must NOT enter the hash: a text-only/no-ts payload
+    # re-polled every few seconds would look new each time and re-pulse the strip.
+    keys = ("session", "clock", "go", "wait", "skip", "text")
+    body_dict = {k: rec.get(k) for k in keys}
+    if rec.get("ts_explicit"):
+        body_dict["ts_ms"] = rec["ts_ms"]
+    body = json.dumps(body_dict, ensure_ascii=False, sort_keys=True)
     return "hash:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
@@ -232,32 +242,50 @@ class SignalService:
 
     def status(self) -> dict[str, Any]:
         cfg = self.settings.signals
-        return {"relay_configured": bool(cfg.relay_url), "run_configured": bool(cfg.run_url),
+        return {"relay_configured": bool(cfg.relay_url), "run_configured": bool(cfg.run_url or cfg.relay_url),
                 "poll_seconds": cfg.poll_seconds, "has_token": secrets.has_secret(cfg.token_ref),
                 "last_error": self.last_error, "latest": self.latest()}
 
     # ----- relay ---------------------------------------------------------------------------------
     def _headers(self) -> dict[str, str]:
         token = secrets.get_secret(self.settings.signals.token_ref)
-        return {"Authorization": f"Bearer {token}"} if token else {}
+        return {"X-Seating-Token": token} if token else {}
+
+    def _relay_base(self) -> str:
+        """Settings hold the relay BASE url (live: https://n8n.ecomex.cloud/seating-relay);
+        /latest and /hi derive from it. A full .../latest url is accepted too."""
+        base = str(self.settings.signals.relay_url or "").strip().rstrip("/")
+        return base[:-len("/latest")] if base.endswith("/latest") else base
 
     async def _client(self) -> httpx.AsyncClient:
         return self.http or httpx.AsyncClient(timeout=15)
 
     async def poll_once(self) -> int:
-        """Fetch the relay once; ingest every payload it returns. Returns how many were new."""
+        """Fetch the relay once; ingest new payloads. Returns how many were new.
+        Live relay: GET {base}/latest?since=<last id> -> {"changed": bool, "result": {...}}.
+        Generic relays returning a result/list directly still work."""
         cfg = self.settings.signals
         if not cfg.relay_url:
             return 0
+        base = self._relay_base()
+        latest = self.latest()
+        since = (latest or {}).get("external_id") or ""
+        url = f"{base}/latest" + (f"?since={since}" if since else "")
         client = await self._client()
         try:
-            r = await client.get(cfg.relay_url, headers=self._headers())
+            r = await client.get(url, headers=self._headers())
             r.raise_for_status()
             data = r.json()
         finally:
             if self.http is None:
                 await client.aclose()
-        items = data if isinstance(data, list) else [data]
+        if isinstance(data, dict) and "changed" in data:
+            if not data.get("changed") or not data.get("result"):
+                self.last_error = ""
+                return 0
+            items = [data["result"]]
+        else:
+            items = data if isinstance(data, list) else [data]
         new = 0
         for item in items:
             if item in (None, {}, []):
@@ -294,11 +322,12 @@ class SignalService:
         """Boss typed "hi": trigger the n8n workflow webhook. The result returns via relay/ingest;
         if the webhook itself answers with a result payload, ingest that too."""
         cfg = self.settings.signals
-        if not cfg.run_url:
-            raise ValueError("signals run URL is not set (Settings > Signals: paste the n8n webhook URL)")
+        run_url = cfg.run_url or (f"{self._relay_base()}/hi" if cfg.relay_url else "")
+        if not run_url:
+            raise ValueError("signals relay URL is not set (Settings > Signals: paste the relay base URL)")
         client = await self._client()
         try:
-            r = await client.post(cfg.run_url, json={"text": "hi", "source": "hi"}, headers=self._headers())
+            r = await client.post(run_url, json={"text": "hi", "source": "hi"}, headers=self._headers())
             r.raise_for_status()
             try:
                 data = r.json()
@@ -350,7 +379,7 @@ def register(app: Any, engine: Any, A: list, settings_file: Any = None) -> None:
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         except httpx.HTTPError as e:
-            raise HTTPException(502, f"n8n webhook did not answer: {str(e)[:200]}") from e
+            raise HTTPException(502, f"signals relay did not answer: {str(e)[:200]}") from e
 
     @app.put("/settings/signals", dependencies=A)
     async def put_signals(cfg: SignalsConfig):
