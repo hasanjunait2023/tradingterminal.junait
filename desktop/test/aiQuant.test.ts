@@ -49,3 +49,19 @@ test('setup context only after done; title truncates; prepare payload validates 
   assert.deepEqual(preparePayload({ symbol: 'xauusd', side: 'BUY' }), { symbol: 'XAUUSD', side: 'buy' });
   assert.equal(preparePayload({ symbol: 'XAUUSD', side: 'hold' }), null);
 });
+
+import { quantPrompt } from '../src/panels/aiQuant.ts';
+test('quant flows carry freeze fence and context', () => {
+  assert.match(quantPrompt('strategy', { symbol: 'XAUUSD', tf: '15' }, 'fib'), /Backtest\/shadow only/);
+  assert.match(quantPrompt('backtest', { symbol: 'GBPUSD', tf: '60' }), /never live or demo/);
+  assert.match(quantPrompt('fix', { symbol: 'X', tf: '1' }, 'code()'), /whole file/);
+  assert.match(quantPrompt('indicator', { symbol: 'X', tf: '1' }), /No repaint/);
+});
+import { parseChartCommand, quantPrompt2 } from '../src/panels/aiQuant.ts';
+test('chart commands and vela gap flows', () => {
+  assert.deepEqual(parseChartCommand('/go XAUUSD 15'), { symbol: 'XAUUSD', timeframe: '15' });
+  assert.deepEqual(parseChartCommand('/tf 60'), { timeframe: '60' });
+  assert.equal(parseChartCommand('hello'), null);
+  assert.match(quantPrompt2('loop', { symbol: 'X', tf: '1' }, '', 7), /7 improvement rounds/);
+  assert.match(quantPrompt2('alerts-auto', { symbol: 'X', tf: '1' }), /stay OFF/);
+});
