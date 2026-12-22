@@ -6,6 +6,7 @@ import { bulkSummary, bulkTargets, guessPipSize, parsePartialVolume, pipsMoved, 
 import { ManagePosition } from './ManagePosition';
 import { managedIndex, ocoIndex, ocoProblem, ruleSummary } from './manageRules';
 import { slTpPatch } from './slTpEdit.ts';
+import { UnknownOrders } from './UnknownOrders';
 
 type Tab = 'open' | 'pending' | 'closed';
 type Which = CloseWhich;
@@ -143,6 +144,7 @@ export function Positions() {
 
   return (
     <div className="table-panel">
+      <UnknownOrders />
       <div className="panel-bar">
         <nav className="tabs">
           <button className={tab === 'open' ? 'on' : ''} onClick={() => setTab('open')}>Open {positions.length ? <span className="badge">{positions.length}</span> : null}</button>

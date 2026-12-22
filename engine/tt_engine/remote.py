@@ -157,9 +157,20 @@ ALWAYS_BLOCKED = [
     ("PUT", r"^/settings(/.*)?$"), ("POST", r"^/secrets$"), ("GET", r"^/secrets/.*$"),
     ("POST", r"^/remote/setup$"), ("PUT", r"^/settings/remote$"),
     ("POST", r"^/backups(/.*)?$"),
+    # marking an unknown-outcome order executed / not executed unblocks trading on the account: PC only
+    ("POST", r"^/orders/[^/]+/[^/]+/resolve$"),
     # what the AI is told, which models it may spend on, and its safety acknowledgements: PC only
     ("PUT", r"^/ai/(instructions|routing|embeddings|mt5-safety)$"), ("POST", r"^/ai/mt5-safety$"),
+    # the scheduled morning brief (what runs unattended, and when) and a run that spends on the provider: PC only
+    ("PUT", r"^/ai/brief/settings$"), ("POST", r"^/ai/brief/run$"),
     ("PUT", r"^/ai/skills/[^/]+$"), ("DELETE", r"^/ai/skills/[^/]+$"), ("POST", r"^/ai/skills/[^/]+/(revert|reset)$"),
+    # trade copier config (on/off, master, followers, sizing, pause) and the prop cost ledger: PC only
+    ("PUT", r"^/copier/?$"), ("POST", r"^/copier(/.*)?$"),
+    ("POST", r"^/prop/ledger/?$"), ("PUT", r"^/prop/ledger/[^/]+$"), ("DELETE", r"^/prop/ledger/[^/]+$"),
+    # storage limits that prune on save (market data, journal screenshots, order-flow recordings): PC only
+    ("PUT", r"^/data/settings$"), ("PUT", r"^/journal/media-limits$"), ("POST", r"^/orderflow/recordings/settings$"),
+    # an eval run spends on the AI provider for up to 50 cases: PC only, like a brief run
+    ("POST", r"^/ai/evals/run$"),
 ]
 # The AI's knowledge base and memory: pinned items go into every system prompt and act like instructions, so any
 # write (create, import, edit, pin, delete, restore) is PC only. Confirming a pending AI action from the phone would
@@ -180,6 +191,9 @@ TRADING = [
 
 
 def blocked_reason(method: str, path: str, allow_trading: bool) -> Optional[str]:
+    # one spelling for the policy: methods in capitals, no trailing slash (the engine only redirects those)
+    method = (method or "").upper()
+    path = path.rstrip("/") or "/"
     for m, rx in ALWAYS_BLOCKED:
         if method == m and re.match(rx, path):
             return "settings and secrets can only be changed on the PC"
@@ -372,8 +386,11 @@ class Gateway:
         return await self._json(send, 404, {"detail": "not found"})
 
     def _inner_scope(self, scope: dict, path: str) -> dict:
-        headers = [(k, v) for k, v in scope.get("headers", []) if k not in (b"x-tt-token", b"origin", b"cookie")]
-        headers += [(b"x-tt-token", self.token.encode()), (b"origin", b"app://local")]
+        # X-TT-Remote is set here on every forwarded call (GETs and the WebSocket too) and any copy the client sent
+        # is dropped, so a phone can never look like the PC to a route that checks it (AI chat, PC-only writes)
+        drop = (b"x-tt-token", b"origin", b"cookie", b"x-tt-remote")
+        headers = [(k, v) for k, v in scope.get("headers", []) if k.lower() not in drop]
+        headers += [(b"x-tt-token", self.token.encode()), (b"origin", b"app://local"), (b"x-tt-remote", b"1")]
         return {**scope, "path": path, "raw_path": path.encode(), "root_path": "", "headers": headers}
 
     async def _api(self, scope, receive, send, path: str, method: str) -> None:

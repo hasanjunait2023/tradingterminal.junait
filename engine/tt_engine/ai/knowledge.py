@@ -4,6 +4,9 @@ Documents live in SQLite and are split into ~800 character chunks with overlap. 
 SQLite FTS5 BM25 (title words weigh more), falling back to a LIKE scan when FTS5 is missing. When an
 Ollama embeddings model is configured (kv "ai.embeddings"), chunks also get vectors and search becomes
 hybrid (reciprocal rank fusion of BM25 and cosine similarity). Everything works offline without it.
+
+Bangla: the word index keeps Bangla vowel signs inside words, a trigram index finds Bangla text by any three-letter
+piece, and queries are expanded with the other spellings of common trading words (gold / গোল্ড / সোনা, translit.py).
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ from ..db import Store, now_ms
 from .common import clip, ensure_schema, fts5_available, tokens, tx
 from .memory import secret_reason
 from .seed_knowledge import SEED_DOCS
+from .translit import BN_TOKENCHARS, expand, has_bangla
 
 KINDS = ("rules", "strategy", "methodology", "research", "broker", "prop", "note")
 CHUNK = 800
@@ -31,6 +35,8 @@ MAX_BODY = 200_000
 EMB_KEY = "ai.embeddings"
 TOMBSTONES = "ai.kb.deleted_builtins"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+FTS_VERSION_KEY = "ai.kb.fts_version"
+FTS_VERSION = 2  # 2: Bangla vowel signs are token characters; trigram index added
 
 
 def check_no_secret(title: str, body: str, tags: Optional[list[str]] = None) -> None:
@@ -80,8 +86,14 @@ def chunk_text(title: str, body: str, size: int = CHUNK, overlap: int = OVERLAP)
 
 
 def _fts_query(q: str) -> str:
-    toks = tokens(q)[:24]
-    return " OR ".join(f'"{t}"*' for t in dict.fromkeys(toks))
+    toks = expand(tokens(q)[:24])
+    return " OR ".join(f'"{t}"*' for t in dict.fromkeys(toks) if '"' not in t)
+
+
+def _tri_query(q: str) -> str:
+    """Trigram MATCH for the Bangla words of a query (3+ letters; the trigram index needs at least three)."""
+    toks = [t for t in expand(tokens(q)[:24]) if has_bangla(t) and len(t) >= 3 and '"' not in t]
+    return " OR ".join(f'"{t}"' for t in dict.fromkeys(toks))
 
 
 def _pack(vec: list[float]) -> bytes:
@@ -109,13 +121,42 @@ class KnowledgeBase:
         self.store = store
         self.fts = fts5_available(store) if use_fts is None else use_fts
         self.http = http
+        self.tri = False
         if self.fts:
             try:
+                ver = int(store.kv_get(FTS_VERSION_KEY, 1) or 1)
+                if ver < FTS_VERSION:  # derived indexes only: rebuilt from ai_kb_chunks below
+                    store.execute("DROP TABLE IF EXISTS ai_kb_fts")
                 store.execute("CREATE VIRTUAL TABLE IF NOT EXISTS ai_kb_fts USING fts5(doc_id UNINDEXED, chunk_id UNINDEXED, "
-                              "title, text, tokenize='unicode61 remove_diacritics 2')")
+                              f"title, text, tokenize=\"unicode61 remove_diacritics 2 tokenchars '{BN_TOKENCHARS}'\")")
+                try:
+                    if ver < FTS_VERSION:
+                        store.execute("DROP TABLE IF EXISTS ai_kb_tri")
+                    store.execute("CREATE VIRTUAL TABLE IF NOT EXISTS ai_kb_tri USING fts5(doc_id UNINDEXED, "
+                                  "chunk_id UNINDEXED, text, tokenize='trigram')")
+                    self.tri = True
+                except sqlite3.OperationalError:  # SQLite older than 3.34: no trigram tokenizer
+                    self.tri = False
+                if ver < FTS_VERSION:
+                    self._reindex()
+                    store.kv_set(FTS_VERSION_KEY, FTS_VERSION)
             except sqlite3.OperationalError:
                 self.fts = False
         self.seed()
+
+    def _reindex(self) -> None:
+        """Fills the word and trigram indexes from the stored chunks (after a tokenizer change)."""
+        rows = self.store.query("SELECT c.id, c.doc_id, c.text, d.title FROM ai_kb_chunks c JOIN ai_kb_docs d ON d.id=c.doc_id")
+        with tx(self.store):
+            self.store.execute("DELETE FROM ai_kb_fts")
+            if self.tri:
+                self.store.execute("DELETE FROM ai_kb_tri")
+            for r in rows:
+                self.store.execute("INSERT INTO ai_kb_fts(doc_id,chunk_id,title,text) VALUES(?,?,?,?)",
+                                   (r["doc_id"], r["id"], r["title"], r["text"]))
+                if self.tri:
+                    self.store.execute("INSERT INTO ai_kb_tri(doc_id,chunk_id,text) VALUES(?,?,?)",
+                                       (r["doc_id"], r["id"], r["title"] + "\n" + r["text"]))
 
     # ----- seed ---------------------------------------------------------------------------
     def seed(self) -> dict[str, int]:
@@ -178,11 +219,16 @@ class KnowledgeBase:
                 if self.fts:
                     self.store.execute("INSERT INTO ai_kb_fts(doc_id,chunk_id,title,text) VALUES(?,?,?,?)",
                                        (doc_id, cur.lastrowid, title, c))
+                if self.tri:
+                    self.store.execute("INSERT INTO ai_kb_tri(doc_id,chunk_id,text) VALUES(?,?,?)",
+                                       (doc_id, cur.lastrowid, title + "\n" + c))
         return doc_id
 
     def _drop_chunks(self, doc_id: str) -> None:
         if self.fts:
             self.store.execute("DELETE FROM ai_kb_fts WHERE doc_id=?", (doc_id,))
+        if self.tri:
+            self.store.execute("DELETE FROM ai_kb_tri WHERE doc_id=?", (doc_id,))
         self.store.execute("DELETE FROM ai_kb_chunks WHERE doc_id=?", (doc_id,))
 
     def create(self, title: str, body: str, kind: str = "note", tags: Optional[list[str]] = None, source: str = "user",
@@ -302,9 +348,26 @@ class KnowledgeBase:
                     for r in rows]
         return self._like(q, kind, n)
 
+    def _trigram(self, q: str, kind: Optional[str], n: int) -> list[dict[str, Any]]:
+        tq = _tri_query(q)
+        if not tq:
+            return []
+        sql = ("SELECT t.doc_id, t.chunk_id, bm25(ai_kb_tri) AS score, snippet(ai_kb_tri, 2, '[', ']', '…', 24) AS snip "
+               "FROM ai_kb_tri t JOIN ai_kb_docs d ON d.id=t.doc_id WHERE ai_kb_tri MATCH ?")
+        params: list[Any] = [tq]
+        if kind:
+            sql += " AND d.kind=?"
+            params.append(kind)
+        try:
+            rows = self.store.query(sql + " ORDER BY score LIMIT ?", params + [n])
+        except sqlite3.OperationalError:
+            return []
+        return [{"doc_id": r["doc_id"], "chunk_id": r["chunk_id"], "bm25": -float(r["score"]), "snippet": r["snip"]}
+                for r in rows]
+
     def _like(self, q: str, kind: Optional[str], n: int) -> list[dict[str, Any]]:
         """No FTS5: score chunks by how many query words they contain (title words count double)."""
-        toks = list(dict.fromkeys(tokens(q)))[:12]
+        toks = list(dict.fromkeys(expand(tokens(q))))[:24]
         if not toks:
             return []
         where = " OR ".join(["lower(c.text) LIKE ? OR lower(d.title) LIKE ?"] * len(toks))
@@ -395,6 +458,12 @@ class KnowledgeBase:
         note = None
         fused = {(h["doc_id"], h["chunk_id"]): h for h in lexical}
         ranks: dict[tuple[str, int], float] = {k: 1.0 / (60 + i) for i, k in enumerate(fused)}
+        if self.tri and has_bangla(q):
+            for i, h in enumerate(self._trigram(q, kind, limit * 4)):
+                key = (h["doc_id"], h["chunk_id"])
+                ranks[key] = ranks.get(key, 0.0) + 1.0 / (60 + i)
+                fused.setdefault(key, h)
+            mode += "+trigram"
         cfg = self.embedding_config()
         if cfg["enabled"] and q:
             try:

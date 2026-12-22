@@ -7,10 +7,12 @@ import { useApp, toast } from '../lib/store';
 import { getWorkspace } from '../lib/chartBridge';
 import { PINE_TEMPLATES, RULE_TEMPLATES } from '../lib/pineLibrary';
 import { PineEditor } from './PineEditor';
+import { CostsView, DataSourceLine, ForwardTests, PineRepaintCheck, RulesResearch } from './ResearchTools';
+import { realismLine } from '../lib/repaintCheck';
 
 interface Metrics { [k: string]: number | string }
 interface TradeRow { side: string; entry_time: number; entry: number; exit_time?: number; exit?: number; pnl: number; r?: number; reason?: string; volume?: number }
-interface Result { metrics: Metrics; trades: TradeRow[]; equity: { time: number; equity: number }[]; info?: string }
+interface Result { metrics: Metrics; trades: TradeRow[]; equity: { time: number; equity: number }[]; info?: string; costs?: any }
 
 const fmtT = (t?: number) => (t ? new Date(t).toISOString().slice(0, 16).replace('T', ' ') : '—');
 const num = (v: unknown, d = 2) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : String(v ?? '—'));
@@ -48,6 +50,7 @@ function ResultView({ r }: { r: Result }) {
     <div className="bt-result">
       {r.info && <div className="muted">{r.info}</div>}
       <div className="metric-grid">{cells.map(([k, v, tone]) => <div key={k}><span>{k}</span><b className={tone}>{v}</b></div>)}</div>
+      {r.costs && <CostsView c={r.costs} />}
       <Equity points={r.equity} />
       <MonteCarlo trades={r.trades} />
       <div className="trades-scroll"><table>
@@ -254,6 +257,9 @@ function RulesTab() {
   const [timeframe, setTimeframe] = useState(tf || '15');
   const [days, setDays] = useState(30);
   const [magnifier, setMagnifier] = useState(true);
+  const [spreadMode, setSpreadMode] = useState<'fixed' | 'variable'>(() => (localStorage.getItem('tt.bt.spread') as any) || 'fixed');
+  const [fills, setFills] = useState<'bars' | 'ticks'>(() => (localStorage.getItem('tt.bt.fills') as any) || 'bars');
+  useEffect(() => { localStorage.setItem('tt.bt.spread', spreadMode); localStorage.setItem('tt.bt.fills', fills); }, [spreadMode, fills]);
   const first = Object.keys(RULE_TEMPLATES)[0]!;
   const [json, setJson] = useState(() => localStorage.getItem('tt.bt.rules') || JSON.stringify(RULE_TEMPLATES[first], null, 2));
   const [busy, setBusy] = useState(false);
@@ -265,11 +271,14 @@ function RulesTab() {
     let strategy: any;
     try { strategy = JSON.parse(json); } catch (e) { toast(`Strategy JSON: ${(e as Error).message}`, 'bad'); return; }
     strategy.magnifier = magnifier;
+    strategy.spread_mode = spreadMode;
+    strategy.fills = fills;
     setBusy(true);
     try {
       const now = Date.now();
       const r = await api<any>('/backtest', { json: { account_id: acc, symbol: sym, timeframe, from_ms: now - days * 86_400_000, to_ms: now, strategy } });
-      setRes({ metrics: r.metrics, trades: r.trades, equity: r.equity, info: `${r.bars} bars${r.minute_bars ? ` + ${r.minute_bars} one-minute bars (magnifier)` : ''}, ${r.elapsed_ms} ms` });
+      setRes({ metrics: r.metrics, trades: r.trades, equity: r.equity, costs: r.costs,
+        info: `${r.bars} bars${r.minute_bars ? ` + ${r.minute_bars} one-minute bars (magnifier)` : ''}, ${r.elapsed_ms} ms · ${realismLine(r.realism)}` });
     } catch (e) { toast(`Backtest: ${(e as Error).message}`, 'bad'); } finally { setBusy(false); }
   };
 
@@ -280,6 +289,8 @@ function RulesTab() {
         <select value={timeframe} onChange={(e) => setTimeframe(e.target.value)}>{['1', '5', '15', '30', '60', '240', '1D'].map((t) => <option key={t}>{t}</option>)}</select>
         <label className="inline">Days <input type="number" min={1} max={365} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 60 }} /></label>
         <label className="inline"><input type="checkbox" checked={magnifier} onChange={(e) => setMagnifier(e.target.checked)} /> Bar magnifier</label>
+        <select value={spreadMode} onChange={(e) => setSpreadMode(e.target.value as any)} title="Variable: each entry pays the spread stored for that time (quotes, else an hour-of-day profile, else the fixed spread)"><option value="fixed">Fixed spread</option><option value="variable">Variable spread</option></select>
+        <select value={fills} onChange={(e) => setFills(e.target.value as any)} title="Real ticks: stop and target filled tick by tick from stored ticks (Data manager backfill); bars elsewhere"><option value="bars">Bar fills</option><option value="ticks">Real-tick fills</option></select>
         <select value="" onChange={(e) => e.target.value && setJson(JSON.stringify(RULE_TEMPLATES[e.target.value], null, 2))}>
           <option value="">Template…</option>{Object.keys(RULE_TEMPLATES).map((k) => <option key={k}>{k}</option>)}
         </select>
@@ -287,8 +298,11 @@ function RulesTab() {
       </div>
       <textarea className="json-edit" spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
       <div className="muted">Costs you can add to the strategy: spread, commission_per_lot, slippage (price units), swap_long and swap_short (per lot per night, negative = you pay), triple_swap_weekday (2 = Wednesday).</div>
+      <DataSourceLine acc={acc ?? ''} sym={sym} days={days} />
       <Optimizer json={json} setJson={setJson} ctx={{ acc: acc ?? '', sym, timeframe, days, magnifier }} />
+      <RulesResearch json={json} ctx={{ acc: acc ?? '', sym, timeframe, days }} />
       {res && <ResultView r={res} />}
+      <ForwardTests />
     </div>
   );
 }
@@ -346,6 +360,7 @@ function PineTab() {
         <button className="primary" disabled={busy} onClick={run}>{busy ? 'Running…' : 'Add to chart'}</button>
       </div>
       <div className="pine-wrap"><PineEditor value={src} onChange={setSrc} onRun={run} /></div>
+      <PineRepaintCheck src={src} />
       {err && <pre className="pine-err">{err}</pre>}
       {res && <ResultView r={res} />}
     </div>

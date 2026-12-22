@@ -221,7 +221,7 @@ class OrderFlowService:
                 if st.book_dirty:
                     ev["book"] = st.book.top(80)
                     st.book_dirty = False
-                col = st.heat.sample(now, st.book, st.agg.step)
+                col = st.heat.sample(st.source.clock_ms() if hasattr(st.source, "clock_ms") else now, st.book, st.agg.step)
                 if col is not None:
                     ev["col"] = list(col)
                 if st.agg.bars and now - st.last_bar_push >= BAR_PUSH_MS:

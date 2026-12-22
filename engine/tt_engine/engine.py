@@ -651,7 +651,9 @@ class Engine:
             await self._sync_quietly(rt)
         assert rt.info is not None
         ctx = await self._context(rt, rt.broker_symbol(req.symbol))
-        d = risk.check_order(req, rt.cfg, rt.info, rt.state, ctx, rt.positions, rt.pendings, now_ms(), self.news)
+        from . import exposure  # trades opened today, only read when a per-day cap is on
+        d = risk.check_order(req, rt.cfg, rt.info, rt.state, ctx, rt.positions, rt.pendings, now_ms(), self.news,
+                             trade_counts=exposure.counts_for(self, rt))
         unknown = self.store.one("SELECT client_order_id FROM orders WHERE account_id=? AND status='unknown' LIMIT 1",
                                  (rt.cfg.id,))
         if unknown:
@@ -1046,6 +1048,11 @@ class Engine:
     # ----- research: backtests and screener ----------------------------------------------------
     async def history(self, account_id: str, symbol: str, timeframe: str, from_ms: int, to_ms: int, max_bars: int = 200_000) -> list[dict[str, Any]]:
         """Bars between two times, fetched backwards in pages of 5000."""
+        ds = getattr(self, "datastore", None)  # local market-data store (datastore.py): used when it covers the range
+        if ds is not None:
+            local = await ds.history(account_id, symbol, timeframe, from_ms, to_ms, max_bars)
+            if local is not None:
+                return local
         out: list[dict[str, Any]] = []
         end = to_ms
         while len(out) < max_bars:
@@ -1067,8 +1074,10 @@ class Engine:
         minute = None
         if spec.magnifier and bt_minutes(timeframe) > 1:
             minute = await self.history(account_id, symbol, "1", from_ms, to_ms + bt_minutes(timeframe) * 60_000, max_bars=600_000)
+        from . import realism  # variable spread and real-tick fills from the local store
+        extra, real = await realism.prepare(self, account_id, symbol, timeframe, spec, bars, bt_minutes(timeframe) * 60_000)
         res = await asyncio.get_running_loop().run_in_executor(
-            self._heavy_pool, functools.partial(bt.run, spec, bars, inst, minute, bt_minutes(timeframe) * 60_000))
+            self._heavy_pool, functools.partial(bt.run, spec, bars, inst, minute, bt_minutes(timeframe) * 60_000, **extra))
         eq = res.equity
         step = max(1, len(eq) // 1500)  # keep the curve light for the UI
         return {
@@ -1076,6 +1085,7 @@ class Engine:
             "metrics": res.metrics(), "trades": [t.as_dict() for t in res.trades][-2000:],
             "equity": [{"time": t, "equity": round(v, 2)} for t, v in eq[::step]] + ([{"time": eq[-1][0], "equity": round(eq[-1][1], 2)}] if eq else []),
             "elapsed_ms": round((time.perf_counter() - t0) * 1000),
+            "realism": real, "costs": realism.costs(res, spec, inst),
         }
 
     async def optimize(self, account_id: str, symbol: str, timeframe: str, strategy: dict[str, Any],

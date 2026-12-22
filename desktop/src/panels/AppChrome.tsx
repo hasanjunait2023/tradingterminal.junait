@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { dismissStartup, getState, refreshStartupReport, reopenStartup, setState, setTheme, sounds, toast, useApp } from '../lib/store';
 import { startupSummary } from './manageRules';
 import { disarmAllOneClick } from './OneClick';
+import { hotkeySheetGroup } from './TradeHotkeys';
 import { workspaceExportEntries, workspaceImportEntries } from './tradeRules';
+import { TiltMeter } from './Journal2';
 
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
 export function StatusBar() {
@@ -26,6 +28,7 @@ export function StatusBar() {
       {a.leverage ? <span>Leverage <b>1:{a.leverage}</b></span> : null}
       {a.paused_until_ms ? <span className="bad" title="Set in Settings, Risk rules">Paused after {a.loss_streak} losses until {new Date(a.paused_until_ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}
       {a.cooldowns && Object.keys(a.cooldowns).length ? <span className="warn" title="No new order on these symbols until the time shown">Cooldown: {Object.entries(a.cooldowns).map(([k, v]) => `${k} ${new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`).join(', ')}</span> : null}
+      <TiltMeter />
       <span className="spacer" />
       <a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
       <span>Total P/L <b className={pl >= 0 ? 'good' : 'bad'}>{pl >= 0 ? '+' : ''}{f(pl)}</b></span>
@@ -180,12 +183,12 @@ async function importWorkspace(f: File) {
 export const SHORTCUTS: [string, [string, string][]][] = [
   ['App', [['Command bar: symbol, timeframe, workspace, actions', 'Ctrl+K'], ['Keyboard shortcuts', 'Ctrl+/'], ['Switch theme', 'Alt+T'], ['Chart workspace', 'Alt+1'], ['Market workspace', 'Alt+2'], ['Quant workspace', 'Alt+3'], ['Order flow workspace', 'Alt+4'], ['Technicals workspace', 'Alt+5']]],
   ['Chart', [['Change symbol', 'type any letter'], ['Change timeframe', 'type a number'], ['Indicators', '/'], ['Undo / redo', 'Ctrl+Z / Ctrl+Y'], ['Zoom in / out', 'Ctrl+↑ / Ctrl+↓'], ['Step one candle', '← / →'], ['Back to the default view', 'Alt+R'], ['Log scale', 'Alt+L'], ['Set alert', 'Alt+A'], ['Jump to a date', 'Alt+G'], ['Full-size chart in a grid', 'Alt+Enter'], ['Save chart image', 'Alt+Ctrl+S']]],
-  ['Trading', [['Drag a SL or TP line to move it', 'drag the line'], ['Close a position', '✕ in Positions'], ['Bulk close menu', '▾ beside Close all'], ['One-click Buy / Sell on the chart', 'turn on in Order → One-click'], ['Kill switch: block orders and close all', 'Kill (top bar)']]],
+  ['Trading', [['Drag a SL or TP line to move it', 'drag the line'], ['Close a position', '✕ in Positions'], ['Bulk close menu', '▾ beside Close all'], ['One-click Buy / Sell on the chart', 'turn on in Order → One-click'], ['Place a limit / stop order at a chart price (confirm first)', '⊕ Place order on the chart, or Alt+click'], ['Kill switch: block orders and close all', 'Kill (top bar)']]],
   ['Replay', [['Play or pause', 'Shift+↓'], ['One candle ahead', 'Shift+→']]],
 ];
 export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('');
-  const groups = useMemo(() => SHORTCUTS.map(([g, rows]) => [g, rows.filter(([d, k]) => !q || `${d} ${k}`.toLowerCase().includes(q.toLowerCase()))] as const).filter(([, r]) => r.length), [q]);
+  const groups = useMemo(() => [...SHORTCUTS, hotkeySheetGroup()].map(([g, rows]) => [g, rows.filter(([d, k]) => !q || `${d} ${k}`.toLowerCase().includes(q.toLowerCase()))] as const).filter(([, r]) => r.length), [q]);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
   return (
     <div className="modal" onClick={onClose}>

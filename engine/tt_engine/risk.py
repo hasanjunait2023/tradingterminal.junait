@@ -190,6 +190,7 @@ def check_order(
     pendings: list[PendingOrder],
     now_ms: int,
     news: Optional[list[NewsEvent]] = None,
+    trade_counts: Any = None,  # exposure.TradeCounts for new entries (None: per-day caps not checked, e.g. a modify)
 ) -> RiskDecision:
     rp = account.risk
     inst = ctx.instrument
@@ -347,6 +348,11 @@ def check_order(
                 if abs(ev.time_ms - now_ms) <= window and (not ev.symbols or inst.canonical in ev.symbols):
                     reasons.append(f"news lock: '{ev.title}' is within {pr.news_lock_minutes} minutes")
                     break
+
+    # exposure guard: per-currency / asset-class / correlated-group caps, trades per day, prop max lots
+    from . import exposure  # local import: exposure imports models only, never this module
+    exposure.apply(req, account, info, ctx, positions, pendings, trade_risk, volume, now_ms, reasons, warnings, limits,
+                   trade_counts)
 
     rr = None
     if sl is not None and req.tp is not None and abs(entry - sl) > 0:

@@ -1,4 +1,5 @@
 // Order-flow state on the UI side: merges the engine's snapshot and pushes. Pure, so it is unit-tested.
+import type { Analytics } from './analytics.ts';
 
 export interface FpBar {
   t: number; o: number; h: number; l: number; c: number;
@@ -9,6 +10,7 @@ export interface FpBar {
 export interface HeatCol { t: number; base: number; step: number; sizes: number[] }
 export interface Dot { t: number; price: number; qty: number; buy: boolean }
 export interface BookSide { prices: number[]; sizes: number[] }
+export interface ReplayClockView { now: number; at: number; speed: number; paused: boolean } // session ms at wall ms `at`
 export interface Liq { t: number; price: number; qty: number; side: 'BUY' | 'SELL' } // SELL: a long was liquidated
 
 export class OrderFlowModel {
@@ -31,6 +33,17 @@ export class OrderFlowModel {
   status = '';
   detail = '';
   version = 0; // bumps on every change, the renderer redraws when it moves
+  /** Replay clock (session time) while a recorded session plays; null for live data. */
+  clock: ReplayClockView | null = null;
+  /** Footprint analytics from the engine (stacked imbalances, naked POCs, walls, absorption). */
+  analytics: Analytics | null = null;
+
+  /** "Now" for the time axis: wall time live, session time in a replay. */
+  nowMs(wall = Date.now()): number {
+    const c = this.clock;
+    if (!c) return wall;
+    return c.paused ? c.now : c.now + (wall - c.at) * c.speed;
+  }
 
   static MAX_BARS = 600;
   static MAX_HEAT = 2400;
@@ -72,10 +85,15 @@ export class OrderFlowModel {
   /** Applies one engine push ({type:'of', key, ...}). Returns false if it is for another stream. */
   apply(ev: any): boolean {
     if (ev.key !== this.key) return false;
+    if (ev.reset) { this.load(ev.reset); return true; } // a replay seek rebuilt the stream
     if (ev.status) { this.status = ev.status; this.detail = ev.detail || ''; }
     if (ev.book) this.setBook(ev.book);
     if (ev.col) {
       this.heat.push({ t: ev.col[0], base: ev.col[1], step: ev.col[2], sizes: ev.col[3] });
+      if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
+    }
+    if (ev.cols?.length) { // a replay pushes heatmap columns sampled in session time, in batches
+      for (const c of ev.cols) this.heat.push({ t: c[0], base: c[1], step: c[2], sizes: c[3] });
       if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
     }
     if (ev.trades?.length) this.addTrades(ev.trades);
@@ -85,7 +103,7 @@ export class OrderFlowModel {
     if (ev.bar) this.upsertBar(ev.bar);
     if (typeof ev.cvd === 'number') {
       this.cvd = ev.cvd;
-      this.cvdLine.push([Date.now(), ev.cvd]);
+      this.cvdLine.push([this.nowMs(), ev.cvd]);
       if (this.cvdLine.length > OrderFlowModel.MAX_CVD) this.cvdLine.splice(0, this.cvdLine.length - OrderFlowModel.MAX_CVD);
     }
     this.version++;

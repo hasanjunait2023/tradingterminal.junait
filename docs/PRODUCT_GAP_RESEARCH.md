@@ -153,7 +153,7 @@ than most retail terminals. The gaps are now in three places:
 ## 3. Prioritised build list
 
 P0 = protects money or data, or blocks daily use. P1 = makes it best-in-class for his trading. P2 = later.
-Status checked in the code on 2026-12-21 night (Done / Partly / Open). All seven P0 items are built; their PC checks
+Status checked in the code on 2026-12-21 night and updated 2026-12-22 (Done / Partly / Open). All seven P0 items are built; their PC checks
 are in `STATUS.md` VERIFY-ON-PC 17-26.
 
 ### P0
@@ -171,21 +171,21 @@ are in `STATUS.md` VERIFY-ON-PC 17-26.
 | # | Item | Effort | Status (2026-12-21 night) |
 | --- | --- | --- | --- |
 | 8 | Trade-management engine: auto-BE with offset, trailing (pips/ATR/swing), TP ladder up to 5 legs, OCO pending pairs; persisted, tighten-only, broker hard SL always kept | L | Done: `trade_manager.py` (BE with offset, trailing pips/ATR/swing, up to 5 TPs, OCO, defaults, tighten-only, restart-safe); Manage modal and OCO link in Positions |
-| 9 | Exposure and correlation guard (per currency and asset class) plus optional news lock and pre-news flatten for own accounts; max trades per day | M | Open |
-| 10 | Prop-firm presets and rule tracker (best day/consistency, min days, max lots, weekend holding, reset zone) plus cost ledger | M | Partly: firm reset time zone and buffer in the prop settings; presets, consistency/min-day tracker and cost ledger open |
-| 11 | Trade copier: mirror modify/partial/close master → followers, per-account risk, per-firm allow flag | M | Open |
-| 12 | Local market-data store (Parquet/DuckDB ticks and M1 bars per broker) with gap and spike checks | M | Open |
-| 13 | Keyboard and chart trading: armed hotkeys (buy, sell, flatten, BE, cancel) and click-to-place limit/stop with risk preview | M | Open |
-| 14 | Backtest realism: real-tick and variable-spread mode, look-ahead/repaint checker, paper forward test on live prices | M | Open |
-| 15 | Journal upgrade: auto screenshots at entry/exit, mistake tags and tilt meter, missed trades, own-trade replay, exit efficiency, weekly auto review | M | Open |
-| 16 | Performance bench on his GPU (10k/100k bars p95, 8-hour soak, startup, tick-to-paint) | S | Open |
-| 17 | Update script with backup and rollback; BitLocker check in `doctor` | S | Partly: `backup now --reason pre-update` before an update; update script, rollback and BitLocker check open |
+| 9 | Exposure and correlation guard (per currency and asset class) plus optional news lock and pre-news flatten for own accounts; max trades per day | M | Partly: exposure guard (currency, asset class, correlated groups), trades per day/symbol done (exposure.py); news lock and pre-news flatten for own accounts open |
+| 10 | Prop-firm presets and rule tracker (best day/consistency, min days, max lots, weekend holding, reset zone) plus cost ledger | M | Done (prop_presets.py, Prop firm panel); presets checked 2026-12-22, recheck the firms' pages before use |
+| 11 | Trade copier: mirror modify/partial/close master → followers, per-account risk, per-firm allow flag | M | Done (copier.py, Copier panel; off by default) |
+| 12 | Local market-data store (Parquet/DuckDB ticks and M1 bars per broker) with gap and spike checks | M | Done (2026-12-22): `datastore.py`, SQLite `marketdata.db` (WAL) instead of Parquet/DuckDB (no new dependency); paged backfill, coverage, gap/spike/invalid report, retention, live bid/ask recorder; backtests read it when it covers the range; Data manager panel. Broker-vs-broker compare open |
+| 13 | Keyboard and chart trading: armed hotkeys (buy, sell, flatten, BE, cancel) and click-to-place limit/stop with risk preview | M | Done (Order → Hotkeys, chart ⊕ Place order / Alt+click; dragging a pending line to change its entry price is not offered: the broker adapters can modify SL/TP only) |
+| 14 | Backtest realism: real-tick and variable-spread mode, look-ahead/repaint checker, paper forward test on live prices | M | Done (2026-12-22): `realism.py` (variable spread, real-tick stop/target fills, costs), `repaint.py` + Pine truncation check, `forward.py` (shadow / simulator paper, compare with backtest) |
+| 15 | Journal upgrade: auto screenshots at entry/exit, mistake tags and tilt meter, missed trades, own-trade replay, exit efficiency, weekly auto review | M | Done (2026-12-22): `journal_media.py` (pictures under the data folder, 4 MB each, 1 GB cap, retention), `tilt.py` (Trades tab card + status bar), `missed.py` (outcome from M1 bars), `journal_review.py` (exit efficiency, weekly review per ISO week), `journal_routes.py`; desktop `lib/journalShots.ts`, `lib/journalReplay.ts`, `panels/Journal2.tsx`. AI's `query_journal` does not read the weekly review yet (needs a line in `ai/tools.py`) |
+| 16 | Performance bench on his GPU (10k/100k bars p95, 8-hour soak, startup, tick-to-paint) | S | Partly: `tests-ui/bench_chart.mjs` (10k/100k bars, 12 indicators, FPS, p50/p95/worst frame, heap); to run on his PC; 8-hour soak, startup and tick-to-paint open |
+| 17 | Update script with backup and rollback; BitLocker check in `doctor` | S | Partly: `scripts/update.ps1` and `update.sh` (refuse on open positions unless forced, stop the app, pre-update backup, fast-forward, packages, tests, rollback; DB restore only with `-Restore`), `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows; BitLocker check open |
 
 ### P2
 | # | Item | Effort | Status (2026-12-21 night) |
 | --- | --- | --- | --- |
-| 18 | Order-flow recorder, Binance backfill and tick replay | M-L | Open |
-| 19 | Footprint modes and analytics (delta/volume/profile modes, filters, stacked imbalance, naked POC, absorption, liquidity walls) | M | Open |
+| 18 | Order-flow recorder, Binance backfill and tick replay | M-L | Done (2026-12-22): `orderflow/recorder.py`, `backfill.py`, `replay.py`, Order flow > Record / Replay… / Backfill… (`docs/ORDERFLOW.md`); not yet run against the live Binance feed |
+| 19 | Footprint modes and analytics (delta/volume/profile modes, filters, stacked imbalance, naked POC, absorption, liquidity walls) | M | Partly (2026-12-22): `orderflow/analytics.py` (stacked imbalances, naked POCs, unfinished auctions, walls, absorption hints) and big-print sounds; footprint delta/volume/profile display modes and filters open |
 | 20 | CME DOM trading via the Rithmic order plant with a futures risk model (after Rithmic Paper tests) | L | Open |
 | 21 | Bangla UI, accessibility pass, window placement restore | M | Partly: window placement restore done; Bangla UI and accessibility pass open |
 | 22 | PWA web push, email alerts, positions-first mobile screen | M | Open |
@@ -193,7 +193,8 @@ are in `STATUS.md` VERIFY-ON-PC 17-26.
 | 24 | Bundled Python for the engine | M | Open |
 
 Skip: paid code signing and auto-update (personal use), iceberg detection (needs market-by-order data), SQLCipher
-(BitLocker covers the disk), multi-venue crypto heatmap until he asks (survey idea 10).
+(BitLocker covers the disk). The multi-venue crypto heatmap (survey idea 10) was built anyway on 2026-12-22
+(`orderflow/venues.py`: Binance, Bybit, OKX; not yet checked against the live feeds).
 
 ## 4. Risk notes that apply to several items
 

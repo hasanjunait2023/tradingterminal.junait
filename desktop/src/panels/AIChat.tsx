@@ -1,15 +1,20 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { api, apiStream } from '../lib/api';
-import { getState, setState, toast, useApp } from '../lib/store';
+import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
+import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import './ai.css';
 
-interface Usage { tokens_in: number; tokens_out: number; cost_usd: number; priced: boolean; model_calls: number; providers: string[]; day_spend_usd?: number; month_spend_usd?: number; deep?: boolean }
+interface Usage { tokens_in: number; tokens_out: number; cost_usd: number; priced: boolean; model_calls: number; providers: string[]; day_spend_usd?: number; month_spend_usd?: number; deep?: boolean; cache_read?: number; cache_write?: number; cache_saved_usd?: number }
+/** Where a number in an answer came from (the grounding check's match): a tool call and its audit row, his message, or his knowledge. */
+export interface SourceMark { raw: string; value: number; source: { kind: string; name?: string; call?: number; audit_id?: number } }
+interface NewsItem { title: string; source: string; time: string; currency: string; event: string; direction: string; impact: string }
 interface Msg {
-  role: 'user' | 'ai' | 'tool' | 'error' | 'note' | 'analysis' | 'pending' | 'deep';
+  role: 'user' | 'ai' | 'tool' | 'error' | 'note' | 'analysis' | 'pending' | 'deep' | 'news';
   text: string;
   unverified?: string[];
+  marks?: SourceMark[];
+  news?: NewsItem[];
   usage?: Usage;
   analysis?: any;
   action?: any;
@@ -26,21 +31,87 @@ export function routeProvider(q: string, routing: { default_provider?: string; a
 
 const fmtNum = (x?: number | null, d = 2) => (x == null || !isFinite(x) ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: d }));
 export function fmtCost(u: Usage) {
-  const tok = `${u.tokens_in.toLocaleString()} in · ${u.tokens_out.toLocaleString()} out`;
+  const cached = u.cache_read ? ` (${u.cache_read.toLocaleString()} cached)` : '';
+  const tok = `${u.tokens_in.toLocaleString()} in${cached} · ${u.tokens_out.toLocaleString()} out`;
   if (!u.priced) return `${tok} · no cost (local/subscription or no price set)`;
-  return `${tok} · $${u.cost_usd < 0.01 ? u.cost_usd.toFixed(4) : u.cost_usd.toFixed(3)}`;
+  const saved = u.cache_saved_usd && u.cache_saved_usd > 0 ? ` · cache saved $${u.cache_saved_usd < 0.01 ? u.cache_saved_usd.toFixed(4) : u.cache_saved_usd.toFixed(3)}` : '';
+  return `${tok} · $${u.cost_usd < 0.01 ? u.cost_usd.toFixed(4) : u.cost_usd.toFixed(3)}${saved}`;
+}
+/** Hover text of a number's source mark. */
+export function sourceLabel(m: SourceMark) {
+  const s = m.source || ({} as SourceMark['source']);
+  if (s.kind === 'tool') return `${m.raw}: from the ${s.name} tool result${s.call != null ? ` (call ${s.call + 1} of this chat)` : ''}${s.audit_id ? ' · click to open it' : ''}`;
+  if (s.kind === 'message') return `${m.raw}: from your own message`;
+  if (s.kind === 'knowledge') return `${m.raw}: from your knowledge base, memory or instructions`;
+  if (s.kind === 'deep_pass') return `${m.raw}: from a tool result of the deep-analysis passes`;
+  return `${m.raw}: found in this chat's sources`;
 }
 const tfLabel = (tf: string) => (tf === '60' ? 'H1' : tf === '240' ? 'H4' : tf === 'D' ? 'D1' : tf === 'W' ? 'W1' : /^\d+$/.test(tf) ? `M${tf}` : tf);
 
-/** Answer text with the numbers the grounding check could not find highlighted. */
-function MarkedText({ text, marks }: { text: string; marks?: string[] }) {
-  const raws = (marks || []).map((m) => m.replace(/ pips$/, '')).filter((m) => m && text.includes(m));
+/** Answer text: numbers the grounding check could not find are highlighted; numbers it matched carry a small source
+ * mark (hover says which tool result, his message or his knowledge; a tool's mark opens that result from the audit log). */
+function MarkedText({ text, marks, sources, onSource }: { text: string; marks?: string[]; sources?: SourceMark[]; onSource?: (m: SourceMark) => void }) {
+  const bad = (marks || []).map((m) => m.replace(/ pips$/, '')).filter((m) => m && text.includes(m));
+  const src = new Map<string, SourceMark>();
+  for (const m of sources || []) {
+    const raw = m.raw.replace(/ pips$/, '');
+    if (raw && text.includes(raw) && !bad.includes(raw) && !src.has(raw)) src.set(raw, m);
+  }
+  const raws = [...bad, ...src.keys()];
   if (!raws.length) return <>{text}</>;
   const esc = [...raws].sort((a, b) => b.length - a.length).map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const parts = text.split(new RegExp(`(${esc.join('|')})`, 'g'));
-  return <>{parts.map((p, i) => (raws.includes(p)
-    ? <mark key={i} className="ai-unverified-num" title="Not found in any tool result, knowledge or your message">{p}</mark>
-    : <Fragment key={i}>{p}</Fragment>))}</>;
+  const parts = text.split(new RegExp(`((?<![\\d.,])(?:${esc.join('|')})(?![\\d]))`, 'g'));
+  return <>{parts.map((p, i) => {
+    if (bad.includes(p)) return <mark key={i} className="ai-unverified-num" title="Not found in any tool result, knowledge or your message">{p}</mark>;
+    const m = src.get(p);
+    if (m) {
+      const open = m.source?.kind === 'tool' && m.source.audit_id && onSource ? () => onSource(m) : undefined;
+      return <span key={i} className={`ai-src-num ${m.source?.kind || ''}`} title={sourceLabel(m)} aria-label={sourceLabel(m)}
+        role={open ? 'button' : undefined} tabIndex={open ? 0 : undefined} onClick={open}
+        onKeyDown={open ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } : undefined}>
+        {p}<sup className="ai-src-mark" aria-hidden="true">{m.source?.kind === 'tool' ? '⁺' : '·'}</sup></span>;
+    }
+    return <Fragment key={i}>{p}</Fragment>;
+  })}</>;
+}
+
+/** The tool result a number came from, read back from the audit log. */
+function SourceView({ view, onClose }: { view: { mark: SourceMark; row?: any; error?: string }; onClose: () => void }) {
+  const r = view.row;
+  return (
+    <div className="ai-card ai-source" role="dialog" aria-label="Source of a number">
+      <div className="ai-card-head"><b>Source of {view.mark.raw}</b><span className="ai-grow" />
+        <button type="button" className="ai-link" onClick={onClose} aria-label="Close source">Close</button></div>
+      {view.error ? <div className="bad">{view.error}</div> : !r ? <div className="muted">Loading…</div> : <>
+        <div className="muted">{r.name} · audit row #{r.id} · {new Date(r.time_ms).toLocaleString()}</div>
+        {r.args && Object.keys(r.args).length > 0 && <div className="ai-source-args"><span className="muted">Called with</span> <code>{JSON.stringify(r.args)}</code></div>}
+        <pre className="ai-source-json">{typeof r.result === 'string' ? r.result : JSON.stringify(r.result, null, 2)}</pre>
+      </>}
+    </div>
+  );
+}
+
+const DIR_ICON: Record<string, string> = { bullish: '▲', bearish: '▼', neutral: '◆', unclear: '?' };
+/** Headlines for his eyes only: the model got only the checked fields (currency, event, direction, impact). */
+function NewsCard({ items }: { items: NewsItem[] }) {
+  return (
+    <div className="ai-card ai-news" role="group" aria-label="News headlines">
+      <div className="ai-card-head"><b>Headlines</b><span className="ai-grow" /><span className="muted">the AI saw only the fields on the right</span></div>
+      <ul className="ai-news-list">
+        {items.map((n, i) => (
+          <li key={i}>
+            <span className="ai-news-title">{n.title}</span>
+            <span className="ai-news-meta">
+              <span className={`ai-bias ${n.direction}`}>{DIR_ICON[n.direction] || '?'} {n.currency}</span>
+              <span className="ais-chip">{n.event.replace('_', ' ')}</span>
+              <span className={`ais-chip ${n.impact === 'high' ? 'warn' : ''}`}>{n.impact}</span>
+              <span className="muted">{n.source}{n.time ? ` · ${n.time.slice(11, 16)} UTC` : ''}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function AnalysisCard({ a }: { a: any }) {
@@ -108,6 +179,10 @@ export function AIChat() {
   const [fallback, setFallback] = useState('');
   const [deep, setDeep] = useState(false); // off by default; never remembered between starts
   const [deepAsk, setDeepAsk] = useState<{ q: string; pid: string; est: any } | null>(null);
+  const [srcView, setSrcView] = useState<{ mark: SourceMark; row?: any; error?: string } | null>(null);
+  const [briefs, setBriefs] = useState<any[] | null>(null); // the morning-brief panel (null = closed)
+  const [briefNew, setBriefNew] = useState(0);
+  const [briefOpen, setBriefOpen] = useState<any | null>(null);
   const sessionProvider = useRef('');
   const proposals = useApp((s) => s.proposals);
   const accountId = useApp((s) => s.activeAccount);
@@ -125,6 +200,24 @@ export function AIChat() {
     }).catch(() => {});
   }
   useEffect(() => { loadProviders(); }, []);
+  // a scheduled morning brief arrives as an engine event: the bell counts it and the notification centre lists it
+  useEffect(() => onEngineEvent((e: any) => {
+    if (e.type !== 'ai_brief') return;
+    setBriefNew((n) => n + 1);
+    notify('info', `Morning brief ready${e.brief?.watchlist?.length ? ` (${e.brief.watchlist.join(', ')})` : ''}`, 'info');
+  }), []);
+  async function openBriefs() {
+    setBriefNew(0);
+    try { setBriefs((await api('/ai/brief?limit=10')).history); } catch (err: any) { toast(err.message, 'bad'); }
+  }
+  async function showBrief(id: number) {
+    try { setBriefOpen(await api(`/ai/briefs/${id}`)); } catch (err: any) { toast(err.message, 'bad'); }
+  }
+  async function openSource(mark: SourceMark) {
+    setSrcView({ mark });
+    try { setSrcView({ mark, row: await api(`/ai/audit/${mark.source.audit_id}`) }); }
+    catch (err: any) { setSrcView({ mark, error: err.message }); }
+  }
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [msgs, proposals, deepAsk]);
 
   const push = (m: Msg) => setMsgs((xs) => [...xs, m]);
@@ -142,7 +235,9 @@ export function AIChat() {
     else if (ev.type === 'tool') push({ role: 'tool', text: `⚙ ${ev.name}${ev.stage ? ` · ${ev.stage}` : ''}` });
     else if (ev.type === 'error') push({ role: 'error', text: ev.message });
     else if (ev.type === 'grounding' && ev.stage === 'revise') push({ role: 'note', text: `Number check: ${ev.unverified.length} number(s) not found in the tool data (${ev.unverified.slice(0, 6).join(', ')}). Asking the AI to fix them…` });
-    else if (ev.type === 'grounding' && ev.stage === 'final' && ev.unverified?.length) patchLastAi({ unverified: ev.unverified });
+    else if (ev.type === 'grounding' && ev.stage === 'final') patchLastAi({ unverified: ev.unverified?.length ? ev.unverified : undefined, marks: ev.marks || [] });
+    else if (ev.type === 'news' && ev.items?.length) push({ role: 'news', text: '', news: ev.items });
+    else if (ev.type === 'compaction') push({ role: 'note', text: `The earlier part of this chat was summarised to keep it fast (${ev.removed_messages} messages, about ${Math.round(ev.tokens_before / 1000)}k → ${Math.round(ev.tokens_after / 1000)}k tokens; ${ev.facts} exact tool values kept).` });
     else if (ev.type === 'usage') patchLastAi({ usage: ev });
     else if (ev.type === 'fallback') push({ role: 'note', text: `${ev.from} did not answer (${String(ev.reason || '').slice(0, 120)}). Using ${ev.label || ev.to} instead.` });
     else if (ev.type === 'analysis') push({ role: 'analysis', text: '', analysis: ev.analysis });
@@ -240,6 +335,8 @@ export function AIChat() {
           {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}{p.key_ref && !p.has_key ? ' (no key)' : ''}</option>)}
         </select>
         <div className="ai-head-actions">
+          <button type="button" className="ai-brief-btn" aria-label={`Morning briefs${briefNew ? `, ${briefNew} new` : ''}`} title="Morning briefs (scheduled in AI settings › Routing)"
+            onClick={() => (briefs ? setBriefs(null) : openBriefs())}>🔔{briefNew > 0 && <span className="ai-brief-badge">{briefNew}</span>}</button>
           <button onClick={() => { setSession(null); setMsgs([]); setDeepAsk(null); }}>New chat</button>
           <button className="ai-settings-btn" aria-haspopup="dialog" title="Knowledge base, skills, memory, analyses, instructions and evals"
             onClick={() => setShowSettings(true)}>AI settings</button>
@@ -248,8 +345,27 @@ export function AIChat() {
       {showSettings && <AISettings providers={providers} onClose={() => { setShowSettings(false); loadProviders(); }} />}
       <div className="ai-log">
         <div className="muted">Chat for {account?.name ?? '—'} ({account?.kind}). The AI can only propose; you send.</div>
+        {briefs && (
+          <div className="ai-card ai-briefs" role="group" aria-label="Morning briefs">
+            <div className="ai-card-head"><b>Morning briefs</b><span className="ai-grow" /><button type="button" className="ai-link" onClick={() => { setBriefs(null); setBriefOpen(null); }}>Close</button></div>
+            {!briefs.length && <div className="muted">No briefs yet. Turn on the schedule in AI settings › Routing.</div>}
+            <ul className="ai-brief-list">
+              {briefs.map((b) => (
+                <li key={b.id}>
+                  <button type="button" className="ai-link" onClick={() => showBrief(b.id)}>{new Date(b.created_ms).toLocaleString()}</button>
+                  <span className={`ais-chip ${b.status === 'ok' ? 'ok' : 'warn'}`}>{b.status}</span>
+                  <span className="muted">{b.trigger} · {b.watchlist}{b.delivered?.includes('telegram') ? ' · sent to Telegram' : ''}</span>
+                  {b.status !== 'ok' && b.error && <div className="muted">{b.error}</div>}
+                </li>
+              ))}
+            </ul>
+            {briefOpen && <div className="ai-brief-text" aria-label="Brief text">{briefOpen.text || briefOpen.error}
+              {(() => { try { const u = JSON.parse(briefOpen.unverified || '[]'); return u.length ? <div className="ai-unverified">⚠ Unverified numbers: {u.join(', ')}</div> : null; } catch { return null; } })()}</div>}
+          </div>
+        )}
         {msgs.map((m, i) => {
           if (m.role === 'analysis') return <AnalysisCard key={i} a={m.analysis} />;
+          if (m.role === 'news') return <NewsCard key={i} items={m.news || []} />;
           if (m.role === 'pending') return (
             <div key={i} className={`ai-card ai-pending ${m.status}`} role="group" aria-label="Waiting for your confirmation">
               <div className="ai-card-head"><b>{PENDING_TITLE[m.action.kind] || 'Confirm?'}</b><span className="ai-grow" />
@@ -272,7 +388,7 @@ export function AIChat() {
           );
           return (
             <div key={i} className={`msg ${m.role}`}>
-              {m.role === 'ai' ? <MarkedText text={m.text} marks={m.unverified} /> : m.text}
+              {m.role === 'ai' ? <MarkedText text={m.text} marks={m.unverified} sources={m.marks} onSource={openSource} /> : m.text}
               {m.role === 'ai' && m.unverified?.length ? (
                 <div className="ai-unverified" role="note">⚠ These numbers were not found in tool results, knowledge or your message: {m.unverified.join(', ')}. Treat them as unverified.</div>
               ) : null}
@@ -296,6 +412,7 @@ export function AIChat() {
             </div>
           </div>
         ))}
+        {srcView && <SourceView view={srcView} onClose={() => setSrcView(null)} />}
         {deepAsk && (
           <div className="ai-card ai-deep-confirm" role="group" aria-label="Deep analysis cost">
             <div className="ai-card-head"><b>Run deep analysis?</b><span className="ai-grow" /><span className="muted">{est.label}</span></div>

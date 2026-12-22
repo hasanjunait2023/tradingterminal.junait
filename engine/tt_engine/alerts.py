@@ -207,7 +207,12 @@ class AlertService:
             res = await client.post(url, json=body)
             return res.status_code < 300
         except Exception as e:  # noqa: BLE001
-            log.warning("alert delivery to %s failed: %s", url.split("/bot")[0], e)  # never log a bot token
+            msg = str(e)
+            if "/bot" in url:  # never log a bot token: not in the address, not inside the error text either
+                tok = url.split("/bot", 1)[1].split("/", 1)[0]
+                if tok:
+                    msg = msg.replace(tok, "***")
+            log.warning("alert delivery to %s failed: %s", url.split("/bot")[0], msg)
             return False
         finally:
             if self.http is None:

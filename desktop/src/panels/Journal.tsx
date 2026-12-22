@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { api, onEvent } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import './journal.css';
+import { EffCell, EffFacts, MissedTab, ReplayButtons, ReviewTab, ShotStrip, TiltCard } from './Journal2';
 
 // ----- types ------------------------------------------------------------------------------------
 interface Trade {
@@ -23,9 +24,9 @@ interface Calendar { days: CalDay[]; weeks: unknown[]; best_day: number | null; 
 interface BRow { key: string; trades: number; win_rate?: number; net?: number; profit_factor?: number | null; avg_r?: number | null; expectancy?: number; max_drawdown_money?: number }
 type Breakdown = Record<string, BRow[]>;
 interface ImportResult { source: string; found: number; added: number; skipped_existing: number; from_ms: number | null; to_ms: number | null }
-type Tab = 'trades' | 'calendar' | 'breakdown' | 'playbooks';
+type Tab = 'trades' | 'calendar' | 'breakdown' | 'playbooks' | 'missed' | 'review';
 
-const TABS: [Tab, string][] = [['trades', 'Trades'], ['calendar', 'Calendar'], ['breakdown', 'Breakdown'], ['playbooks', 'Playbooks']];
+const TABS: [Tab, string][] = [['trades', 'Trades'], ['calendar', 'Calendar'], ['breakdown', 'Breakdown'], ['review', 'Weekly review'], ['missed', 'Missed'], ['playbooks', 'Playbooks']];
 const EMOTIONS = ['calm', 'confident', 'fearful', 'greedy', 'revenge', 'bored', 'tired'];
 const MISTAKES = ['moved SL', 'early exit', 'oversized', 'no SL plan', 'chased entry', 'overtraded', 'ignored news'];
 const GROUPS: [string, string][] = [['setup', 'Setup'], ['symbol', 'Symbol'], ['weekday', 'Weekday'], ['hour', 'Hour'], ['side', 'Side'], ['plan', 'Plan']];
@@ -176,6 +177,8 @@ export function Journal() {
         {tab === 'calendar' && <CalendarTab source={source} rev={rev} month={month} setMonth={setMonth} pickDay={(d) => { setDay(d); setTab('trades'); }} />}
         {tab === 'breakdown' && <BreakdownTab source={source} rev={rev} />}
         {tab === 'playbooks' && <PlaybooksTab books={books} onSaved={setBooks} />}
+        {tab === 'missed' && <MissedTab source={source} books={books} Modal={Modal} />}
+        {tab === 'review' && <ReviewTab source={source} />}
       </div>
       {importing && <ImportModal onClose={() => setImporting(false)} onImported={imported} />}
     </div>
@@ -202,6 +205,7 @@ function TradesTab({ source, rev, day, clearDay, books, onSaved }: { source: str
   const s = day ? localStats(rows) : data.stats;
   return (
     <>
+      {!day && source && <TiltCard source={source} />}
       <div className="jr-stats" aria-live="polite">
         {day && <button className="jr-chip on" onClick={clearDay} aria-label={`Clear day filter ${fmtDay(day)}`}>{fmtDay(day)} <span aria-hidden>✕</span></button>}
         <span>Trades <b>{s.trades ?? 0}</b></span>
@@ -214,21 +218,21 @@ function TradesTab({ source, rev, day, clearDay, books, onSaved }: { source: str
       </div>
       <div className="jr-scroll">
       <table className="jr-trades">
-        <thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th>Lot</th><th>Entry</th><th>Exit</th><th>Net</th><th>R</th><th>MAE</th><th>MFE</th><th>Held</th><th>Setup</th><th>Playbook</th><th>Rating</th></tr></thead>
+        <thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th>Lot</th><th>Entry</th><th>Exit</th><th>Net</th><th>R</th><th>MAE</th><th>MFE</th><th title="Share of the best open profit the exit kept">Kept</th><th>Held</th><th>Setup</th><th>Playbook</th><th>Rating</th></tr></thead>
         <tbody>
           {rows.map((t) => (
             <tr key={`${t.account_id}|${t.position_id}`} className="clickable" tabIndex={0} onClick={() => setEdit(t)} onKeyDown={onEnter(() => setEdit(t))}
               aria-label={`${t.symbol} ${t.side} net ${f2(t.net)}, open the review`}>
               <td>{t.status === 'open' ? <span className="muted">open</span> : fmtDT(t.close_ms)}</td><td>{t.symbol}</td><td className={t.side}>{t.side}</td><td>{t.volume}</td>
               <td>{px(t.avg_entry)}</td><td>{px(t.avg_exit)}</td><td className={tone(t.net)}>{s2(t.net)}</td>
-              <td className={tone(t.r_multiple)}>{f2(t.r_multiple)}</td><td>{f2(t.mae)}</td><td>{f2(t.mfe)}</td>
+              <td className={tone(t.r_multiple)}>{f2(t.r_multiple)}</td><td>{f2(t.mae)}</td><td>{f2(t.mfe)}</td><EffCell t={t} />
               <td>{fmtDur(t.duration_ms ?? (t.close_ms ? t.close_ms - t.open_ms : null))}</td>
               <td className="jr-text">{t.setup || ''}</td><td className="jr-text">{t.strategy || ''}</td>
               <td className="jr-stars">{t.rating ? <span role="img" aria-label={`${t.rating} of 5`}>{Array.from({ length: Math.min(5, t.rating) }, (_, i) => <Star key={i} />)}</span> : ''}</td>
             </tr>
           ))}
           {!rows.length && (
-            <tr><td colSpan={14} className="muted jr-empty">
+            <tr><td colSpan={15} className="muted jr-empty">
               {loading ? 'Loading…' : day ? 'No trades closed on this day.' : source.startsWith('import:') ? 'This statement holds no closed positions.' : "Closed trades appear here within seconds, from the broker's own history. Import an MT5 statement to review older trades."}
             </td></tr>
           )}
@@ -594,6 +598,7 @@ function TradeEditor({ trade, books, onClose }: { trade: Trade; books: Playbook[
         },
       });
       toast('Journal saved', 'good');
+      window.dispatchEvent(new Event('tt-journal-saved'));
       onClose(true);
     } catch (e: any) { toast(`Journal: ${e.message}`, 'bad'); setBusy(false); }
   }
@@ -609,6 +614,9 @@ function TradeEditor({ trade, books, onClose }: { trade: Trade; books: Playbook[
         <div><span>Held</span><b>{fmtDur(dur)}</b></div>
       </div>
       <div className="muted jr-sub">{trade.volume} lot · entry {px(trade.avg_entry)} → exit {px(trade.avg_exit)} · opened {fmtDT(trade.open_ms)}{trade.account_id.startsWith('import:') ? ` · ${trade.account_id.replace(/^import:/, '')}` : ''}</div>
+      <EffFacts t={trade} />
+      <div className="jx-editor-tools"><ReplayButtons t={trade} onOpened={() => onClose(false)} /></div>
+      <ShotStrip t={trade} />
       <div className="form-grid jr-form" onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}>
         <label>Setup<input list="jr-setups" value={setup} onChange={(e) => setSetup(e.target.value)} placeholder="London ORB, liquidity sweep…" /></label>
         <datalist id="jr-setups">{books.map((b) => <option key={b.name} value={b.name} />)}</datalist>

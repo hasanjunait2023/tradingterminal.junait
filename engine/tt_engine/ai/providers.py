@@ -5,6 +5,15 @@
 - anthropic: the Messages API, converted to/from the internal format.
 - cli: a local command that uses a subscription login (for example Claude Code's `claude -p`).
   It has no native tool calling, so the agent uses the text tool protocol with it.
+
+Prompt caching: the Anthropic path marks the stable prefix with cache_control (the tool list, the stable part of the
+system prompt, and the newest message so a multi-round tool loop reads its own history from the cache). OpenAI-
+compatible providers cache long prefixes automatically; their usage reports prompt_tokens_details.cached_tokens.
+ChatResult.tokens_in is always the whole prompt, cached tokens included; cache_read and cache_write say how many of
+them were read from or written to the cache, so the budget can price them at the provider's discounted rate.
+
+A system message may carry "_cache_prefix" (characters of its content that stay the same between questions); keys
+that start with "_" are internal and never sent to a provider.
 """
 from __future__ import annotations
 
@@ -32,6 +41,19 @@ class ChatResult(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     raw_stop: str = ""
+    cache_read: int = 0   # prompt tokens read from the provider's cache (part of tokens_in)
+    cache_write: int = 0  # prompt tokens written to the cache (part of tokens_in; Anthropic bills them at 1.25x)
+
+
+# price factors of cached prompt tokens relative to the normal input price: Anthropic documents 0.1x for reads and
+# 1.25x for 5-minute writes. OpenAI-compatible discounts differ by model (0.1x-0.5x), so 0.5x is used: the budget
+# never undercounts.
+CACHE_PRICE = {"anthropic": (0.1, 1.25), "openai_compatible": (0.5, 1.0), "cli": (1.0, 1.0)}
+
+
+def public_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Messages without the internal "_" keys."""
+    return [{k: v for k, v in m.items() if not str(k).startswith("_")} for m in messages]
 
 
 class ProviderError(RuntimeError):
@@ -67,7 +89,7 @@ class OpenAICompatible(Provider):
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        body: dict[str, Any] = {"model": self.cfg.model, "messages": messages,
+        body: dict[str, Any] = {"model": self.cfg.model, "messages": public_messages(messages),
                                 "max_tokens": self.cfg.max_output_tokens}
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
@@ -87,8 +109,44 @@ class OpenAICompatible(Provider):
                 parsed = {"_unparsed": args}
             calls.append(ToolCall(id=tc.get("id") or f"call_{len(calls)}", name=tc["function"]["name"], arguments=parsed))
         usage = data.get("usage") or {}
-        return ChatResult(text=msg.get("content") or "", tool_calls=calls, tokens_in=usage.get("prompt_tokens", 0),
-                          tokens_out=usage.get("completion_tokens", 0), raw_stop=choice.get("finish_reason") or "")
+        details = usage.get("prompt_tokens_details") or {}
+        cached = details.get("cached_tokens") if isinstance(details, dict) else 0
+        return ChatResult(text=msg.get("content") or "", tool_calls=calls, tokens_in=usage.get("prompt_tokens", 0) or 0,
+                          tokens_out=usage.get("completion_tokens", 0) or 0, raw_stop=choice.get("finish_reason") or "",
+                          cache_read=int(cached or 0))
+
+
+def system_blocks(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The system prompt as Anthropic text blocks: the stable prefix (marked for the cache) and the part that changes
+    with each question (memory relevant to it), so the cached prefix survives a new question."""
+    blocks: list[dict[str, Any]] = []
+    for m in messages:
+        if m["role"] != "system" or not isinstance(m["content"], str) or not m["content"]:
+            continue
+        text = m["content"]
+        cut = m.get("_cache_prefix")
+        if isinstance(cut, int) and 0 < cut < len(text):
+            blocks.append({"type": "text", "text": text[:cut], "cache_control": {"type": "ephemeral"}})
+            blocks.append({"type": "text", "text": text[cut:]})
+        else:
+            blocks.append({"type": "text", "text": text, "cache_control": {"type": "ephemeral"}})
+    # at most 4 cache breakpoints per request: tools, system and the newest message use 3
+    marked = [b for b in blocks if "cache_control" in b]
+    for b in marked[:-1]:
+        b.pop("cache_control", None)
+    return blocks
+
+
+def mark_last_message(msgs: list[dict[str, Any]]) -> None:
+    """Cache breakpoint on the newest message's last block, so the next round of a tool loop reads the whole
+    conversation so far from the cache."""
+    if not msgs:
+        return
+    content = msgs[-1].get("content")
+    if isinstance(content, list) and content:
+        last = content[-1]
+        if last.get("type") in ("text", "tool_result", "image") and (last.get("type") != "text" or last.get("text")):
+            last["cache_control"] = {"type": "ephemeral"}
 
 
 def to_anthropic(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
@@ -139,20 +197,25 @@ class Anthropic(Provider):
         headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
         if self.api_key:
             headers["x-api-key"] = self.api_key
+        mark_last_message(msgs)
         body: dict[str, Any] = {"model": self.cfg.model, "max_tokens": self.cfg.max_output_tokens, "messages": msgs}
         if system:
-            body["system"] = system
+            body["system"] = system_blocks(messages)
         if tools:
             body["tools"] = [{"name": t["name"], "description": t.get("description", ""),
                               "input_schema": t.get("parameters", {"type": "object"})} for t in tools]
+            body["tools"][-1]["cache_control"] = {"type": "ephemeral"}  # caches the whole tool list
         data = await self._post((self.cfg.base_url or "https://api.anthropic.com").rstrip("/") + "/v1/messages",
                                 headers, body)
         text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
         calls = [ToolCall(id=b["id"], name=b["name"], arguments=b.get("input") or {})
                  for b in data.get("content", []) if b.get("type") == "tool_use"]
         u = data.get("usage") or {}
-        return ChatResult(text=text, tool_calls=calls, tokens_in=u.get("input_tokens", 0),
-                          tokens_out=u.get("output_tokens", 0), raw_stop=data.get("stop_reason") or "")
+        read, write = int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0)
+        # Anthropic's input_tokens counts only the uncached part; tokens_in here is the whole prompt
+        return ChatResult(text=text, tool_calls=calls, tokens_in=int(u.get("input_tokens") or 0) + read + write,
+                          tokens_out=int(u.get("output_tokens") or 0), raw_stop=data.get("stop_reason") or "",
+                          cache_read=read, cache_write=write)
 
 
 class CLIProvider(Provider):

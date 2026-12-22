@@ -189,6 +189,9 @@ export function setChartSymbol(symbol: string, timeframe?: string) {
 /** The active chart workspace of this window (null when no chart panel is open). */
 export function getWorkspace(): VelaWorkspace | null { return ws; }
 
+/** True in the one window that answers chart requests (the one used last): journal screenshots too. */
+export function isAnswerWindow(): boolean { return localStorage.getItem('tt.focusWindow') === WINDOW_ID; }
+
 /** Draw a planned trade (entry, stop, first target) as a Long/Short Position box on the chart. */
 export function drawPlan(entry: number, sl: number, tp: number | null, balance?: number, riskPct?: number): boolean {
   if (!ws) return false;

@@ -28,6 +28,15 @@ around the step. Everything else you do without asking.
 7. **Protection settings:** never turn off `live_guard` on a prop account, never raise `warn_at_fraction` or
    `buffer_fraction`, and never add, change or remove trade-management rules, OCO links or default rules on a live
    or prop account. Never restore a backup without Junait's yes in this session.
+8. **Trade side (2026-12-22):** never turn on the trade copier, arm trading hotkeys or use click-to-place on a live or
+   prop account, and never type LIVE or PROP into the hotkeys' confirm box. Copier, hotkey and click-to-place tests run
+   only on Paper or Exness demo accounts after Junait's yes in this session. Never loosen an exposure cap, never Save a
+   prop preset onto an account without his yes (a preset only fills the form), and never mark an order with an unknown
+   result "executed" or "not executed": that is Junait's call after he looks in MT5. Never run `scripts\update.ps1`
+   or `update.sh` without his yes in this session.
+9. **PC-only routes:** the remote gateway refuses settings (including exposure caps and prop rules), copier config,
+   prop ledger writes, order resolve, the AI morning brief settings and "run now", and confirming AI memory/notes.
+   Do these only in the app on the PC (or not at all where rule 8 says so); never try to reach them another way.
 
 ## 1. Start the log
 ```powershell
@@ -56,7 +65,7 @@ If your tool cannot run a command itself, show Junait the exact command, let him
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 PASS: ends with "Setup finished", engine pytest all passed, desktop `npm test` all passed, build done.
-Log the pass counts (expected on 2026-12-21: engine 288, desktop 45).
+Log the pass counts (expected on 2026-12-21: engine 288, desktop 45; the 2026-12-22 counts are in `STATUS.md`).
 If the repo was set up before 2026-12-21 night, run the script again: the engine now also needs `cryptography`
 and `websockets` (Exness Trader API).
 
@@ -135,6 +144,27 @@ Start the app again on Paper. Junait clicks, you look and log.
    guards)" and run: every offline case passes. This needs no AI key.
 PASS: all five yes. Close the app.
 
+## 6d. New panels of 2026-12-22 on the Paper account (V-APP-DEC22)
+Start the app on Paper. Junait clicks, you look and log.
+0. A layout saved before this update does not show the new panels. Ctrl+K > "reset layout" (or Ctrl+K > "Open Prop
+   firm tracker" / "Open Trade copier" / "Open Data manager"). PASS: Prop firm, Copier and Data manager open.
+1. **Exposure guard**: ⚙ Settings > Risk rules (Paper) > Exposure guard: set "Max trades per day" 1, Save (restart the app if it says so). One Paper
+   order with SL works; a second is refused with the reason "… trades opened today". Set it back to 0 and Save.
+   Save the account once more: the risk and prop rules are still there (the old reset bug is fixed).
+2. **Prop firm** panel: Tracker, Rules and Ledger tabs show. Pick a preset in Rules: the form fills, nothing is saved.
+   Do not press Save (rule 8).
+3. **Copier** panel: shows OFF; do not turn it on here.
+4. **Hotkeys** (order ticket > Hotkeys tab): bind Buy to a free combo, arm Paper, press it: one Paper buy with the
+   one-click SL. Reload the window: hotkeys are disarmed. **Click-to-place**: chart ⊕ Place order (or Alt+click)
+   below price on a buy: a confirm with the risk preview opens; Place puts a Paper limit order; cancel it after.
+5. **Research**: Data manager lists Paper data; Strategy tester > a rule template > repaint check runs and reports;
+   Forward tests > new shadow test on Paper starts and lists bars as they close.
+6. **Journal**: close a Paper trade: the editor shows entry and exit screenshots; Trades tab shows the tilt card;
+   Missed tab saves a missed setup and evaluates it; Weekly review shows this week.
+7. **AI settings**: the morning brief section shows (do not turn it on yet, step 13b item 10); Analyses shows the
+   Brier and proposal-outcome tables; the audit Verify button says the chain is intact.
+PASS: all items as written. Close the app.
+
 ## 7. Packaged exe (V-PACKAGE)
 ```powershell
 cd desktop; npm run dist; cd ..
@@ -142,6 +172,12 @@ Get-ChildItem desktop\release\*.exe
 ```
 PASS: one portable exe exists. Start it: same checks as step 6 items 1 and 3 (Pine must work in the exe).
 The exe uses this repo's `engine\.venv` (path written at build time); rebuild if the repo folder moves.
+
+## 7b. Chart bench on his GPU (V-BENCH, optional)
+`tests-ui/bench_chart.mjs` needs Playwright. 🛑 **STOP.** Ask: "Chart speed bench চালাব? এর জন্য একটা আলাদা scratch
+folder-এ `npm i -D playwright` install করতে হবে। হ্যাঁ/না". Only after his yes, with the engine and `npm run dev` running,
+follow README "Performance bench" (`$env:HEADED="1"`, `CHROME_PATH`, `TT_PORT`). PASS: p95 frame at most 16.7 ms at
+10k bars and 33 ms at 100k. Log the printed JSON.
 
 ## 8. Calendar and news feeds (V-FEEDS)
 ```powershell
@@ -155,6 +191,15 @@ cd engine; .venv\Scripts\python -m tt_engine.verify orderflow --source binance-f
 ```
 PASS: status live, trades > 0, crossed_samples 0 over 10 minutes. Repeat with `--source binance-spot --seconds 120`.
 If the status keeps saying resync/reconnecting, log the detail text; a regional block of Binance shows as HTTP 451/403.
+
+## 9b. Order-flow recorder, replay, backfill and other venues (V-OF-RECORD, V-OF-VENUES)
+Public market data only, no keys, no orders (`docs/ORDERFLOW.md`). In the app, Order flow on Binance futures BTCUSDT:
+1. **Record** for 5 minutes, **Stop**; **Replay…** lists the session; Replay plays it at 10x, seek works, Exit replay
+   goes back to live. **Backfill…** one hour of BTCUSDT: a session appears and replays the footprint.
+2. **Analytics** menu: switch on stacked imbalances and naked POCs: marks appear on the footprint.
+3. **Multi-venue**: Binance, Bybit and OKX switches; each venue shows liquidity and a spot vs perp delta line.
+   Bybit and OKX were never run against the live feeds before this.
+PASS: each item works; log any venue that does not connect with the detail text (a regional block shows as HTTP 403/451).
 
 ## 10. MT5 account (V-MT5-CONNECT)
 For each account Junait wants, starting with an Exness **demo**:
@@ -208,6 +253,13 @@ XAUUSD chart loads, ticks move. Orders on it only inside step 11 with the same y
 PASS: all of that. Log what `docs/BROKER_APIS.md` "Verify on the PC" item 5 asks (WebSocket subprotocol, tick
 message shape, commission sign, swap deals, real limits) without any key, login or account number.
 
+## 10d. Local market-data store (V-DATASTORE)
+🛑 **STOP.** Ask: "Backtest-এর history বাড়াতে MT5-এ Tools > Options > Charts > "Max bars in chart" বড় করবে (যেমন
+Unlimited বা 5000000)? এতে MT5 বেশি RAM নেয়। নিজে বদলে MT5 restart করো।" Junait decides and changes it himself.
+Then in the app: Data manager > Backfill XAUUSD M1 for the demo account. PASS: coverage shows the range, the quality
+report lists gaps (weekends) and spikes, and a rule backtest on that range says it used the local store. Log the range
+and the bar count. The first backfill stays capped by "Max bars in chart".
+
 ## 11. Demo orders (V-ORDERS, V-LATENCY)
 🛑 **STOP.** Ask: "Exness demo account-এ test order চালাব? (minimum lot, প্রতিটায় stop loss, শুধু demo) হ্যাঁ/না"
 Only after his yes, with the desktop app closed:
@@ -247,6 +299,31 @@ Also on the same demo, same yes (V-MANAGE, V-OCO):
    two. Log the times.
 PASS: each item as written, no rejection loop in `engine.log`. Stop managing and close everything on the demo after.
 
+Also on the same demo, same yes (V-HOTKEYS, V-JOURNAL-SHOTS, V-EXPOSURE):
+1. **Hotkeys**: bind Buy, Sell, Flatten, Break-even, Cancel pendings, Reverse; arm the **demo** account only. Each key
+   does what it says in MT5 (minimum lot, SL from the one-click settings). Reload: disarmed. Never on live/prop.
+2. **Click-to-place** on the demo: one buy limit and one sell stop by click, risk preview shown, both appear in MT5
+   with SL; cancel them after.
+3. **Journal screenshots** with real MT5 fills: the closed demo trades show entry and exit pictures; exit efficiency and
+   *Replay on chart* match MT5 History.
+4. **Trades per day near midnight**: ⚙ > Risk rules (demo) > Exposure guard "Max trades per day" 1. One trade before the
+   broker's midnight (Exness server time is UTC+0, so 06:00 Dhaka), then one after: the second is allowed because the
+   count follows the MT5 server day, not the PC's day. Set it back to 0.
+5. **Symbol suffixes**: on an account whose symbols have a suffix (`XAUUSDm`), set a small "Max net risk per currency, %"
+   and check that the refusal names XAU or USD (the suffix is understood); `GET /exposure/<account>` lists the order
+   under metals. Set it back to 0.
+PASS: each item as written. Close everything on the demo after.
+
+**Empty reads (V-MT5-EMPTY)**: on a demo account with no positions and no pending orders, `GET /positions` and `GET /orders` answer empty lists, not a broker error (the engine now treats a failed MT5 read as an error, never as flat). PASS: empty lists, no error. FAIL: tell him and stop trading tests.
+
+**Copier (V-COPIER)** 🛑 **STOP.** Ask: "Trade copier test করব? দুটো Exness demo account লাগবে (একটা master, একটা
+follower), দুটোই app-এ যোগ করা। শুধু demo, minimum lot, প্রতিটায় SL। হ্যাঁ/না". Only after his yes: Copier panel, master =
+demo 1, follower = demo 2 (risk % 0.5 or multiplier 1, symbol map if the suffixes differ), turn it on. On the master:
+open a minimum-lot position with SL, then (0.02 lot) a partial close, tighten the SL, widen the SL, close. Restart the
+app once in between. PASS: the follower gets one copy (comment tag `cp-…`), the partial closes the same share, the
+tighter SL follows, the wider SL follows only if the follower's risk rules allow it, the close follows, and no second
+copy appears after the restart. Turn the copier off after. Never with a live or prop account.
+
 ## 12. Day boundary (V-DAYSTART)
 On the next trading day after step 11, open the app: the daily-loss meter must start from the day's opening
 balance (compare with MT5's History for that day). Log both numbers.
@@ -266,6 +343,12 @@ loss floor আর max loss floor দেখাবে?"
    `day_start_provisional: true` for that account. After the market opens on Monday it turns false and the
    daily-loss meter's start matches MT5 History for the day. Log both.
 PASS: numbers match the dashboard (within rounding); provisional start corrected.
+
+## 12c. Prop presets and tracker (V-PROP-PRESETS, look only)
+🛑 **STOP.** Ask: "Prop firm panel-এর preset গুলো (FTMO, FundedNext, The5ers, FundingPips, E8) 2026-12-22-এ firm-এর
+নিজের page থেকে নেওয়া। তোমার firm-এর preset-টা ব্যবহার করার আগে সেই page খুলে মিলিয়ে দেখবে? preset শুধু form ভরায়,
+Save তুমি নিজে করবে।" Then, with his prop account: the Tracker tab's target, days, best-day share and loss levels
+match the firm's dashboard. Log only percentages and counts (no amounts, no login). You change nothing.
 
 ## 13. Statement import (V-IMPORT)
 🛑 **STOP.** Ask: "MT5-এর History tab-এ right-click > Report > HTML দিয়ে একটা account-এর report save করবে?
@@ -318,6 +401,11 @@ On the Exness **demo** only, after step 11 and with Junait's same yes:
    the no-SL position from item 1 sends one Telegram message (not one per refresh); Junait closes the demo MT5
    terminal for more than a minute: one "disconnected" message, then "connection is back" after he starts it.
    PASS: each message arrives once. SKIPPED if he does not want Telegram.
+10. **Morning brief (V-BRIEF):** 🛑 ask: "প্রতিদিন সকালে AI morning brief চাও? AI settings-এ সময়, দিন, watchlist আর
+   provider নিজে ঠিক করো (প্রতিবার provider-এ সামান্য খরচ হয়)। Telegram-এ পেতে item 9-এর chat id লাগবে।" The brief
+   runs only inside the engine process the app starts, so the app must be running at that time (a run missed by up
+   to 3 hours happens at the next start). PASS: at the set time a brief appears in AI settings history and the bell,
+   and on Telegram if the chat id is set; it holds no orders, alerts or notes. SKIPPED if he does not want it.
 
 **Windows settings (tell Junait, he decides):** Settings > Windows Update > Advanced options > Active hours
 (set his trading hours so Windows does not restart then); Settings > System > Power: "When plugged in, put my
@@ -341,6 +429,17 @@ After the first push of a fix branch (see "Fix loop"), open the repo's Actions t
 🛑 Branch protection for `main` (require the `test` checks) is Junait's GitHub setting: tell him where it is
 (Settings > Branches > Add rule > main > Require status checks) and let him decide. You do not change repo settings.
 
+## 16. Update script (V-UPDATE)
+🛑 **STOP.** Ask: "Update script (`scripts\update.ps1`) একবার test করব? এটা app বন্ধ করে, backup নেয়, নতুন code আনে,
+test চালায়, fail হলে আগের commit-এ ফেরে। কোনো position বা pending order খোলা থাকলে চলবে না। হ্যাঁ/না". Only after his
+yes, on a clean checkout (`git status` shows nothing) with no positions or pending orders on any account:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\update.ps1
+```
+There is no dry-run switch: this is a real update to `origin/main`. PASS: exit code 0, a `pre-update` backup in
+`backup list`, tests passed, `runtime\update-last.json` names the previous commit. This .ps1 was never run before
+(no PowerShell in the build container): log any error word for word and fix it under "Fix loop".
+
 ## Fix loop
 1. Read the error, find the cause (`engine/tt_engine/...` for the engine, `desktop/src/...` for the UI,
    `%LOCALAPPDATA%\TradingTerminal\engine.log` for runtime errors).
@@ -352,7 +451,8 @@ After the first push of a fix branch (see "Fix loop"), open the repo's Actions t
 
 ## When everything required has passed
 Required: V-INSTALL, V-DOCTOR, V-KEYRING, V-APP-DEV, V-APP-FEATURES, V-APP-NIGHT, V-PACKAGE, V-FEEDS, V-OF-BINANCE,
-V-MT5-CONNECT, V-MT5-AI, V-ORDERS, V-DEMO-FEATURES, V-MANAGE, V-OCO, V-LATENCY, V-RESTART, V-BACKUP, V-CI
+V-MT5-CONNECT, V-MT5-AI, V-ORDERS, V-DEMO-FEATURES, V-MANAGE, V-OCO, V-LATENCY, V-RESTART, V-BACKUP, V-CI,
+V-APP-DEC22, V-OF-RECORD, V-OF-VENUES, V-DATASTORE, V-HOTKEYS, V-JOURNAL-SHOTS, V-EXPOSURE
 (V-DAYSTART the next day, V-WEEKEND on the next weekend). When Junait provides what they need: V-IMPORT, V-PROP-GUARD,
-V-NOTIFY, V-EXNESS-API. Update `STATUS.md` > VERIFY-ON-PC with PASS and the date for each, push,
+V-NOTIFY, V-EXNESS-API, V-MT5-EMPTY, V-COPIER, V-PROP-PRESETS, V-BRIEF, V-UPDATE, V-BENCH. Update `STATUS.md` > VERIFY-ON-PC with PASS and the date for each, push,
 and give Junait a short summary in Bangla: what passed, what failed and what you fixed, what still waits on him.

@@ -89,7 +89,7 @@ function KnowledgeTab() {
   const [doc, setDoc] = useState({ ...EMPTY_DOC });
   const [dirty, setDirty] = useState(false);
   const [showEmb, setShowEmb] = useState(false);
-  const [emb, setEmb] = useState({ enabled: false, base_url: 'http://127.0.0.1:11434', model: 'nomic-embed-text' });
+  const [emb, setEmb] = useState<{ enabled: boolean; base_url: string; model: string; remote?: boolean }>({ enabled: false, base_url: 'http://127.0.0.1:11434', model: 'nomic-embed-text', remote: false });
   const file = useRef<HTMLInputElement>(null);
 
   const load = () => api(`/ai/knowledge${kind ? `?kind=${kind}` : ''}`).then((r) => {
@@ -148,7 +148,7 @@ function KnowledgeTab() {
     if (n) { toast(`Imported ${n} file${n > 1 ? 's' : ''}`, 'good'); load(); }
   }
   async function saveEmb() {
-    try { const r = await api('/ai/embeddings', { method: 'PUT', json: emb }); setEmb(r); toast(r.enabled ? 'Semantic search on' : 'Semantic search off', 'good'); }
+    try { const { remote, ...rest } = emb; const r = await api('/ai/embeddings', { method: 'PUT', json: { ...rest, remote_embeddings: !!remote } }); setEmb(r); toast(r.enabled ? 'Semantic search on' : 'Semantic search off', 'good'); }
     catch (e) { err(e); }
   }
   const set = (patch: Partial<typeof doc>) => { setDoc({ ...doc, ...patch }); setDirty(true); };
@@ -199,6 +199,8 @@ function KnowledgeTab() {
             <label className="ais-inline"><input type="checkbox" checked={emb.enabled} onChange={(e) => setEmb({ ...emb, enabled: e.target.checked })} /> Use Ollama embeddings (hybrid ranking)</label>
             <label>Ollama URL<input value={emb.base_url} onChange={(e) => setEmb({ ...emb, base_url: e.target.value })} /></label>
             <label>Embedding model<input value={emb.model} onChange={(e) => setEmb({ ...emb, model: e.target.value })} /></label>
+            <label className="ais-inline"><input type="checkbox" checked={!!emb.remote} onChange={(e) => setEmb({ ...emb, remote: e.target.checked })} /> Use a remote embeddings server (not on this PC)</label>
+            {emb.remote && <div className="warn ais-note" role="alert">! Every knowledge document and note (and each search) is sent as text to {emb.base_url || 'that server'}: it leaves this PC. Use only a server you run and trust, over https or a private network.</div>}
             <div className="muted ais-note">Free and local: <code>ollama pull nomic-embed-text</code>. Without it, search still works (BM25).</div>
             <div className="ais-actions"><button type="button" className="primary" onClick={saveEmb}>Save</button></div>
           </div>
@@ -439,6 +441,29 @@ function AnalysesTab() {
             ))}
           </tbody></table>
       )}
+      {(data?.track_record?.by_model?.length > 0 || data?.track_record?.by_skill?.length > 0) && (
+        <div className="ais-row ais-top">
+          {data.track_record.by_model?.length > 0 && (
+            <table className="ais-table ais-grow"><caption className="ais-caption">By model</caption>
+              <thead><tr><th>Provider</th><th>Model</th><th>Scored</th><th>Hit rate</th><th>Brier</th><th>Avg conf.</th></tr></thead><tbody>
+                {data.track_record.by_model.map((r: any) => (
+                  <tr key={r.provider + r.model}><td>{r.provider}</td><td>{r.model || '—'}</td><td>{r.n}</td><td>{pct(r.hit_rate)}</td>
+                    <td>{num(r.brier)}</td><td>{pct(r.avg_confidence)}</td></tr>
+                ))}
+              </tbody></table>
+          )}
+          {data.track_record.by_skill?.length > 0 && (
+            <table className="ais-table ais-grow"><caption className="ais-caption">By skill</caption>
+              <thead><tr><th>Skill</th><th>Scored</th><th>Hit rate</th><th>Brier</th></tr></thead><tbody>
+                {data.track_record.by_skill.map((r: any) => (
+                  <tr key={r.skill}><td>{r.skill === 'none' ? <span className="muted">no skill loaded</span> : r.skill}</td><td>{r.n}</td>
+                    <td>{pct(r.hit_rate)}</td><td>{num(r.brier)}</td></tr>
+                ))}
+              </tbody></table>
+          )}
+        </div>
+      )}
+      <ProposalOutcomesBox />
       <div className="ais-scroll">
         <table className="ais-table"><caption className="ais-caption">Analyses</caption>
           <thead><tr><th>Made</th><th>Symbol</th><th>TF</th><th>Bias</th><th>Conf.</th><th>Horizon</th><th>Outcome</th><th>Brier</th><th>Summary</th><th /></tr></thead><tbody>
@@ -456,6 +481,49 @@ function AnalysesTab() {
           </tbody></table>
       </div>
     </div>
+  );
+}
+
+/** What became of the AI's trade proposals: the trades he took, and the ones he passed on scored as shadow trades. */
+function ProposalOutcomesBox() {
+  const [d, setD] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  async function check(quiet = false) {
+    setBusy(true);
+    try { const r = await api('/ai/proposals/outcomes/check', { json: {} }); if (!quiet) toast(`Linked ${r.linked}, scored ${r.scored}`, 'good'); }
+    catch (e) { if (!quiet) err(e); }
+    try { setD(await api('/ai/proposals/outcomes?limit=50')); } catch (e) { if (!quiet) err(e); }
+    setBusy(false);
+  }
+  useEffect(() => { check(true); }, []);
+  const s = d?.summary;
+  const r = (x?: number | null) => (x == null ? '—' : `${x > 0 ? '+' : ''}${x.toFixed(2)}R`);
+  return (
+    <section className="ais-box" aria-label="Proposal hit rate">
+      <div className="ais-row"><h4 className="ais-grow">Trade proposals: hit rate</h4>
+        <button type="button" className="ais-small" onClick={() => check()} disabled={busy}>{busy ? 'Checking…' : 'Check now'}</button></div>
+      {!s ? <div className="muted">Loading…</div> : <>
+        <div className="ais-hit-grid" aria-label="Proposal outcomes">
+          <div><span className="muted">All proposals</span><b>{pct(s.all.hit_rate)}</b><span className="muted">{s.all.scored} scored · {s.all.open} open</span></div>
+          <div><span className="muted">You took</span><b>{pct(s.taken.hit_rate)}</b><span className="muted">{s.taken.scored} trades · avg {r(s.taken.avg_r)}</span></div>
+          <div><span className="muted">You passed on (shadow)</span><b>{pct(s.passed.hit_rate)}</b><span className="muted">{s.passed.scored} scored · avg {r(s.passed.avg_r)}</span></div>
+          <div><span className="muted">Your filter edge</span><b className={s.filter_edge_r == null ? '' : s.filter_edge_r >= 0 ? 'good' : 'bad'}>{r(s.filter_edge_r)}</b><span className="muted">avg R taken − passed</span></div>
+        </div>
+        <div className="muted ais-note">{s.note}</div>
+        {d.items?.length > 0 && (
+          <div className="ais-scroll ais-short">
+            <table className="ais-table"><thead><tr><th>Made</th><th>Symbol</th><th>Side</th><th>Decision</th><th>Kind</th><th>Outcome</th><th>R</th><th>Model</th></tr></thead><tbody>
+              {d.items.map((o: any) => (
+                <tr key={o.proposal_id}><td>{fmtTime(o.created_ms)}</td><td>{o.symbol}</td><td>{o.side}</td><td>{o.decision}</td>
+                  <td>{o.kind === 'real' ? 'trade' : 'shadow'}</td>
+                  <td>{o.status === 'open' ? <span className="muted">waiting</span> : <span className={`ais-chip ${o.outcome === 'win' ? 'ok' : o.outcome === 'loss' ? 'warn' : ''}`}>{o.outcome || o.status}</span>}</td>
+                  <td>{o.r_multiple == null ? '—' : o.r_multiple.toFixed(2)}</td><td className="muted">{o.model || o.provider || '—'}</td></tr>
+              ))}
+            </tbody></table>
+          </div>
+        )}
+      </>}
+    </section>
   );
 }
 
@@ -503,6 +571,8 @@ function InstructionsTab({ providers }: { providers: any[] }) {
       )}
       <div className="ais-grid2">
         <RoutingBox providers={providers} savedDefault={saved?.default_provider} />
+        <BriefBox providers={providers} />
+        <AuditBox />
         <Mt5SafetyBox />
       </div>
     </div>
@@ -512,9 +582,11 @@ function InstructionsTab({ providers }: { providers: any[] }) {
 /** Fallback chain, local-model fallback and the daily budget cap, with today's and this month's spend. */
 function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefault?: string }) {
   const [r, setR] = useState<any>(null);
-  const [form, setForm] = useState({ fallback: [] as string[], auto_ollama: true, daily_budget_usd: '0' });
+  const [form, setForm] = useState({ fallback: [] as string[], auto_ollama: true, daily_budget_usd: '0', context_budget_tokens: '24000', news_reader: '' });
   const [add, setAdd] = useState('');
-  const load = () => api('/ai/routing').then((x) => { setR(x); setForm({ fallback: x.fallback, auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0) }); }).catch(err);
+  const toForm = (x: any) => ({ fallback: x.fallback, auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0),
+    context_budget_tokens: String(x.context_budget_tokens || 24000), news_reader: x.news_reader || '' });
+  const load = () => api('/ai/routing').then((x) => { setR(x); setForm(toForm(x)); }).catch(err);
   useEffect(() => { load(); }, [savedDefault]);
   if (!r) return <div className="ais-box"><h4>Model routing and budget</h4><div className="muted">Loading…</div></div>;
   const label = (id: string) => providers.find((p) => p.id === id)?.label || r.providers.find((p: any) => p.id === id)?.label || id;
@@ -527,11 +599,15 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
   };
   const budget = Number(form.daily_budget_usd);
   const budgetOk = Number.isFinite(budget) && budget >= 0 && budget <= 1000;
-  const dirty = JSON.stringify(form.fallback) !== JSON.stringify(r.fallback) || form.auto_ollama !== r.auto_ollama || budget !== r.daily_budget_usd;
+  const ctx = Number(form.context_budget_tokens);
+  const ctxOk = Number.isInteger(ctx) && ctx >= 4000 && ctx <= 400000;
+  const dirty = JSON.stringify(form.fallback) !== JSON.stringify(r.fallback) || form.auto_ollama !== r.auto_ollama || budget !== r.daily_budget_usd
+    || ctx !== r.context_budget_tokens || form.news_reader !== (r.news_reader || '');
   async function save() {
     try {
-      const x = await api('/ai/routing', { method: 'PUT', json: { fallback: form.fallback, auto_ollama: form.auto_ollama, daily_budget_usd: budget } });
-      setR(x); setForm({ fallback: x.fallback, auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0) });
+      const x = await api('/ai/routing', { method: 'PUT', json: { fallback: form.fallback, auto_ollama: form.auto_ollama, daily_budget_usd: budget,
+        context_budget_tokens: ctx, news_reader: form.news_reader } });
+      setR(x); setForm(toForm(x));
       toast('Routing and budget saved', 'good');
     } catch (e) { err(e); }
   }
@@ -572,13 +648,111 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
           <input type="number" min={0} max={1000} step={0.5} value={form.daily_budget_usd} aria-invalid={!budgetOk}
             onChange={(e) => setForm({ ...form, daily_budget_usd: e.target.value })} />
         </label>
+        <label>Compact a chat above, tokens
+          <input type="number" min={4000} max={400000} step={1000} value={form.context_budget_tokens} aria-invalid={!ctxOk}
+            title="Older turns of a long chat are summarised (exact tool values kept) so it stays fast and cheap"
+            onChange={(e) => setForm({ ...form, context_budget_tokens: e.target.value })} />
+        </label>
+        <label>News reader
+          <select aria-label="News reader" value={form.news_reader} onChange={(e) => setForm({ ...form, news_reader: e.target.value })}
+            title="Headlines are read by a separate call with no tools; the chat model gets only checked fields (currency, event, direction, impact)">
+            <option value="">Rules (no model, free)</option>
+            {r.providers.map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.free ? ' (free)' : ''}</option>)}
+          </select>
+        </label>
         <span className="ais-grow" />
-        <button type="button" className="primary ais-end" disabled={!dirty || !budgetOk} onClick={save}>Save routing</button>
+        <button type="button" className="primary ais-end" disabled={!dirty || !budgetOk || !ctxOk} onClick={save}>Save routing</button>
       </div>
       <div className="muted ais-note" aria-label="AI spend">
         Today ${sp.today_usd.toFixed(3)}{sp.daily_budget_usd ? ` of $${sp.daily_budget_usd}` : ''} · this month ${sp.month_usd.toFixed(2)}
         {sp.monthly_budget_usd ? ` of $${sp.monthly_budget_usd} (monthly cap in settings.json)` : ' (no monthly cap)'} · local day, from the audit log and each provider's prices
       </div>
+      {r.cache_month && (
+        <div className="muted ais-note" aria-label="Prompt cache">
+          Prompt cache this month: {r.cache_month.cache_read_tokens.toLocaleString()} tokens read from the cache
+          {r.cache_month.cached_share != null ? ` (${Math.round(r.cache_month.cached_share * 100)}% of prompts)` : ''} · saved about ${r.cache_month.saved_usd.toFixed(3)}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The scheduled morning brief: read-only tools only; never creates alerts, memory or proposals. Settings are PC only. */
+function BriefBox({ providers }: { providers: any[] }) {
+  const [d, setD] = useState<any>(null);
+  const [form, setForm] = useState({ enabled: false, time: '13:30', weekdays_only: true, watchlist: '', provider_id: '', telegram: true });
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<any>(null);
+  const load = () => api('/ai/brief?limit=10').then((x) => {
+    setD(x);
+    const s = x.settings;
+    setForm({ enabled: s.enabled, time: s.time, weekdays_only: s.weekdays_only, watchlist: (s.watchlist || []).join(', '), provider_id: s.provider_id || '', telegram: s.telegram });
+  }).catch(err);
+  useEffect(() => { load(); }, []);
+  if (!d) return <div className="ais-box"><h4>Morning brief</h4><div className="muted">Loading…</div></div>;
+  const wl = form.watchlist.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+  const timeOk = /^([01]\d|2[0-3]):[0-5]\d$/.test(form.time);
+  async function save() {
+    try {
+      await api('/ai/brief/settings', { method: 'PUT', json: { ...form, watchlist: wl } });
+      toast(form.enabled ? `Morning brief scheduled at ${form.time}` : 'Morning brief schedule saved (off)', 'good'); load();
+    } catch (e) { err(e); }
+  }
+  async function runNow() {
+    setBusy(true);
+    try { const r = await api('/ai/brief/run', { json: {} }); toast(r.status === 'ok' ? 'Brief ready' : `Brief ${r.status}: ${r.error || ''}`, r.status === 'ok' ? 'good' : 'bad'); load(); }
+    catch (e) { err(e); }
+    setBusy(false);
+  }
+  return (
+    <section className="ais-box" aria-label="Morning brief">
+      <h4>Morning brief</h4>
+      <div className="muted ais-note">Runs on this PC at the time below (the PC's local time) with read-only tools: calendar, news fields, levels and your risk room for the watchlist. It never proposes trades or creates alerts, memories or notes. It goes to the 🔔 in the AI chat, and to Telegram when account notifications have a Telegram chat id. Budget caps apply.</div>
+      <div className="ais-row">
+        <label className="ais-inline"><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /> On</label>
+        <label>Time (HH:MM)<input aria-label="Brief time" value={form.time} aria-invalid={!timeOk} onChange={(e) => setForm({ ...form, time: e.target.value })} /></label>
+        <label className="ais-grow">Watchlist<input aria-label="Brief watchlist" value={form.watchlist} placeholder="XAUUSD, EURUSD" onChange={(e) => setForm({ ...form, watchlist: e.target.value })} /></label>
+        <label>Provider
+          <select aria-label="Brief provider" value={form.provider_id} onChange={(e) => setForm({ ...form, provider_id: e.target.value })}>
+            <option value="">Default</option>
+            {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="ais-row">
+        <label className="ais-inline"><input type="checkbox" checked={form.weekdays_only} onChange={(e) => setForm({ ...form, weekdays_only: e.target.checked })} /> Weekdays only</label>
+        <label className="ais-inline"><input type="checkbox" checked={form.telegram} onChange={(e) => setForm({ ...form, telegram: e.target.checked })} /> Send to Telegram</label>
+        <span className="ais-grow" />
+        <button type="button" onClick={runNow} disabled={busy || d.running}>{busy ? 'Running…' : 'Run now'}</button>
+        <button type="button" className="primary" disabled={!timeOk || !wl.length} onClick={save}>Save schedule</button>
+      </div>
+      {d.history?.length > 0 && (
+        <div className="ais-scroll ais-short"><table className="ais-table"><caption className="ais-caption">Recent briefs</caption>
+          <thead><tr><th>When</th><th>Run</th><th>Status</th><th>Watchlist</th><th>Sent</th><th>Cost</th><th /></tr></thead><tbody>
+            {d.history.map((b: any) => (
+              <tr key={b.id}><td>{new Date(b.created_ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td>{b.trigger}</td>
+                <td><span className={`ais-chip ${b.status === 'ok' ? 'ok' : 'warn'}`}>{b.status}</span></td><td>{b.watchlist}</td>
+                <td>{b.delivered || '—'}</td><td>{b.cost_usd ? `$${b.cost_usd.toFixed(4)}` : '—'}</td>
+                <td className="row-actions"><button type="button" className="ais-small" onClick={() => api(`/ai/briefs/${b.id}`).then(setOpen).catch(err)}>Open</button></td></tr>
+            ))}
+          </tbody></table></div>
+      )}
+      {open && <div className="ais-brief-text" aria-label="Brief text">{open.text || open.error}</div>}
+    </section>
+  );
+}
+
+/** The AI audit log is a hash chain: a check that no row was edited or removed. */
+function AuditBox() {
+  const [v, setV] = useState<any>(null);
+  async function verify() { try { setV(await api('/ai/audit/verify')); } catch (e) { err(e); } }
+  return (
+    <section className="ais-box" aria-label="Audit log">
+      <div className="ais-row"><h4 className="ais-grow">AI audit log</h4><button type="button" className="ais-small" onClick={verify}>Verify chain</button></div>
+      <div className="muted ais-note">Every model call, tool call and number check is logged on this PC as a hash chain, so an edited or deleted row shows up here. Numbers in answers link to the tool result they came from.</div>
+      {v && (v.ok
+        ? <div className="good" role="status">✓ Intact: {v.checked} chained rows{v.legacy ? ` (+${v.legacy} older rows from before the chain)` : ''}.</div>
+        : <div className="bad" role="status">✕ Broken at row #{v.broken_at}: {v.reason}.</div>)}
     </section>
   );
 }

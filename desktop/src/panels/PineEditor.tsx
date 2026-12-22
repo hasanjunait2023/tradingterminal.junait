@@ -1,7 +1,7 @@
 // Pine Script editor (CodeMirror 6, MIT) with a small Pine highlighter, line numbers, undo and
 // Ctrl+Enter to run.
 import { useEffect, useRef } from 'react';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, indentUnit, bracketMatching } from '@codemirror/language';
@@ -46,6 +46,33 @@ const style = HighlightStyle.define([
   { tag: t.operator, color: '#89ddff' },
 ]);
 
+const lightStyle = HighlightStyle.define([
+  { tag: t.comment, color: '#6a737d', fontStyle: 'italic' },
+  { tag: t.meta, color: '#8250df' },
+  { tag: t.string, color: '#0a7d32' },
+  { tag: t.number, color: '#b35900' },
+  { tag: t.keyword, color: '#8250df' },
+  { tag: t.typeName, color: '#953800' },
+  { tag: t.namespace, color: '#0550ae' },
+  { tag: t.function(t.variableName), color: '#0550ae' },
+  { tag: t.operator, color: '#0a6b8a' },
+]);
+
+const lightTheme = EditorView.theme({
+  '&': { height: '100%', background: '#ffffff', color: '#1f2328', fontSize: '13px' },
+  '.cm-content': { fontFamily: 'JetBrains Mono, Consolas, monospace', caretColor: '#1f2328' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#1f2328' },
+  '.cm-gutters': { background: '#f6f8fa', color: '#8c959f', border: 'none', borderRight: '1px solid #e0e4ea' },
+  '.cm-activeLine': { background: '#f2f5fa' },
+  '.cm-activeLineGutter': { background: '#eaeef2' },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { background: '#b6d4fe !important' },
+  '.cm-matchingBracket': { background: '#d8e6ff', outline: '1px solid #9db8e8' },
+}, { dark: false });
+
+/** The app theme right now: html data-theme, set by the store (dark by default). */
+const appTheme = (): 'dark' | 'light' => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+const themeExt = (th: 'dark' | 'light') => (th === 'light' ? [lightTheme, syntaxHighlighting(lightStyle)] : [theme, syntaxHighlighting(style)]);
+
 const theme = EditorView.theme({
   '&': { height: '100%', background: '#0e131a', color: '#d7dde8', fontSize: '13px' },
   '.cm-content': { fontFamily: 'JetBrains Mono, Consolas, monospace', caretColor: '#fff' },
@@ -58,6 +85,7 @@ export function PineEditor({ value, onChange, onRun }: { value: string; onChange
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const cb = useRef({ onChange, onRun });
+  const themeSlot = useRef(new Compartment());
   cb.current = { onChange, onRun };
 
   useEffect(() => {
@@ -68,14 +96,20 @@ export function PineEditor({ value, onChange, onRun }: { value: string; onChange
         doc: value,
         extensions: [
           lineNumbers(), history(), drawSelection(), highlightActiveLine(), bracketMatching(), indentUnit.of('    '),
-          pine, syntaxHighlighting(style), theme,
+          pine, themeSlot.current.of(themeExt(appTheme())),
           keymap.of([{ key: 'Mod-Enter', run: () => { cb.current.onRun?.(); return true; } }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
           EditorView.updateListener.of((u) => { if (u.docChanged) cb.current.onChange(u.state.doc.toString()); }),
         ],
       }),
     });
     view.current = v;
-    return () => v.destroy();
+    // follow the app's light / dark switch (the store sets html data-theme and fires 'tt-theme')
+    const onTheme = (e: Event) => {
+      const th = (e as CustomEvent).detail === 'light' ? 'light' : (e as CustomEvent).detail === 'dark' ? 'dark' : appTheme();
+      v.dispatch({ effects: themeSlot.current.reconfigure(themeExt(th)) });
+    };
+    window.addEventListener('tt-theme', onTheme);
+    return () => { window.removeEventListener('tt-theme', onTheme); v.destroy(); };
   }, []);
 
   // replace the text when a template is picked (not on every keystroke)

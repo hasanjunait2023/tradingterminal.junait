@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { createEngineProvider } from '../lib/engineProvider';
 import { attachWorkspace, detachWorkspace, syncOrderLines } from '../lib/chartBridge';
 import { getState, toast } from '../lib/store';
 import { OneClickStrip } from './OneClick';
+import { ClickPlace } from './ClickPlace';
 
 import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 
@@ -25,6 +26,8 @@ const pineEngine = () => new PineWorkerEngine({ workerUrl: new URL('pine-worker.
 
 export function ChartPanel({ layout = false as false | string }) {
   const host = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const [wsObj, setWsObj] = useState<any>(null);
   useEffect(() => {
     if (!host.current) return;
     checkPineWorker();
@@ -39,17 +42,19 @@ export function ChartPanel({ layout = false as false | string }) {
       persist: true,
     } as any);
     attachWorkspace(ws);
+    setWsObj(ws);
     (ws as any).chart?.ready?.().then(() => syncOrderLines()).catch(() => {});
     const ro = new ResizeObserver(() => (ws as any).chart?.resize?.());
     ro.observe(host.current);
     const onTheme = (e: Event) => { try { (ws as any).setTheme((e as CustomEvent).detail); } catch { /* older Vela */ } };
     window.addEventListener('tt-theme', onTheme);
-    return () => { window.removeEventListener('tt-theme', onTheme); ro.disconnect(); detachWorkspace(); ws.destroy(); };
+    return () => { setWsObj(null); window.removeEventListener('tt-theme', onTheme); ro.disconnect(); detachWorkspace(); ws.destroy(); };
   }, [layout]);
   return (
-    <div className="chart-wrap">
+    <div className="chart-wrap" ref={wrap}>
       <div ref={host} className="chart-host" />
       {!layout && <OneClickStrip />}
+      {!layout && <ClickPlace ws={wsObj} wrap={wrap} />}
     </div>
   );
 }

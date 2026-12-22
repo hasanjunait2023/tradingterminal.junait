@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, newOrderId } from '../lib/api';
 import { notify, setState, toast, useApp } from '../lib/store';
 import { OneClickSettings } from './OneClick';
+import { HotkeySettings } from './TradeHotkeys';
+import { publishTicketLevels } from './ticketShare';
 import { entryMovedMeaningfully, levelsInputKey, levelsNeedEntry } from './tradeRules';
 
 type Side = 'buy' | 'sell';
@@ -21,7 +23,7 @@ export function OrderTicket() {
   const symbol = useApp((s) => s.activeSymbol);
   const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
   const draft = useApp((s) => s.ticketDraft);
-  const [mode, setMode] = useState<'regular' | 'oneclick'>(() => (localStorage.getItem('tt.ticket.mode') as any) || 'regular');
+  const [mode, setMode] = useState<'regular' | 'oneclick' | 'hotkeys'>(() => (localStorage.getItem('tt.ticket.mode') as any) || 'regular');
   const [side, setSide] = useState<Side>('buy');
   const [type, setType] = useState<OType>('market');
   const [price, setPrice] = useState('');
@@ -46,6 +48,8 @@ export function OrderTicket() {
   const [forKey, setForKey] = useState('');
 
   useEffect(() => { localStorage.setItem('tt.ticket.mode', mode); }, [mode]);
+  // click-to-place on the chart uses these same SL / TP / sizing inputs (memory only)
+  useEffect(() => { publishTicketLevels(accountId, symbol, { sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct }); }, [accountId, symbol, sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct]);
   useEffect(() => {
     setInst(null);
     if (accountId && symbol) api<Inst>(`/instrument/${encodeURIComponent(accountId)}/${encodeURIComponent(symbol)}`).then(setInst).catch(() => {});
@@ -187,13 +191,14 @@ export function OrderTicket() {
       <div className="seg small">
         <button className={mode === 'regular' ? 'on' : ''} onClick={() => setMode('regular')}>Regular form</button>
         <button className={mode === 'oneclick' ? 'on' : ''} onClick={() => setMode('oneclick')}>One-click</button>
+        <button className={mode === 'hotkeys' ? 'on' : ''} onClick={() => setMode('hotkeys')}>Hotkeys</button>
       </div>
       <div className="quotes">
         <button className={`q sell ${side === 'sell' ? 'on' : ''}`} onClick={() => setSide('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
         <span className="spread" title="spread">{spread != null ? `${spread.toFixed(digits)}${inst ? ` · ${(spread / inst.pip_size).toFixed(1)} pips` : ''}` : ''}</span>
         <button className={`q buy ${side === 'buy' ? 'on' : ''}`} onClick={() => setSide('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
       </div>
-      {mode === 'oneclick' ? <OneClickSettings /> : (
+      {mode === 'hotkeys' ? <HotkeySettings /> : mode === 'oneclick' ? <OneClickSettings /> : (
         <>
           <div className="seg">
             {(['market', 'limit', 'stop'] as OType[]).map((t) => (

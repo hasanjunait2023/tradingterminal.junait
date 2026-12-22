@@ -198,6 +198,14 @@ class AnalysisStore:
     def __init__(self, store: Store):
         ensure_schema(store)
         self.store = store
+        # which provider/model answered and which skill was loaded, for the track record by model and skill
+        have = {r["name"] for r in store.query("PRAGMA table_info(ai_analyses)")}
+        for col in ("provider", "model", "skill"):
+            if col not in have:
+                try:
+                    store.execute(f"ALTER TABLE ai_analyses ADD COLUMN {col} TEXT")
+                except Exception:  # noqa: BLE001 - added by another store instance first
+                    pass
 
     @staticmethod
     def _row(r: dict[str, Any]) -> dict[str, Any]:
@@ -232,14 +240,17 @@ class AnalysisStore:
     def add(self, *, symbol: str, timeframe: str, bias: str, levels: list[float], invalidation: Optional[float],
             horizon_bars: int, confidence: float, summary: str, ref_price: Optional[float], ref_time_ms: Optional[int],
             atr: Optional[float], session: Optional[str] = None, account_id: Optional[str] = None,
-            created_ms: Optional[int] = None) -> dict[str, Any]:
+            created_ms: Optional[int] = None, provider: Optional[str] = None, model: Optional[str] = None,
+            skill: Optional[str] = None) -> dict[str, Any]:
         lv = self.validate(symbol=symbol, timeframe=timeframe, bias=bias, levels=levels, invalidation=invalidation,
                            horizon_bars=horizon_bars, confidence=confidence, ref_price=ref_price)
         cur = self.store.execute(
             "INSERT INTO ai_analyses(created_ms,session_id,account_id,symbol,timeframe,bias,levels,invalidation,"
-            "horizon_bars,confidence,summary,ref_price,ref_time_ms,atr) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "horizon_bars,confidence,summary,ref_price,ref_time_ms,atr,provider,model,skill) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (created_ms or now_ms(), session, account_id, symbol.upper()[:20], str(timeframe), bias, json.dumps(lv),
-             invalidation, horizon_bars, float(confidence), clip(summary or "", 1500), ref_price, ref_time_ms, atr))
+             invalidation, horizon_bars, float(confidence), clip(summary or "", 1500), ref_price, ref_time_ms, atr,
+             (provider or "")[:64] or None, (model or "")[:100] or None, (skill or "")[:64] or None))
         return self.get(cur.lastrowid)  # type: ignore[return-value]
 
     def get(self, aid: int) -> Optional[dict[str, Any]]:
@@ -347,7 +358,14 @@ class AnalysisStore:
                     "avg_confidence": round(sum(r["confidence"] for r in items) / n, 3) if n else None}
 
         by = [{"symbol": s, "timeframe": tf, **agg(v)} for (s, tf), v in sorted(groups.items())]
+        by_model: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        by_skill: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for r in rows:
+            by_model[(r.get("provider") or "unknown", r.get("model") or "")].append(r)
+            by_skill[r.get("skill") or "none"].append(r)
+        models = [{"provider": p, "model": m, **agg(v)} for (p, m), v in sorted(by_model.items())]
+        skills = [{"skill": k, **agg(v)} for k, v in sorted(by_skill.items())]
         open_n = self.store.one("SELECT COUNT(*) AS n FROM ai_analyses WHERE status='open'")["n"]  # type: ignore[index]
-        return {"overall": agg(rows), "by_symbol_timeframe": by, "open": open_n,
+        return {"overall": agg(rows), "by_symbol_timeframe": by, "by_model": models, "by_skill": skills, "open": open_n,
                 "note": "hit = price moved in the bias direction by the horizon and the invalidation was not touched; "
                         "Brier = mean (confidence - outcome)^2, lower is better, 0.25 = always saying 50%"}

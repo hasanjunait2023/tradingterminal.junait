@@ -30,6 +30,10 @@ def run(c):
 
 
 def make_engine(**acct_kw):
+    # The simulator clock starts when each engine is made: a time taken at import
+    # goes stale once a long full-suite run reaches this file.
+    global T0
+    T0 = int(time.time() * 1000)
     sims = {}
 
     def factory(cfg):

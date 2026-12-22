@@ -5,6 +5,7 @@ import { App } from './App';
 import { connectEngine, isRemote } from './lib/api';
 import './lib/store';
 import './plugins';
+import './lib/journalShots'; // entry and exit chart pictures for the journal
 
 const root = createRoot(document.getElementById('root')!);
 connectEngine()

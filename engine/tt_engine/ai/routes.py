@@ -8,13 +8,16 @@ import binascii
 import json
 from typing import Any, Literal, Optional
 
-from fastapi import HTTPException, Query
+from fastapi import Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
+from . import audit
+from . import brief as brief_mod
 from . import evals as ev
 from . import pending as pending_mod
-from .agent import BudgetExceeded, day_spend, fallback_chain, is_free, looks_local, month_spend
+from .agent import (BudgetExceeded, cache_saved_since, day_spend, fallback_chain, is_free, looks_local, month_spend,
+                    month_start_ms)
 from .common import ensure_schema
 from .knowledge import KINDS, MAX_BODY
 from .memory import MAX_MEM, MEM_KINDS
@@ -118,6 +121,17 @@ class RoutingIn(BaseModel):
     fallback: list[str] = Field(default_factory=list, max_length=8)
     auto_ollama: bool = True
     daily_budget_usd: float = Field(0.0, ge=0, le=1000)
+    context_budget_tokens: Optional[int] = Field(None, ge=4000, le=400_000)  # None keeps the stored value
+    news_reader: Optional[str] = Field(None, max_length=64)  # "" = the rule parser; None keeps the stored value
+
+
+class BriefIn(BaseModel):
+    enabled: bool = False
+    time: str = Field("13:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    weekdays_only: bool = True
+    watchlist: list[str] = Field(default_factory=list, min_length=1, max_length=12)
+    provider_id: str = Field("", max_length=64)
+    telegram: bool = True
 
 
 class Mt5SafetyIn(BaseModel):
@@ -136,11 +150,34 @@ class EvalRunIn(BaseModel):
     case_ids: Optional[list[str]] = Field(None, max_length=50)
 
 
-def register(app: Any, engine: Any, deps: list[Any]) -> None:
-    """Add the /ai/... management routes."""
+def _pc_only(x_tt_remote: str, what: str) -> None:
+    """The remote gateway sets the X-TT-Remote header on every call it forwards (remote.py)."""
+    if x_tt_remote == "1":
+        raise HTTPException(403, f"{what} can only be changed on the PC")
+
+
+def register(app: Any, engine: Any, deps: list[Any], start: bool = False) -> None:
+    """Add the /ai/... management routes. start: run the morning-brief scheduler with the app's lifespan."""
     A = deps
     store = engine.store
     ensure_schema(store)
+    scheduler = brief_mod.BriefScheduler(engine)
+    if start:
+        import asyncio
+        from contextlib import asynccontextmanager
+
+        inner = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def lifespan(a: Any):
+            async with inner(a) as state:
+                task = asyncio.create_task(scheduler.run())
+                try:
+                    yield state
+                finally:
+                    task.cancel()
+
+        app.router.lifespan_context = lifespan
 
     def svc():
         return services(store)
@@ -388,7 +425,8 @@ def register(app: Any, engine: Any, deps: list[Any]) -> None:
                 "providers": [{"id": p.id, "label": p.label or p.id, "free": is_free(p), "local": looks_local(p)}
                               for p in cfg.providers],
                 "spend": {"today_usd": day_spend(store, cfg), "month_usd": month_spend(store, cfg),
-                          "monthly_budget_usd": cfg.monthly_budget_usd, "daily_budget_usd": r["daily_budget_usd"]}}
+                          "monthly_budget_usd": cfg.monthly_budget_usd, "daily_budget_usd": r["daily_budget_usd"]},
+                "cache_month": cache_saved_since(store, cfg, month_start_ms())}
 
     @app.get("/ai/routing", dependencies=A)
     async def routing_get():
@@ -400,8 +438,11 @@ def register(app: Any, engine: Any, deps: list[Any]) -> None:
         bad_ids = [p for p in body.fallback if p not in ids]
         if bad_ids:
             raise HTTPException(400, f"no AI provider {bad_ids[0]}")
+        if body.news_reader and body.news_reader not in ids:
+            raise HTTPException(400, f"no AI provider {body.news_reader}")
         try:
-            set_routing(store, body.fallback, body.auto_ollama, body.daily_budget_usd)
+            set_routing(store, body.fallback, body.auto_ollama, body.daily_budget_usd, body.context_budget_tokens,
+                        body.news_reader)
         except ValueError as e:
             raise bad(e) from e
         return routing_view()
@@ -494,6 +535,69 @@ def register(app: Any, engine: Any, deps: list[Any]) -> None:
                 yield json.dumps({"type": "error", "message": f"{type(e).__name__}: {str(e)[:300]}"}) + "\n"
 
         return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+    # ----- proposals: what became of them (real trades and shadow trades) -------------------------
+    async def _acc_bars(account_id: str, symbol: str, timeframe: str, from_ms: int, to_ms: int):
+        acc = account_id if account_id in engine.accounts else ev.pick_account(engine)
+        return await engine.bars(acc, symbol, timeframe, from_ms, to_ms, 5000)
+
+    @app.get("/ai/proposals/outcomes", dependencies=A)
+    async def outcomes_get(limit: int = Query(100, ge=1, le=500)):
+        o = svc().outcomes
+        return {"summary": o.summary(), "items": o.list(limit)}
+
+    @app.post("/ai/proposals/outcomes/check", dependencies=A)
+    async def outcomes_check():
+        o = svc().outcomes
+        res = await o.check(_acc_bars)
+        return {**res, "summary": o.summary()}
+
+    # ----- morning brief: schedule (PC only), history, run now (PC only) --------------------------
+    @app.get("/ai/brief", dependencies=A)
+    async def brief_get(limit: int = Query(20, ge=1, le=200)):
+        return {"settings": brief_mod.get_settings(store), "history": brief_mod.history(store, limit),
+                "running": scheduler.running}
+
+    @app.put("/ai/brief/settings", dependencies=A)
+    async def brief_put(body: BriefIn, x_tt_remote: str = Header(default="")):
+        _pc_only(x_tt_remote, "the morning brief schedule")
+        if body.provider_id and body.provider_id not in {p.id for p in engine.settings.ai.providers}:
+            raise HTTPException(400, f"no AI provider {body.provider_id}")
+        try:
+            return brief_mod.set_settings(store, body.enabled, body.time, body.weekdays_only, body.watchlist,
+                                          body.provider_id, body.telegram)
+        except ValueError as e:
+            raise bad(e) from e
+
+    @app.post("/ai/brief/run", dependencies=A)
+    async def brief_run(x_tt_remote: str = Header(default="")):
+        _pc_only(x_tt_remote, "a brief run (it spends on the AI provider)")
+        if scheduler.running:
+            raise HTTPException(409, "a brief is running")
+        scheduler.running = True
+        try:
+            return await brief_mod.run_brief(engine, "manual")
+        finally:
+            scheduler.running = False
+
+    @app.get("/ai/briefs/{bid}", dependencies=A)
+    async def brief_detail(bid: int):
+        b = brief_mod.get_brief(store, bid)
+        if b is None:
+            raise HTTPException(404, "no such brief")
+        return b
+
+    # ----- audit log: one row (a figure's source) and the hash chain check -----------------------
+    @app.get("/ai/audit/verify", dependencies=A)
+    async def audit_verify():
+        return audit.verify(store)
+
+    @app.get("/ai/audit/{rid}", dependencies=A)
+    async def audit_row(rid: int):
+        r = audit.get_row(store, rid)
+        if r is None:
+            raise HTTPException(404, "no such audit row")
+        return r
 
     # ----- evals --------------------------------------------------------------------------------
     @app.get("/ai/evals/cases", dependencies=A)

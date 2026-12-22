@@ -20,6 +20,10 @@ T0 = int(time.time() * 1000)
 
 
 def make(n=1, fail=()):
+    # The simulator clock starts when each engine is made: a time taken at import
+    # goes stale once a long full-suite run reaches this file.
+    global T0
+    T0 = int(time.time() * 1000)
     sims = {}
 
     def factory(cfg):

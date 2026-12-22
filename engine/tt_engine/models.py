@@ -142,6 +142,44 @@ class RiskProfile(BaseModel):
     max_losses_in_row: int = Field(0, ge=0, le=50)
     pause_minutes: int = Field(120, ge=1, le=10_080)
     symbol_cooldown_minutes: int = Field(0, ge=0, le=1_440)
+    # Exposure guard (tt_engine/exposure.py), every cap 0 = off. Risk is money lost if the stops are hit, as %
+    # of equity, never notional: net risk per currency (long EURUSD + long GBPUSD = USD short twice), gross risk
+    # per asset class (fx, metals, indices, crypto, energy, other), risk in one direction of a correlated group
+    # (built-in table and/or own groups; "-USDCHF" = moves against the group), and new entries per broker day.
+    max_currency_risk_pct: float = Field(0.0, ge=0, le=100)
+    asset_class_risk_pct: dict[str, float] = Field(default_factory=dict)
+    max_correlated_risk_pct: float = Field(0.0, ge=0, le=100)
+    use_builtin_correlation: bool = True
+    correlation_groups: dict[str, list[str]] = Field(default_factory=dict)
+    max_trades_per_day: int = Field(0, ge=0, le=1_000)
+    max_trades_per_symbol_per_day: int = Field(0, ge=0, le=1_000)
+
+    @field_validator("asset_class_risk_pct")
+    @classmethod
+    def _classes(cls, v: dict[str, float]) -> dict[str, float]:
+        from .exposure import ASSET_CLASSES  # local import: exposure imports this module
+        for k, x in v.items():
+            if k not in ASSET_CLASSES:
+                raise ValueError(f"unknown asset class {k} (use {', '.join(ASSET_CLASSES)})")
+            if not (isinstance(x, (int, float)) and 0 <= x <= 100):
+                raise ValueError("an asset class cap is a percent from 0 (off) to 100")
+        return {k: float(x) for k, x in v.items()}
+
+    @field_validator("correlation_groups")
+    @classmethod
+    def _groups(cls, v: dict[str, list[str]]) -> dict[str, list[str]]:
+        import re as _re
+        if len(v) > 50:
+            raise ValueError("at most 50 correlation groups")
+        out: dict[str, list[str]] = {}
+        for name, members in v.items():
+            if not _re.fullmatch(r"[A-Za-z0-9 _.-]{1,40}", name) or not (2 <= len(members) <= 30):
+                raise ValueError("a correlation group needs a short name and 2 to 30 symbols")
+            ms = [m.strip().upper() for m in members]
+            if not all(_re.fullmatch(r"-?[A-Z0-9._]{2,20}", m) for m in ms):
+                raise ValueError(f"group {name}: symbols are letters and digits, '-' in front for an inverse member")
+            out[name] = ms
+        return out
 
     def is_not_looser_than(self, ceiling: "RiskProfile") -> bool:
         streak_ok = not ceiling.max_losses_in_row or (
@@ -156,6 +194,21 @@ class RiskProfile(BaseModel):
             and (self.require_sl or not ceiling.require_sl)
             and (self.close_positions_on_daily_limit or not ceiling.close_positions_on_daily_limit)
             and self.warn_at_fraction <= ceiling.warn_at_fraction
+            and self._exposure_not_looser_than(ceiling)
+        )
+
+    def _exposure_not_looser_than(self, ceiling: "RiskProfile") -> bool:
+        """A cap the ceiling sets (above 0) must be set here too, at or below it; 0 here would switch it off."""
+        def cap(mine: float, ceil: float) -> bool:
+            return not ceil or 0 < mine <= ceil
+        return (
+            cap(self.max_currency_risk_pct, ceiling.max_currency_risk_pct)
+            and cap(self.max_correlated_risk_pct, ceiling.max_correlated_risk_pct)
+            and cap(self.max_trades_per_day, ceiling.max_trades_per_day)
+            and cap(self.max_trades_per_symbol_per_day, ceiling.max_trades_per_symbol_per_day)
+            and all(cap(self.asset_class_risk_pct.get(k, 0.0), c) for k, c in ceiling.asset_class_risk_pct.items())
+            and (self.use_builtin_correlation or not (ceiling.use_builtin_correlation and ceiling.max_correlated_risk_pct))
+            and all(self.correlation_groups.get(k) == g for k, g in ceiling.correlation_groups.items())
         )
 
 
@@ -183,6 +236,19 @@ class PropRules(BaseModel):
     reset_tz_offset_min: Optional[int] = Field(None, ge=-720, le=840)
     reset_dst: Literal["none", "eu", "us"] = "none"
     reset_hour: int = Field(0, ge=0, le=23)
+    # Rule tracker (tt_engine/prop_presets.py) and preset bookkeeping. None = the firm has no such rule or it
+    # was not checked. A preset only fills these fields in the form; nothing changes until the trader saves.
+    preset_id: str = Field("", max_length=64)
+    preset_checked_on: str = Field("", max_length=10)
+    phase_started_on: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")  # tracker counts from this day
+    best_day_max_share_pct: Optional[float] = Field(None, gt=0, le=100)  # consistency: best day <= this % of profit
+    min_profitable_days: Optional[int] = Field(None, ge=0, le=100)
+    profitable_day_min_pct: Optional[float] = Field(None, ge=0, le=100)  # a day counts at this % of the start balance
+    max_lots: Optional[float] = Field(None, gt=0, le=10_000)  # per order; the risk check refuses a bigger one
+    weekend_holding_allowed: Optional[bool] = None
+    news_trading_allowed: Optional[bool] = None
+    # trade copier: a prop account takes part (as master or follower) only with this on; many firms forbid copying
+    allow_copy_trading: bool = False
 
 
 class AccountConfig(BaseModel):

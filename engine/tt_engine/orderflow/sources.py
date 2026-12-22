@@ -253,12 +253,23 @@ def make_source(kind: str, symbol: str, settings=None) -> Source:
         return BinanceSource(symbol, futures=False)
     if kind == "sim":
         return SimSource(symbol or "SIMBTC")
+    if kind == "replay":  # a recorded session (replay.py); the symbol is its id or a plain symbol
+        from .replay import make_replay_source
+        return make_replay_source(symbol)
+    if kind in ("bybit-linear", "bybit-spot", "okx-swap", "okx-spot"):
+        from .venues import make_venue_source
+        return make_venue_source(kind, symbol)
     raise ValueError(f"unknown order-flow source: {kind}")
 
 
 SOURCES = [
     {"id": "binance-futures", "label": "Binance USD-M futures (free, public)"},
     {"id": "binance-spot", "label": "Binance spot (free, public)"},
+    {"id": "bybit-linear", "label": "Bybit USDT perp (free, public)"},
+    {"id": "bybit-spot", "label": "Bybit spot (free, public)"},
+    {"id": "okx-swap", "label": "OKX USDT swap (free, public)"},
+    {"id": "okx-spot", "label": "OKX spot (free, public)"},
     {"id": "rithmic", "label": "Rithmic: CME futures (your login)"},
+    {"id": "replay", "label": "Replay (a recorded session)"},
     {"id": "sim", "label": "Simulator (test data)"},
 ]

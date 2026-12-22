@@ -23,6 +23,12 @@ the points where you stop and ask him (🛑). Its rules section overrides anythi
   and never set trade-management rules, OCO links or default rules on a live or prop account.
 - Exness Trader API: Junait creates the key and types the key id and private key in ⚙ himself; never tick
   "Allow live trading" or set Environment live. Restoring a backup needs his yes in that session.
+- Never turn on the trade copier, arm trading hotkeys or use click-to-place on a live or prop account; on Paper or a
+  demo only after his yes. Never loosen exposure caps, never Save a prop preset onto an account without his yes, and
+  never mark an unknown-result order executed or not executed (his call after he checks MT5).
+- Never run `scripts\update.ps1` / `update.sh` without his yes in that session.
+- PC-only routes (the phone gateway refuses them): settings (incl. exposure caps and prop rules), copier config, prop
+  ledger writes, order resolve, AI morning brief settings and "run now", confirming AI memory/notes. Use the PC app.
 - Ask before system-wide installs and before adding dependencies. Don't touch his other repos or MT5 installs.
 
 ## Folder rules
@@ -37,6 +43,15 @@ the points where you stop and ask him (🛑). Its rules section overrides anythi
   OCO), `backup.py`, `reliability.py` (start-up report, no-SL alarm), `keepawake.py`, `brokers/exness_api.py`
   (Exness Trader API, `docs/BROKER_APIS.md`), `ai/` (agent, providers, tools, knowledge, skills, memory, grounding,
   pending confirm cards, deep analysis, evals).
+- Added 2026-12-22: `exposure.py` (exposure guard in `risk.check_order`), `prop_presets.py` (presets, tracker, cost
+  ledger), `copier.py`, `trade_side_routes.py`, `order_resolve.py`, `datastore.py` (`marketdata.db`), `realism.py`,
+  `repaint.py`, `forward.py`, `research2.py`, `journal_media.py`, `tilt.py`, `missed.py`, `journal_review.py`,
+  `journal_routes.py`, `updater.py`; `orderflow/` `recorder.py`, `backfill.py`, `replay.py`, `analytics.py`,
+  `venues.py` (`docs/ORDERFLOW.md`); `ai/` `audit.py`, `brief.py` (scheduled morning brief; runs only inside the
+  engine process the app starts), `compaction.py`, `newsreader.py`, `outcomes.py`, `translit.py`. Desktop panels
+  `PropTracker.tsx`, `Copier.tsx`, `TradeHotkeys.tsx` + `hotkeyRules.ts`, `ClickPlace.tsx`, `UnknownOrders.tsx`,
+  `DataManager.tsx`, `ResearchTools.tsx`, `Journal2.tsx`; `lib/pineRepaint.ts`; `orderflow/ReplayBar.tsx`,
+  `FlowTools.tsx`, `MultiVenue.tsx`. `scripts/update.ps1` and `update.sh`.
 - `desktop/`: `electron/main.cjs` (starts the engine, serves the UI at app://local), `src/panels/`
   (incl. `OrderTicket.tsx`, `OneClick.tsx`, `Positions.tsx`, `AppChrome.tsx` status bar/bell/menu, `Technicals.tsx`,
   `Calculator.tsx`, `ManagePosition.tsx`, `AISettings.tsx`; pure rules in `tradeRules.ts` and `manageRules.ts`), `src/orderflow/`, `src/plugins/` (indicators incl. `indicators/trader.ts`, chart types, drawings
@@ -44,15 +59,17 @@ the points where you stop and ask him (🛑). Its rules section overrides anythi
 - `tests-ui/`: headless Chrome tests (`ui_reference.mjs` for the order form, one-click, positions, status bar,
   Technicals, Calculator, Pine templates and trader indicators; `ui_tester.mjs` for backtest, Monte Carlo, sweep;
   `ui_ai.mjs` and `ui_ai_settings.mjs` for the AI chat and settings with a mock model; `ui_manage.mjs` for the
-  trade manager, guard bar, Notifications, Backups and start-up report).
+  trade manager, guard bar, Notifications, Backups and start-up report); 2026-12-22: `ui_trade_side.mjs`,
+  `ui_hotkeys.mjs`, `ui_research2.mjs`, `ui_orderflow2.mjs`, `ui_ai2.mjs`, `ui_journal2.mjs`, and `bench_chart.mjs`
+  (chart speed, meaningful only on his GPU).
 - `.github/workflows/ci.yml`: CI on Windows and Linux (tests, type check, build, audits as reports).
 - `scripts/*.ps1`: setup, start, doctor, new MT5 terminal copy. `STATUS.md`: what is done and what to verify.
   `PARITY.md`: TradingView feature parity checklist.
 
 ## Commands
 ```powershell
-cd engine; .venv\Scripts\python -m pytest -q          # engine tests (288)
-cd desktop; npm test; npm run typecheck; npm run build # UI tests (45), types, bundle
+cd engine; .venv\Scripts\python -m pytest -q          # engine tests (count in STATUS.md)
+cd desktop; npm test; npm run typecheck; npm run build # UI unit tests, types, bundle
 cd desktop; npm run pine-worker                         # rebuild public/pine-worker.js if the app says it is missing
 powershell -File scripts\start.ps1                      # run the app (Paper account)
 powershell -File scripts\doctor.ps1                     # health check
@@ -75,6 +92,16 @@ ticket, OCO cancels the twin); step 12b (V-PROP-GUARD, look only, 🛑 Junait se
 with the firm's dashboard; V-WEEKEND); step 13b items 9 (V-NOTIFY, 🛑 Junait types the Telegram token and chat id)
 and 7 (restore, 🛑 his yes); step 14 (V-AI live evals and Deep, V-AI-OLLAMA); step 15 (V-CI, branch protection is
 his setting).
+
+## New features to check on the PC (2026-12-22)
+`docs/PC_SETUP_AGENT.md`: rules 8-9 (trade side, PC-only routes); step 6d (V-APP-DEC22, Paper: Reset layout or Ctrl+K
+for the new panels, exposure cap, prop presets fill only, hotkeys, click-to-place, research tools, journal, AI
+settings); step 7b (V-BENCH, 🛑 Playwright install in a scratch folder); step 9b (V-OF-RECORD, V-OF-VENUES: Binance
+record/replay/backfill, Bybit, OKX); step 10d (V-DATASTORE, 🛑 Junait raises MT5 "Max bars in chart" himself);
+step 11 (V-HOTKEYS, V-JOURNAL-SHOTS, V-EXPOSURE on the demo after his yes: trades per day across the broker's midnight,
+symbol suffixes; V-COPIER, 🛑 separate yes, two demo accounts, comment tag `cp-…`); step 12c (V-PROP-PRESETS, look
+only, 🛑 he opens each firm's page); step 13b item 10 (V-BRIEF, 🛑 schedule and Telegram chat id are his; the app
+must be running); step 16 (V-UPDATE, 🛑 his yes, clean checkout, nothing open). STATUS.md VERIFY-ON-PC 27-38.
 
 ## Conventions
 - Every fix gets a test. Keep the engine read-only where it says so (order flow, verify, doctor).

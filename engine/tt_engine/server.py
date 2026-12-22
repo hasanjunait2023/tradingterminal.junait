@@ -157,8 +157,8 @@ class OptimizeBody(BaseModel):
 
 
 class OrderFlowBody(BaseModel):
-    source: str = Field("binance-futures", pattern=r"^(binance-futures|binance-spot|rithmic|sim)$")
-    symbol: str = Field(..., pattern=r"^[A-Za-z0-9/_.-]{1,24}$")
+    source: str = Field("binance-futures", pattern=r"^(binance-futures|binance-spot|bybit-linear|bybit-spot|okx-swap|okx-spot|rithmic|replay|sim)$")
+    symbol: str = Field(..., pattern=r"^[A-Za-z0-9/_.-]{1,64}$")
     bar_ms: int = Field(60_000, ge=1000, le=86_400_000)
     step: Optional[float] = Field(None, gt=0)
     backfill_min: int = Field(30, ge=0, le=240)
@@ -329,6 +329,9 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     @app.put("/journal/{account_id}/{position_id}", dependencies=A)
     async def journal_entry(account_id: str, position_id: int, fields: dict[str, Any]):
+        # the screenshot list belongs to /journal/media (journal_media.py): set here, it could point a trade at
+        # another trade's files (then deleted through it) or wipe a picture taken while the editor was open
+        fields = {k: v for k, v in fields.items() if k != "screenshots"}
         journal.upsert_entry(engine.store, account_id, position_id, fields)
         return {"ok": True}
 
@@ -403,7 +406,10 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     # ----- AI chat (NDJSON stream) ----------------------------------------------------------
     @app.post("/ai/chat", dependencies=A)
-    async def ai_chat(body: ChatBody):
+    async def ai_chat(body: ChatBody, x_tt_remote: str = Header(default="")):
+        # the remote gateway sets X-TT-Remote: 1 on every call it forwards (remote.py): from the phone, alerts, notes and
+        # memories the AI asks for only ever become cards, confirmed later on the PC
+        remote = x_tt_remote == "1"
         cfg = engine.settings.ai
         agent = agents.get(body.session_id or "")
         if agent is None:
@@ -418,7 +424,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
         async def stream():
             try:
-                async for ev in agent.ask(body.text, body.image_b64):
+                async for ev in agent.ask(body.text, body.image_b64, remote=remote):
                     yield json.dumps({**ev, "session_id": agent.session_id}, default=str) + "\n"
             except (ProviderError, BudgetExceeded) as e:
                 yield json.dumps({"type": "error", "message": str(e), "session_id": agent.session_id}) + "\n"
@@ -788,7 +794,17 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
                 engine.orderflow.watch(k, False)
 
     from .ai import routes as ai_routes  # knowledge base, skills, memory, evals
-    ai_routes.register(app, engine, A)
+    ai_routes.register(app, engine, A, start_engine)
     from . import reliability  # backups, restore, start-up reconciliation, no-SL watch
     reliability.register(app, engine, A, settings_file, start_engine)
+    from . import order_resolve  # resolve an order whose send result is unknown, by hand
+    order_resolve.register(app, engine, A)
+    from . import journal_routes  # screenshots, tilt, missed trades, replay, weekly reviews
+    journal_routes.register(app, engine, A)
+    from .orderflow import routes as of_routes  # recorder, replay, backfill, footprint analytics, multi-venue
+    of_routes.register(app, engine, A)
+    from . import research2  # local market-data store, repaint checker, paper forward tests
+    research2.register(app, engine, A, start_engine)
+    from . import trade_side_routes  # exposure, prop presets / tracker / ledger, trade copier
+    trade_side_routes.register(app, engine, A, settings_file)
     return app

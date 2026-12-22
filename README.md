@@ -18,6 +18,13 @@ Everything runs on your PC. Passwords and API keys stay in Windows Credential Ma
   equity guard, Telegram alerts when you are away, nightly backups and restart safety.
 - AI with your own knowledge base, skills, memory, a scored track record, Deep analysis and evals.
 - Brokers: MT5 (Exness, prop firms, Vantage) and the Exness Trader API.
+- Exposure guard (risk per currency, asset class and correlated group, trades per day), prop-firm presets with a rule
+  tracker and cost ledger, trade copier (off by default).
+- Armed trading hotkeys and click-to-place limit/stop orders on the chart, both with the engine's risk checks.
+- Research: local market-data store, variable spread and real-tick fills in backtests, look-ahead/repaint checker,
+  paper forward tests.
+- Order flow recorder, replay and Binance backfill, footprint analytics, multi-venue heatmap (Binance, Bybit, OKX).
+- Journal screenshots, tilt meter, missed trades, weekly review; an update script with backup and rollback.
 
 ## 1. Install the tools (once, all free)
 1. Python 3.12 from python.org. In the installer tick "Add python.exe to PATH".
@@ -85,6 +92,16 @@ The app opens with the Paper (simulator) account. Click ⚙ (top right):
 - Kill (top right): blocks new orders and closes everything on that account.
 - ⧉ opens another window; drag it to your second monitor.
 - Risk ceilings (1% / 5% / 20%) live in `settings.json` under `risk_ceiling`; the app can only lower them.
+- **Hotkeys** (order ticket > Hotkeys tab): buy, sell, flatten the symbol, break-even, cancel the symbol's pendings, reverse. Every
+  key is unbound until you bind it. Keys work only while armed, per account, in that window until it reloads; a live
+  or prop account needs the typed word, as for one-click. Orders use the one-click lots and SL/TP pips.
+- **Click-to-place**: chart ⊕ Place order (or Alt+click) opens a confirm for a limit or stop at that price with the
+  risk preview; nothing is sent until you press Place. Dragging a pending order's line to a new price is not offered
+  (the broker connections can change a pending order's SL/TP, not its entry).
+- **Unknown orders**: when a send broke off mid-way the account is blocked and a banner lists the order. Look in MT5,
+  then mark it executed or not executed (PC only; "not executed" is refused while the engine sees it at the broker).
+- After this update, a layout you saved earlier does not show the new panels (Prop firm, Copier, Data manager):
+  Ctrl+K > reset layout, or open the panel from Ctrl+K.
 
 ## 6. Order flow (free)
 Top bar → **Order flow**. Pick Binance futures or spot, type a symbol (`BTCUSDT`, `ETHUSDT`),
@@ -95,6 +112,12 @@ a bar length and a row size (`auto` picks about 1/1000 of price).
   3:1 diagonal imbalances, the yellow box is the bar's point of control. Delta and volume sit under each bar.
 - **DOM**: bids, asks and volume traded at each price this session. Bottom strip: cumulative delta.
 - Wheel zooms price, Shift+wheel zooms time, drag pans, double-click goes back to following price.
+- **Record / Replay… / Backfill…**: record a symbol's trades and book to disk, replay a session at 0.25x-60x through
+  the same footprint, DOM and heatmap, or download Binance trades for a range (footprint and delta only).
+- **Analytics** menu: stacked imbalances, naked POCs, unfinished auctions, liquidity walls, absorption hints (hints, not
+  signals); sounds for big prints, off by default.
+- **Multi-venue**: Binance, Bybit and OKX (spot and perps) on one heatmap with spot vs perp delta. Details:
+  `docs/ORDERFLOW.md`.
 Forex and gold CFDs have no central order book, so they have no real footprint. For gold order flow
 use CME gold futures (GC/MGC) through Rithmic (coming next, `docs/RITHMIC.md`).
 
@@ -114,11 +137,38 @@ strategy: spread, commission, slippage, swap per lot per night (`swap_long`, `sw
 default). Under every result a Monte Carlo panel reshuffles or resamples the trades and shows the chance of hitting
 your drawdown limit, and of reaching a prop target first. The optimiser sweeps up to 2 parameters (heatmap, 400 runs
 max) or runs a walk-forward test.
+- **Data manager** (Quant workspace, or Ctrl+K): keeps M1 bars and ticks per broker in `marketdata.db`, backfills from MT5 and
+  reports gaps and spikes (it never repairs them). Backtests use it when it covers the range. MT5's "Max bars in
+  chart" (Tools > Options > Charts) limits how far back the first backfill goes.
+- **Realism**: variable spread from stored quotes and stop/target fills tick by tick. Optimise, walk-forward and
+  forward tests still use the fixed spread.
+- **Repaint check** (Strategy tester): reruns the strategy on cut histories and lists bars that repaint or read future
+  bars, for rule and Pine strategies.
+- **Forward tests**: a saved rule strategy runs on live bars as they close, shadow (no orders) or paper (simulator
+  account only), and compares itself with the backtest of the same period.
 
 ## 10. Journal
 Trades sync from MT5 by themselves. Journal tabs: Trades, Calendar (P&L per day), Breakdown (by setup, symbol,
 weekday, hour, side, plan followed) and Playbooks (rule checklist ticked per trade). Import statement reads an MT5
 History report saved as HTML or CSV into its own source, so old or prop accounts can be studied without a terminal.
+
+Journal upgrade:
+- **Screenshots**: the app takes a chart picture when a position opens and when it closes (the chart on screen if it
+  shows that symbol, otherwise a hidden chart of the symbol; if neither works the trade shows why). The editor shows
+  entry and exit thumbnails; *Add screenshot* and *Upload picture* add more. Files live in
+  `<data folder>\journal_media` (4 MB per picture, 1 GB in all by default, oldest first; `PUT /journal/media-limits`
+  with `max_total_mb` / `keep_days`). Turn automatic pictures off with `localStorage["tt.journal.autoShots"]="off"`.
+- **Tilt meter** (Trades tab and status bar): 0-100 from quick re-entries after a loss, a bigger size after a loss,
+  rule breaks (plan not followed, mistake tags, revenge/greed mood, orders the risk engine blocked), more trades than
+  the usual day, and the loss streak. It only informs; the risk rules' pause and cooldown are what stop orders.
+- **Kept / exit efficiency**: the share of the best open profit (MFE) the exit kept, what was left on the table, and
+  MAE as a share of the planned risk. *Replay on chart* opens the trade's symbol framed on the trade with entry,
+  exit, SL and TP drawn; *Step through* starts bar replay just before the entry.
+- **Missed** tab: setups you saw and did not take (symbol, time, playbook, entry/SL/TP, reason). The outcome is read
+  from M1 bars after that time (which of SL and TP came first, in R; both in one bar counts as the stop).
+- **Weekly review** tab: one review per ISO week in your time zone: stats, best and weakest setup, mistakes and what
+  they cost, plan adherence and checklist score, exits, tilt by day, missed setups. Plain arithmetic (no AI), kept
+  once the week ends, *Rebuild* recomputes it.
 
 ## 11. Trade management
 Positions > **Manage** on a row opens the rules for that position; the engine runs them while the app is open.
@@ -144,6 +194,19 @@ positions at your daily limit only if `close_positions_on_daily_limit` is on (of
 how close equity is to each limit. A day start taken on a weekend start is marked provisional and corrected when
 the broker clock is confirmed.
 
+## 12b. Exposure, prop firms and copier
+- **Exposure guard** (⚙ Settings > Risk rules > Exposure guard; 0 = off, all off by default): caps on risk if every
+  stop is hit, as % of equity: net per currency, per asset class, one direction of a correlated group (built-in or your
+  own), new trades per broker day and per symbol. An order that reduces an exposure is always allowed.
+- **Prop firm** panel: presets for FTMO, FundedNext, The5ers, FundingPips and E8 fill the prop rules form (nothing
+  changes until you Save; each preset names its source page and the date it was read, 2026-12-22: open that page
+  first, firms change rules). The tracker shows target progress, trading and profitable days, best-day share, largest
+  lot, weekend holds and the live loss levels. The ledger keeps fees, resets and payouts with ROI (changes on the PC only).
+- **Copier** panel: one master, followers by their own risk % or a lot multiplier, a symbol map per follower. Off by
+  default; only positions opened after you turn it on are copied; each copy goes through the follower's own risk
+  rules; a prop account copies only with `allow_copy_trading`. Settings change on the PC only.
+- Not built yet: a news lock and pre-news flatten for your own accounts (prop accounts already have the news lock).
+
 ## 13. Notifications when you are away
 ⚙ Settings > Notifications: alerts in the app and on Telegram for margin level (below 150% by default), drawdown and
 daily-loss warnings, locks, the broker connection down (after 60 s) and back, a position without a stop loss, guard
@@ -163,6 +226,17 @@ as price alerts (type it in ⚙ yourself) and your chat id.
   wait for your Confirm. It still has no order tool.
 - **Cost**: cost per answer, a daily and a monthly budget, and a fallback list of providers that ends at Ollama.
 - **Deep**: the Deep button runs bull, bear and risk passes and a judge (about 4x the cost; the estimate shows first).
+- **Morning brief on a schedule** (AI settings, PC only): time, weekdays, watchlist and provider; read-only tools,
+  budget-checked, kept in history, shown in the bell and sent to Telegram if your notifications have a chat id. It runs
+  inside the engine, so only while the app is running (a run missed by up to 3 hours happens at the next start).
+- **Long chats** are compacted (older turns summarised, exact tool values kept); Anthropic prompt caching cuts cost.
+- **News** reaches the AI only as fixed fields (currency, event, direction, impact); the headline text is shown to you.
+- **Track record**: Brier score by model and skill; proposals you accepted are linked to the real trade, the ones you
+  passed on are scored as shadow trades.
+- **Audit**: every number in an answer is marked with the tool call it came from; the audit log is hash-chained and
+  AI settings has a Verify button. A remote embeddings server is allowed only with its own checkbox.
+- From the phone the AI cannot store a memory, note or alert directly: it becomes a Confirm card for the PC.
+- Search understands English, Bangla and Banglish (gold, গোল্ড, সোনা, XAUUSD).
 - **AI settings** (button in the AI panel): Knowledge, Skills, Memory, Analyses, Instructions (your custom
   instructions, default and analysis provider, routing and budget, MT5 safety), Evals (offline and live test cases
   with history, so you can compare models on your own questions).
@@ -191,6 +265,29 @@ Add `--settings` to restore settings.json too. The running engine has the same: 
 `POST /backups/{name}/restore` with `{"confirm": "RESTORE"}` (PC only, never through phone access); restart the app
 after a restore.
 In the app: ⚙ Settings > Backups lists them, backs up now and restores (type RESTORE).
+
+## Updating (with backup and rollback)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\update.ps1                 # to origin/main
+powershell -ExecutionPolicy Bypass -File scripts\update.ps1 -Ref origin/main -Restore
+```
+(`scripts/update.sh` does the same in Git Bash or Linux: `--ref`, `--force`, `--restore`, `--skip-tests`, `--no-deps`.)
+It refuses when tracked files have local changes, and while positions or pending orders are open (the last state the
+engine wrote to `<data folder>\runtime\exposure.json`), because the update stops the app and with it trailing,
+break-even, OCO and the live equity guard; broker SL/TP stay. `-Force` overrides that. Then it closes the app, makes a
+`pre-update` backup, fetches and fast-forwards (the previous commit is written to `runtime\update-last.json`),
+reinstalls packages, rebuilds the desktop app and runs the engine and desktop tests plus an import check (doctor runs
+last; its FAIL lines are shown, not rolled back). Any failure puts the code and packages back on the previous commit;
+the database backup goes back only with `-Restore`, otherwise the restore command is printed.
+
+## Performance bench
+`tests-ui/bench_chart.mjs` loads 10k and 100k synthetic M1 bars into the real chart with 12 native indicators, pans
+frame by frame and prints FPS, p50/p95/worst frame time, load time and JS heap (also saved as
+`bench-chart-<date>.json`). Run it on the PC with the real GPU (headless software rendering gives meaningless numbers):
+start the engine and `npm run dev`, then
+`$env:CHROME_PATH="C:\Program Files\Google\Chrome\Application\chrome.exe"; $env:HEADED="1"; $env:TT_PORT="<port>"; node tests-ui\bench_chart.mjs`
+(Playwright installed: `npm i -D playwright` in a scratch folder, or run the file from there).
+Targets: p95 frame at most 16.7 ms at 10k bars and 33 ms at 100k. `BARS`, `INDICATORS`, `SECONDS` change the load.
 
 ## Restart safety
 At every start the engine compares what each broker holds with its database and logs a report

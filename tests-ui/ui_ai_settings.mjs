@@ -56,7 +56,8 @@ await page.waitForSelector('.ais-edit-col textarea');
 const original = await page.inputValue('.ais-edit-col textarea');
 await page.fill('.ais-edit-col textarea', original + '\n7. UI test step');
 await page.click('button:has-text("Save new version")');
-await page.waitForSelector('.ais-versions td:has-text("(current)")');
+// On a fresh data folder the built-in v0 already shows as current, so wait for the saved version.
+await page.waitForFunction(() => /^v[1-9]\d* \(current\)/.test(document.querySelector('.ais-versions tbody tr:first-child td')?.textContent || ''));
 const cur = await page.textContent('.ais-versions tbody tr:first-child');
 check('skill_saved', /v\d+ \(current\)/.test(cur || ''), cur);
 await page.screenshot({ path: '/tmp/ref-ai-skills-dark.png' });
@@ -105,7 +106,7 @@ if (addable.length) {
   await routing.locator('select[aria-label="Add a fallback provider"]').selectOption(addable[0]);
   await routing.locator('button:has-text("Add")').click();
 }
-await routing.locator('input[type=number]').fill('1.5');
+await routing.locator('input[type=number]').first().fill('1.5'); // the daily budget (the second number is the compaction budget)
 await routing.locator('button:has-text("Save routing")').click();
 await page.waitForTimeout(400);
 const routingAfter = await (await fetch(`${API}/ai/routing`, { headers: H })).json();

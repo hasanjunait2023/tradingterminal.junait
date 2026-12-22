@@ -355,6 +355,18 @@ class SimBroker(BrokerAdapter):
             out = synth + live
             return out[-max_count:] if max_count else out
 
+    # the simulator's spread widens around the daily rollover and in Asia, like a real broker's
+    SPREAD_BY_HOUR = {20: 1.5, 21: 3.0, 22: 2.0, 23: 1.5, 0: 1.3, 1: 1.2}
+
+    def quote_ticks(self, symbol: str, from_ms: int, to_ms: int, max_count: int) -> list[tuple[int, float, float]]:
+        """Ticks with bid and ask (the local data store learns spreads from them)."""
+        base = self._spread.get(symbol, 0.0)
+        out = []
+        for t, bid in self.ticks(symbol, from_ms, to_ms, max_count):
+            f = self.SPREAD_BY_HOUR.get((t // 3_600_000) % 24, 1.0)
+            out.append((t, bid, self._round(symbol, bid + base * f)))
+        return out
+
     def bars(self, symbol: str, timeframe: str, from_ms: Optional[int], to_ms: Optional[int], limit: int) -> list[Bar]:
         with self._lock:
             self._walk()

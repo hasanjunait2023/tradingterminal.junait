@@ -148,13 +148,19 @@ def test_get_news_wraps_truncates_and_filters(client):
         {"title": "ECB holds rates", "link": "https://c", "time_ms": 2, "summary": "", "source": "fxstreet.com"}])
     agent, _ = mk(client, [])
     out = asyncio.run(agent.tools.run("get_news", {"symbol": "XAUUSD"}))
-    assert out["count"] == 2 and "ECB" not in out["headlines"]
-    h = out["headlines"]
-    assert h.startswith("<<<DATA news headlines") and h.endswith("<<<END DATA>>>") and h.count("<<<END DATA>>>") == 1
-    assert "x" * 200 not in h and "s" * 250 not in h and "https://" not in h
-    assert "untrusted" in out["notice"]
+    # quarantined: the model gets only checked fields, never the headline text (newsreader.py)
+    from tt_engine.ai.newsreader import is_quarantined
+    assert out["count"] == 2 and out["reader"] == "rules"
+    assert all(is_quarantined(r) for r in out["items"])
+    model_view = json.dumps({k: v for k, v in out.items() if k != "news_display"})
+    assert "ASSISTANT" not in model_view and "propose_trade" not in model_view and "x" * 50 not in model_view
+    assert out["items"][0]["currency"] == "XAU" and out["items"][0]["direction"] == "bullish"
+    # the headline text goes to his screen only, clipped
+    disp = out["news_display"]
+    assert len(disp) == 2 and "x" * 200 not in disp[0]["title"] and "https://" not in json.dumps(disp)
     eur = asyncio.run(agent.tools.run("get_news", {"currency": "EUR"}))
-    assert eur["count"] == 1 and "ECB" in eur["headlines"]
+    assert eur["count"] == 1 and eur["items"][0]["currency"] == "EUR" and eur["items"][0]["event"] in ("rates", "central_bank")
+    assert "ECB" in eur["news_display"][0]["title"]
 
 
 def test_clock_dst_rules_and_sessions():

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 from ..db import Store, now_ms
 from .knowledge import KnowledgeBase
 from .memory import AnalysisStore, MemoryStore
+from .outcomes import ProposalOutcomes
 from .pending import PendingActions
 from .skills import SkillStore
 
@@ -23,13 +24,14 @@ class AIServices:
     memory: MemoryStore
     analyses: AnalysisStore
     pending: PendingActions
+    outcomes: ProposalOutcomes
 
 
 def services(store: Store) -> AIServices:
     svc = getattr(store, "_tt_ai_services", None)
     if svc is None:
         svc = AIServices(KnowledgeBase(store), SkillStore(store), MemoryStore(store), AnalysisStore(store),
-                         PendingActions(store))
+                         PendingActions(store), ProposalOutcomes(store))
         store._tt_ai_services = svc  # type: ignore[attr-defined]
     return svc
 
@@ -56,6 +58,10 @@ ROUTING_KEY = "ai.routing"
 MAX_DAILY_BUDGET = 1_000.0
 
 
+CONTEXT_DEFAULT = 24_000  # tokens: a chat above this is compacted (compaction.py)
+CONTEXT_MIN, CONTEXT_MAX = 4_000, 400_000
+
+
 def get_routing(store: Store) -> dict[str, Any]:
     v = store.kv_get(ROUTING_KEY, None) or {}
     fb = [p for p in v.get("fallback", []) if isinstance(p, str)]
@@ -63,11 +69,19 @@ def get_routing(store: Store) -> dict[str, Any]:
         daily = float(v.get("daily_budget_usd") or 0.0)
     except (TypeError, ValueError):
         daily = 0.0
+    try:
+        ctx = int(v.get("context_budget_tokens") or CONTEXT_DEFAULT)
+    except (TypeError, ValueError):
+        ctx = CONTEXT_DEFAULT
+    reader = v.get("news_reader") if isinstance(v.get("news_reader"), str) else ""
     return {"fallback": fb, "auto_ollama": bool(v.get("auto_ollama", True)), "daily_budget_usd": daily,
+            "context_budget_tokens": min(CONTEXT_MAX, max(CONTEXT_MIN, ctx)), "news_reader": reader,
             "updated_ms": v.get("updated_ms")}
 
 
-def set_routing(store: Store, fallback: list[str], auto_ollama: bool = True, daily_budget_usd: float = 0.0) -> dict[str, Any]:
+def set_routing(store: Store, fallback: list[str], auto_ollama: bool = True, daily_budget_usd: float = 0.0,
+                context_budget_tokens: Optional[int] = None, news_reader: Optional[str] = None) -> dict[str, Any]:
+    """context_budget_tokens / news_reader None keep the stored value. news_reader "" = the rule parser."""
     seen: list[str] = []
     for p in fallback or []:
         if not re.match(r"^[\w.-]{1,64}$", p or ""):
@@ -78,8 +92,16 @@ def set_routing(store: Store, fallback: list[str], auto_ollama: bool = True, dai
         raise ValueError("at most 8 fallback providers")
     if not (0 <= daily_budget_usd <= MAX_DAILY_BUDGET):
         raise ValueError("daily budget must be between 0 and 1000 USD (0 = no daily cap)")
+    cur = get_routing(store)
+    ctx = cur["context_budget_tokens"] if context_budget_tokens is None else int(context_budget_tokens)
+    if not (CONTEXT_MIN <= ctx <= CONTEXT_MAX):
+        raise ValueError(f"the context budget must be {CONTEXT_MIN:,}-{CONTEXT_MAX:,} tokens")
+    reader = cur["news_reader"] if news_reader is None else news_reader
+    if reader and not re.match(r"^[\w.-]{1,64}$", reader):
+        raise ValueError("bad provider id")
     store.kv_set(ROUTING_KEY, {"fallback": seen, "auto_ollama": bool(auto_ollama),
-                               "daily_budget_usd": round(float(daily_budget_usd), 4), "updated_ms": now_ms()})
+                               "daily_budget_usd": round(float(daily_budget_usd), 4), "context_budget_tokens": ctx,
+                               "news_reader": reader, "updated_ms": now_ms()})
     return get_routing(store)
 
 

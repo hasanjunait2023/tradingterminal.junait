@@ -8,10 +8,15 @@ Events yielded by ask():
   tool_result    {"name", "result"}                       its (shortened) result
   analysis       {"analysis": {...}}                      a saved analysis, drawn as a card in the chat
   pending_action {"action": {...}}                        a persistent action waiting for his confirm click
-  grounding      {"stage": "revise"|"final", "ok", "checked", "unverified"}
+  grounding      {"stage": "revise"|"final", "ok", "checked", "unverified", "marks"}  marks: per-figure sources
+  news           {"items": [...]}                          headlines for his eyes only (never fed back to the model)
+  compaction     {"removed_messages", "tokens_before", "tokens_after", ...}  older turns were summarised
   fallback       {"from", "to", "reason"}                 the chosen provider failed or is over budget
-  usage          {"tokens_in", "tokens_out", "cost_usd", ...}  cost of this answer
+  usage          {"tokens_in", "tokens_out", "cost_usd", "cache_read", "cache_write", "cache_saved_usd", ...}
   done           {"session_id"}
+
+Every model and tool call is written to the hash-chained audit log (audit.py). The answer's numbers carry source
+marks: which tool call (and audit row) each one was matched to.
 """
 from __future__ import annotations
 
@@ -22,14 +27,20 @@ import uuid
 from typing import Any, AsyncIterator, Callable, Optional
 
 from ..config import AIConfig, AIProviderConfig
-from ..db import Store, now_ms
+from ..db import Store
+from . import audit
+from . import compaction as cmp
 from . import grounding as gr
 from .prompt import BASE_PROMPT, build_system_prompt_ex
-from .providers import ChatResult, Provider, ProviderError, ToolCall, make_provider
+from .providers import CACHE_PRICE, ChatResult, Provider, ProviderError, ToolCall, make_provider
 from .services import get_routing
 from .tools import TOOL_SPECS, ToolBox
 
 SYSTEM_PROMPT = BASE_PROMPT  # the base rules; build_system_prompt adds instructions, skills, knowledge, memory
+
+REMOTE_NOTE = ("This message reached you through remote access (Junait's phone or another device, not the PC). From "
+               "here create_alert, save_note and remember never act at once: each becomes a card he confirms later on "
+               "the PC. Tell him that it waits for his Confirm on the PC.")
 
 TEXT_TOOL_PROTOCOL = """You can call tools. To call one, reply with ONLY a fenced block, nothing else:
 ```tool
@@ -79,10 +90,24 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
-def provider_cost(p: Optional[AIProviderConfig], tokens_in: int, tokens_out: int) -> float:
+def provider_cost(p: Optional[AIProviderConfig], tokens_in: int, tokens_out: int, cache_read: int = 0,
+                  cache_write: int = 0) -> float:
+    """USD for one call. tokens_in is the whole prompt; the cached part is priced at the provider's cache rate."""
     if p is None:
         return 0.0
-    return (tokens_in or 0) / 1e6 * p.price_in_per_mtok + (tokens_out or 0) / 1e6 * p.price_out_per_mtok
+    rf, wf = CACHE_PRICE.get(p.kind, (1.0, 1.0))
+    read, write = max(0, cache_read or 0), max(0, cache_write or 0)
+    plain = max(0, (tokens_in or 0) - read - write)
+    return ((plain + read * rf + write * wf) / 1e6 * p.price_in_per_mtok
+            + (tokens_out or 0) / 1e6 * p.price_out_per_mtok)
+
+
+def cache_saving(p: Optional[AIProviderConfig], cache_read: int, cache_write: int) -> float:
+    """USD saved by the cache on one call: reads at the discount, minus the write premium."""
+    if p is None:
+        return 0.0
+    rf, wf = CACHE_PRICE.get(p.kind, (1.0, 1.0))
+    return ((cache_read or 0) * (1 - rf) - (cache_write or 0) * (wf - 1)) / 1e6 * p.price_in_per_mtok
 
 
 def is_free(p: AIProviderConfig) -> bool:
@@ -91,10 +116,27 @@ def is_free(p: AIProviderConfig) -> bool:
 
 
 def spend_since(store: Store, cfg: AIConfig, start_ms: int) -> float:
-    rows = store.query("SELECT provider, SUM(tokens_in) AS ti, SUM(tokens_out) AS tout FROM ai_calls "
+    audit.ensure_columns(store)
+    rows = store.query("SELECT provider, SUM(tokens_in) AS ti, SUM(tokens_out) AS tout, SUM(cache_read) AS cr, "
+                       "SUM(cache_write) AS cw FROM ai_calls WHERE kind='model' AND time_ms>=? GROUP BY provider",
+                       (int(start_ms),))
+    prices = {p.id: p for p in cfg.providers}
+    return round(sum(provider_cost(prices.get(r["provider"]), r["ti"] or 0, r["tout"] or 0, r["cr"] or 0, r["cw"] or 0)
+                     for r in rows), 4)
+
+
+def cache_saved_since(store: Store, cfg: AIConfig, start_ms: int) -> dict[str, Any]:
+    """Prompt-cache tokens and the USD they saved since start_ms (priced providers only)."""
+    audit.ensure_columns(store)
+    rows = store.query("SELECT provider, SUM(cache_read) AS cr, SUM(cache_write) AS cw, SUM(tokens_in) AS ti FROM ai_calls "
                        "WHERE kind='model' AND time_ms>=? GROUP BY provider", (int(start_ms),))
     prices = {p.id: p for p in cfg.providers}
-    return round(sum(provider_cost(prices.get(r["provider"]), r["ti"] or 0, r["tout"] or 0) for r in rows), 4)
+    saved = sum(cache_saving(prices.get(r["provider"]), r["cr"] or 0, r["cw"] or 0) for r in rows
+                if prices.get(r["provider"]) is not None and not is_free(prices[r["provider"]]))
+    ti = sum(r["ti"] or 0 for r in rows)
+    cr = sum(r["cr"] or 0 for r in rows)
+    return {"cache_read_tokens": cr, "cache_write_tokens": sum(r["cw"] or 0 for r in rows),
+            "cached_share": round(cr / ti, 3) if ti else None, "saved_usd": round(saved, 4)}
 
 
 def month_start_ms() -> int:
@@ -144,7 +186,8 @@ class Agent:
                  dry_run: bool = False, tool_overrides: Optional[dict[str, Any]] = None, session_prefix: str = "ai",
                  provider_factory: Optional[Callable[[AIProviderConfig], Provider]] = None,
                  allowed_tools: Optional[frozenset[str]] = None, role_prompt: str = "", grounding: bool = True,
-                 fallback: bool = True, fallback_providers: Optional[list[AIProviderConfig]] = None):
+                 fallback: bool = True, fallback_providers: Optional[list[AIProviderConfig]] = None,
+                 context_budget: Optional[int] = None, keep_turns: Optional[int] = None):
         self.engine = engine
         self.store: Store = engine.store
         self.ai_cfg = ai_cfg
@@ -168,7 +211,15 @@ class Agent:
         self.last_grounding: Optional[gr.GroundingResult] = None
         self.last_usage: dict[str, Any] = {}
         self._turn_text = ""
-        self.messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt("")}]
+        self._remote = False
+        self._turn_starts: list[int] = []  # index of each of his questions in self.messages (compaction cuts there)
+        self.compactions = 0
+        self.context_budget = context_budget  # None: AI settings > Routing (evals pass a small one)
+        self.keep_turns = keep_turns or cmp.KEEP_TURNS
+        self._side_usage: list[tuple[AIProviderConfig, ChatResult]] = []
+        self._tool_results: dict[str, Any] = {}  # tool_call_id -> full result (compaction copies exact values)
+        self.tools.news_reader = self._news_reader_call()
+        self.messages: list[dict[str, Any]] = [self._system_message("")]
 
     # ----- prompt and tools ------------------------------------------------------------------------
     def tool_specs(self) -> list[dict[str, Any]]:
@@ -186,17 +237,72 @@ class Agent:
             self.grounding_text = BASE_PROMPT
         if self.role_prompt:
             system += "\n\n" + self.role_prompt
+        if self._remote:
+            system += "\n\n" + REMOTE_NOTE
         if not self.pcfg.native_tools:
             system += "\n\n" + TEXT_TOOL_PROTOCOL + json.dumps(self.tool_specs(), ensure_ascii=False, separators=(",", ":"))
         return system
 
-    def _audit(self, kind: str, name: str = "", args: Any = None, result: Any = None, ti: int = 0, tout: int = 0) -> None:
-        self.store.execute(
-            "INSERT INTO ai_calls(session_id,time_ms,provider,model,kind,name,args,result,tokens_in,tokens_out) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (self.session_id, now_ms(), self.pcfg.id, self.pcfg.model, kind, name,
-             json.dumps(args, default=str)[:4000] if args is not None else None,
-             json.dumps(result, default=str)[:4000] if result is not None else None, ti, tout))
+    def _system_message(self, user_text: str) -> dict[str, Any]:
+        """The system message, with the length of its stable prefix for prompt caching (never sent as a field)."""
+        content = self.system_prompt(user_text)
+        msg: dict[str, Any] = {"role": "system", "content": content}
+        cut = self.prompt_stats.get("cache_prefix_chars")
+        if isinstance(cut, int) and 0 < cut <= len(content):
+            msg["_cache_prefix"] = cut
+        return msg
+
+    def _audit(self, kind: str, name: str = "", args: Any = None, result: Any = None, ti: int = 0, tout: int = 0,
+               cache_read: int = 0, cache_write: int = 0, provider: Optional[AIProviderConfig] = None) -> int:
+        p = provider or self.pcfg
+        return audit.append(self.store, self.session_id, p.id, p.model, kind, name, args, result, ti, tout,
+                            cache_read, cache_write)
+
+    # ----- no-tools side calls: the news reader and the compaction summary ---------------------------
+    async def _side_call(self, p: AIProviderConfig, prov: Provider, messages: list[dict[str, Any]], name: str) -> str:
+        """One call with NO tools (budget-checked and audited); its text is the only output."""
+        self._check_budget(p)
+        res = await prov.chat(messages, [])
+        self._audit("model", name, None, {"text": res.text[:500], "calls": []}, res.tokens_in, res.tokens_out,
+                    res.cache_read, res.cache_write, provider=p)
+        self._side_usage.append((p, res))
+        return res.text or ""
+
+    def _news_reader_call(self):
+        """The quarantined news reader: a separate provider named in AI settings, or None (the rule parser)."""
+        try:
+            rid = get_routing(self.store).get("news_reader") or ""
+        except Exception:  # noqa: BLE001
+            rid = ""
+        p = next((x for x in self.ai_cfg.providers if x.id == rid), None) if rid else None
+        if p is None:
+            return None
+
+        async def call(messages: list[dict[str, Any]]) -> str:
+            if p.id not in self._providers:
+                self._providers[p.id] = self.factory(p)
+            return await self._side_call(p, self._providers[p.id], messages, "news_reader")
+        return call
+
+    async def _maybe_compact(self) -> Optional[dict[str, Any]]:
+        try:
+            budget = int(self.context_budget or get_routing(self.store)["context_budget_tokens"])
+        except Exception:  # noqa: BLE001
+            budget = cmp.DEFAULT_BUDGET
+        if cmp.estimate_tokens(self.messages) <= budget:
+            return None
+
+        async def summarize(msgs: list[dict[str, Any]]) -> str:
+            return await self._side_call(self.pcfg, self.provider, msgs, "compaction")
+        out = await cmp.compact(self.messages, self._turn_starts, budget, summarize, self.keep_turns, self._tool_results)
+        if out is None:
+            return None
+        self.messages, self._turn_starts = out["messages"], out["turn_starts"]
+        live = {m.get("tool_call_id") for m in self.messages if m.get("role") == "tool"}
+        self._tool_results = {k: v for k, v in self._tool_results.items() if k in live}
+        self.compactions += 1
+        self._audit("compaction", "context", None, out["event"])
+        return out["event"]
 
     # ----- budget and fallback ---------------------------------------------------------------------
     def _check_budget(self, p: Optional[AIProviderConfig] = None) -> None:
@@ -214,7 +320,7 @@ class Agent:
         if p.id not in self._providers:
             self._providers[p.id] = self.factory(p)
         self.pcfg, self.provider = p, self._providers[p.id]
-        self.messages[0] = {"role": "system", "content": self.system_prompt(self._turn_text)}
+        self.messages[0] = self._system_message(self._turn_text)
 
     def chain(self) -> list[AIProviderConfig]:
         """Providers to try from the current one on: his choice, the fallback list, then local Ollama."""
@@ -251,7 +357,7 @@ class Agent:
             except (ProviderError, BudgetExceeded) as e:
                 last = e
                 errors.append(e)
-                self._audit("error", p.model, None, {"error": str(e)[:500]})
+                self._audit("error", p.model, None, {"error": str(e)[:500]}, provider=p)
         assert last is not None
         if len(errors) == 1:
             raise last
@@ -262,20 +368,32 @@ class Agent:
 
     # ----- grounding -------------------------------------------------------------------------------
     def grounding_sources(self) -> gr.Sources:
-        # the trusted part of the system prompt, plus the role prompt this agent was given (not AI-written)
-        texts = [self.grounding_text, self.role_prompt] + list(self.tools.user_texts)
-        objs = gr.call_objects(self.tools.calls) + list(self.extra_source_objects)
-        return gr.build_sources(texts, objs)
+        # the trusted part of the system prompt, plus the role prompt this agent was given (not AI-written); each
+        # source carries a label so the answer's numbers can show where they came from
+        texts = [(t, {"kind": "message"}) for t in self.tools.user_texts]
+        texts += [(self.grounding_text, {"kind": "knowledge"}), (self.role_prompt, {"kind": "role"})]
+        objs = gr.labeled_call_objects(self.tools.calls) + [(o, {"kind": "deep_pass"}) for o in self.extra_source_objects]
+        return gr.build_labeled_sources(texts, objs)
 
     def check_numbers(self, text: str) -> gr.GroundingResult:
         return gr.check(text, self.grounding_sources())
 
     # ----- the loop --------------------------------------------------------------------------------
     async def ask(self, user_text: str, image_b64: Optional[str] = None,
-                  context_blocks: Optional[list[str]] = None) -> AsyncIterator[dict[str, Any]]:
-        """context_blocks: extra data blocks for this question (deep analysis reports); they are not his words."""
+                  context_blocks: Optional[list[str]] = None, remote: bool = False) -> AsyncIterator[dict[str, Any]]:
+        """context_blocks: extra data blocks for this question (deep analysis reports); they are not his words.
+        remote: the message came through the remote gateway (his phone): persistent actions only as cards."""
+        self._remote = bool(remote)
+        self.tools.remote = self._remote
+        self._side_usage = []
         if self.pcfg.id != self.primary_cfg.id:
             self._use(self.primary_cfg)  # each question starts at the provider he chose
+        try:
+            ev = await self._maybe_compact()
+        except BudgetExceeded:
+            ev = None  # over budget: the plain path below raises the readable error
+        if ev:
+            yield ev
         text_for_model = user_text
         if context_blocks:
             text_for_model = user_text + "\n\n" + "\n".join(context_blocks)
@@ -285,15 +403,21 @@ class Agent:
                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}}]
         self.tools.user_texts.append(user_text)
         self._turn_text = user_text
-        self.messages[0] = {"role": "system", "content": self.system_prompt(user_text)}
+        self.messages[0] = self._system_message(user_text)
+        self._turn_starts.append(len(self.messages))
         self.messages.append({"role": "user", "content": content})
         usage: dict[str, Any] = {"type": "usage", "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "model_calls": 0,
-                                 "providers": [], "priced": False}
+                                 "providers": [], "priced": False, "cache_read": 0, "cache_write": 0,
+                                 "cache_saved_usd": 0.0}
         draft: Optional[str] = None
         draft_check: Optional[gr.GroundingResult] = None
 
         def finish_usage() -> dict[str, Any]:
+            for sp, sr in self._side_usage:  # news reader and compaction calls of this turn
+                add_usage(sp, sr)
+            self._side_usage = []
             usage["cost_usd"] = round(usage["cost_usd"], 6)
+            usage["cache_saved_usd"] = round(usage["cache_saved_usd"], 6)
             usage["provider"], usage["model"] = self.pcfg.id, self.pcfg.model
             try:
                 usage["day_spend_usd"] = day_spend(self.store, self.ai_cfg)
@@ -302,6 +426,19 @@ class Agent:
                 pass
             self.last_usage = dict(usage)
             return usage
+
+        def add_usage(p: AIProviderConfig, res: ChatResult) -> None:
+            usage["tokens_in"] += res.tokens_in
+            usage["tokens_out"] += res.tokens_out
+            usage["cache_read"] += res.cache_read
+            usage["cache_write"] += res.cache_write
+            usage["cost_usd"] += provider_cost(p, res.tokens_in, res.tokens_out, res.cache_read, res.cache_write)
+            if not is_free(p):
+                usage["cache_saved_usd"] += cache_saving(p, res.cache_read, res.cache_write)
+            usage["model_calls"] += 1
+            usage["priced"] = usage["priced"] or not is_free(p)
+            if p.id not in usage["providers"]:
+                usage["providers"].append(p.id)
 
         for _ in range(self.max_rounds):
             try:
@@ -312,15 +449,9 @@ class Agent:
                 break  # the revise round failed: send the draft with its warning marks
             for e in evs:
                 yield e
-            usage["tokens_in"] += res.tokens_in
-            usage["tokens_out"] += res.tokens_out
-            usage["cost_usd"] += provider_cost(self.pcfg, res.tokens_in, res.tokens_out)
-            usage["model_calls"] += 1
-            usage["priced"] = usage["priced"] or not is_free(self.pcfg)
-            if self.pcfg.id not in usage["providers"]:
-                usage["providers"].append(self.pcfg.id)
+            add_usage(self.pcfg, res)
             self._audit("model", self.pcfg.model, None, {"text": res.text[:500], "calls": [c.name for c in res.tool_calls]},
-                        res.tokens_in, res.tokens_out)
+                        res.tokens_in, res.tokens_out, res.cache_read, res.cache_write)
             calls = res.tool_calls if self.pcfg.native_tools else parse_text_tool_calls(res.text)
             if not calls:
                 text = res.text or ""
@@ -352,6 +483,7 @@ class Agent:
                 for c in calls]})
             if visible:
                 yield {"type": "text", "text": visible}
+            self.tools.model_info = {"provider": self.pcfg.id, "model": self.pcfg.model}
             for c in calls:
                 yield {"type": "tool", "name": c.name, "args": c.arguments}
                 out = await self.tools.run(c.name, c.arguments)
@@ -366,8 +498,14 @@ class Agent:
                     action = out.pop("pending_action", None)
                     if action:
                         yield {"type": "pending_action", "action": action}
-                self._audit("tool", c.name, c.arguments, out)
+                    news = out.pop("news_display", None)
+                    if news:
+                        yield {"type": "news", "items": news}  # headlines for his eyes; the model gets only fields
+                aid = self._audit("tool", c.name, c.arguments, out)
+                if self.tools.calls and self.tools.calls[-1].get("name") == c.name:
+                    self.tools.calls[-1]["audit_id"] = aid
                 yield {"type": "tool_result", "name": c.name, "result": _short(out)}
+                self._tool_results[c.id] = out
                 self.messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name,
                                       "content": json.dumps(out, default=str)[:20000]})
                 if image and self.pcfg.vision:

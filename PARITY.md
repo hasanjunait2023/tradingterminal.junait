@@ -1,6 +1,6 @@
 # TradingView parity checklist
 
-As of 2026-12-21 (updated after the phase 2 build; reference and survey sections added 2026-12-21 evening; trade management, brokers, AI and operations sections added 2026-12-21 night). Sources: TradingView Help Center "Built-in Indicators" folder and the TradingView
+As of 2026-12-21 (updated after the phase 2 build; reference and survey sections added 2026-12-21 evening; trade management, brokers, AI and operations sections added 2026-12-21 night; trade side, research, order flow, AI, journal and operations rows updated and a Journal section added 2026-12-22; counts recomputed from the rows). Sources: TradingView Help Center "Built-in Indicators" folder and the TradingView
 charting-library indicator and drawing lists (fetched 2026-12-21); Vela 0.11.4 source (native indicators, drawing tools, price styles).
 Status: ✅ present (Vela built-in, works now) · 🟡 partial · 🔧 to build (free, planned) · ❌ not possible free (reason given).
 
@@ -8,8 +8,8 @@ Crypto on-chain metrics are grouped as one row each; TradingView lists about 70 
 
 The last two sections go beyond TradingView: features copied from the reference terminals Junait pointed to
 (Pravex chart, Exness Web Terminal, his own TradingView chart) and the ideas taken from `docs/OPEN_SOURCE_SURVEY.md`.
-The four night sections also go beyond TradingView: what happens after the order is sent, account protection,
-broker connections, the AI assistant and operations. Their 🔧 rows come from `docs/PRODUCT_GAP_RESEARCH.md` and
+The night sections and the Journal section also go beyond TradingView: what happens after the order is sent, account
+protection, broker connections, the AI assistant, operations and the journal. Their 🔧 rows come from `docs/PRODUCT_GAP_RESEARCH.md` and
 `docs/AI_RESEARCH.md`.
 
 ## Summary
@@ -22,12 +22,13 @@ broker connections, the AI assistant and operations. Their 🔧 rows come from `
 | Drawing tools | 84 | 84 | 0 | 0 | 0 |
 | Platform features | 34 | 28 | 3 | 0 | 3 |
 | Reference terminals (Pravex, Exness Web Terminal, Junait's TradingView chart) | 28 | 28 | 0 | 0 | 0 |
-| Open-source survey ideas | 15 | 10 | 0 | 5 | 0 |
-| Trade management and account protection | 17 | 13 | 0 | 4 | 0 |
+| Open-source survey ideas | 18 | 18 | 0 | 0 | 0 |
+| Trade management and account protection | 19 | 18 | 0 | 1 | 0 |
 | Brokers | 3 | 2 | 1 | 0 | 0 |
-| AI assistant | 22 | 16 | 1 | 5 | 0 |
-| Operations and reliability | 8 | 6 | 1 | 1 | 0 |
-| **Total** | 389 | 356 | 12 | 15 | 6 |
+| AI assistant | 25 | 23 | 0 | 2 | 0 |
+| Operations and reliability | 10 | 6 | 3 | 1 | 0 |
+| Journal | 5 | 5 | 0 | 0 | 0 |
+| **Total** | 404 | 381 | 13 | 4 | 6 |
 
 TradingView parity alone (first five areas): 296 items, 281 ✅, 9 🟡, 6 ❌.
 
@@ -348,7 +349,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | DOM / depth of market | ✅ present | Order flow panel DOM ladder (crypto, CME via Rithmic) |
 | Paper trading | ✅ present | simulator account |
 | Multi-account / prop accounts | ✅ present | engine (MT5 per-account workers) |
-| Hotkeys / keyboard-first | ✅ present | Vela keymap + app hotkeys |
+| Hotkeys / keyboard-first | ✅ present | Vela keymap + app hotkeys; armed trading hotkeys (order ticket > Hotkeys tab) |
 | Snapshot / image export | ✅ present | Vela screenshot |
 | Multi-monitor windows | ✅ present | Electron windows |
 | Ideas / social / streams | ❌ not possible free | TradingView community, not applicable |
@@ -405,11 +406,14 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | P&L calendar | ✅ present | `GET /journal/calendar`; Journal > Calendar tab |
 | Breakdown by setup, symbol, weekday, hour, side, plan | ✅ present | `GET /journal/breakdown`; Journal > Breakdown tab |
 | Playbooks with a rule checklist per trade | ✅ present | `/journal/playbooks`, checklist saved per trade; Journal > Playbooks tab |
-| Look-ahead and repaint checker | 🔧 to build | survey idea 2 |
-| Prop-firm cost ledger (fees, resets, payouts) | 🔧 to build | survey idea 6 |
-| Order-flow recorder, Binance backfill and tick replay | 🔧 to build | survey idea 8 |
-| Footprint analytics (stacked imbalances, naked POC, liquidity walls, trade sounds) | 🔧 to build | survey idea 9 |
-| Multi-venue heatmap and spot-vs-perp CVD | 🔧 to build | survey idea 10 |
+| Look-ahead and repaint checker | ✅ present | `repaint.py` (rule strategies: full history vs growing prefixes, repaint vs future data, warm-up check), `POST /backtest/repaint`; Pine: script on N truncated bar copies in its own PineTS worker (`lib/pineRepaint.ts`); Strategy tester buttons |
+| Local market-data store (M1 bars and ticks per broker) | ✅ present | `datastore.py`: `marketdata.db` (SQLite WAL), paged backfill, coverage, gaps/spikes report, retention, live quote recorder, used by backtests when it covers the range; Data manager panel |
+| Variable spread and real-tick fills in backtests | ✅ present | `realism.py`: spread per bar from stored quotes or an hour profile; stop/target tick by tick; costs in the result |
+| Paper forward test on live bars | ✅ present | `forward.py`: shadow or simulator-paper, persisted, compare with the backtest of the same period; Strategy tester > Forward tests |
+| Prop-firm cost ledger (fees, resets, payouts) | ✅ present | `prop_presets.Ledger`, /prop/ledger (PC-only writes), ROI per account and currency; Prop firm panel |
+| Order-flow recorder, Binance backfill and tick replay | ✅ present | `orderflow/recorder.py` (SQLite per session: compressed trade chunks, book snapshot every 15 s + deltas every 500 ms, size cap per session, total cap, retention; resumes after a restart), `backfill.py` (Binance aggTrades by range, fromId paging, paced, 429 aware), `replay.py` (same pipeline, 0.25x-60x, pause, step, seek rebuilds footprint/book/heatmap); Order flow > Record / Replay… / Backfill… |
+| Footprint analytics (stacked imbalances, naked POC, liquidity walls, trade sounds) | ✅ present | `orderflow/analytics.py`: stacked imbalances (ratio, rows) until traded through, naked POCs per bar and per day, unfinished auctions, walls (x median, held N s from heatmap history), absorption hints (labelled as hints); `GET /orderflow/analytics`; Order flow > Analytics menu, sounds for big prints off by default |
+| Multi-venue heatmap and spot-vs-perp CVD | ✅ present | `orderflow/venues.py`: Binance spot + USD-M, Bybit spot + linear, OKX spot + swap (public WebSockets, OKX contracts converted to coins), common price grid, CVD per venue; Multi-venue panel with venue switches, hover breakdown, spot vs perp CVD; Bybit/OKX also selectable as single sources. Bybit/OKX parsing is tested offline, not yet against the live feeds |
 
 ## Trade management and account protection (2026-12-21 night)
 
@@ -428,10 +432,12 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Own daily-loss flatten guard | ✅ present | same guard when `close_positions_on_daily_limit` is on (off by default) |
 | Guard bar (equity against every live limit) | ✅ present | UI; browser test `ui_manage.mjs` |
 | Away alerts to Telegram and the app (margin, drawdown, lock, disconnect, no SL, guard, manager) | ✅ present | `/settings/notify`, ⚙ Settings > Notifications |
-| Exposure and correlation guard, max trades per day | 🔧 to build | gap list P1 #9 |
-| Prop-firm presets and rule tracker (consistency, min days, max lots, weekend holding) | 🔧 to build | gap list P1 #10 (firm reset time zone already done) |
-| Trade copier (master to followers) | 🔧 to build | gap list P1 #11 |
-| Armed hotkeys and click-to-place orders on the chart | 🔧 to build | gap list P1 #13 |
+| Exposure and correlation guard, max trades per day | ✅ present | `exposure.py` in `risk.check_order`: net risk per currency, per asset class, correlated groups (built-in + own), trades per day / per symbol; caps off by default, tighten-only vs ceiling; /exposure/{account} |
+| Prop-firm presets and rule tracker (consistency, min days, max lots, weekend holding) | ✅ present | `prop_presets.py`: FTMO, FundedNext, The5ers, FundingPips, E8 from their own pages (checked_on 2026-12-22, unstated fields None); tracker /prop/{account}/tracker; max lots per order enforced |
+| Trade copier (master to followers) | ✅ present | `copier.py`: off by default, via Engine.place and each follower's risk rules, idempotent ids, restart-safe links, proportional partials, tighten-only stops unless the master widened; /copier (PC-only config) |
+| Armed hotkeys and click-to-place orders on the chart | ✅ present | `TradeHotkeys.tsx` + `hotkeyRules.ts`: buy, sell, flatten, BE, cancel pendings, reverse; unbound until set, armed per account per window (session only), LIVE/PROP typed word; `ClickPlace.tsx`: limit/stop at the clicked price (⊕ Place order or Alt+click) with the engine's risk preview and a confirm. Dragging a pending line to change its entry is not offered (the adapters modify SL/TP only) |
+| Orders with an unknown result resolved by hand | ✅ present | `order_resolve.py`: `GET /orders/unknown`, `POST /orders/{account}/{cid}/resolve` (PC only; "not executed" refused while the engine sees the order's tag); `UnknownOrders.tsx` banner |
+| News lock and pre-news flatten for own accounts | 🔧 to build | gap list P1 #9 (prop accounts already have the news lock) |
 
 ## Brokers (2026-12-21 night)
 
@@ -461,12 +467,15 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Deep analysis (bull, bear, risk, judge; read-only tools; cost estimate first) | ✅ present | `ai/deep.py`, `/ai/deep` |
 | Evals (offline and live cases, history) | ✅ present | `ai/evals.py`, `/ai/evals` |
 | AI settings screen | ✅ present | `AISettings.tsx`; browser test `ui_ai_settings.mjs` |
-| Morning brief | 🟡 partial | a skill he can ask for; no scheduled run yet |
-| Prompt caching (Anthropic `cache_control`) | 🔧 to build | AI_RESEARCH build list #9 |
-| Context compaction of long chats | 🔧 to build | AI_RESEARCH build list #10 |
-| Quarantined news reader (no-tools call, fixed fields only) | 🔧 to build | AI_RESEARCH build list #3 |
-| Per-figure source marks and a hash-chained audit log | 🔧 to build | AI_RESEARCH build list #15 |
-| Proposal-to-trade linkage and shadow tracking of rejected proposals | 🔧 to build | AI_RESEARCH build list #12 |
+| Morning brief on a schedule | ✅ present | `ai/brief.py`: time, weekdays, watchlist, provider (PC-only settings), read-only tools, budget-checked, history, bell and Telegram; runs inside the engine process |
+| Prompt caching (Anthropic `cache_control`) | ✅ present | tools, stable system prefix and newest message cached; cached tokens priced at the cache rate (`cache_read`/`cache_write` in `ai_calls`) |
+| Context compaction of long chats | ✅ present | `ai/compaction.py`: older turns become a summary DATA block, exact tool values copied by code; grounding still reads the original tool results |
+| Quarantined news reader (no-tools call, fixed fields only) | ✅ present | `ai/newsreader.py`: closed-list fields only; headline text goes to his screen, never to the model |
+| Per-figure source marks and a hash-chained audit log | ✅ present | `ai/audit.py`: `prev_hash`/`row_hash`, head in kv, `GET /ai/audit/verify` and a Verify button |
+| Proposal-to-trade linkage and shadow tracking of rejected proposals | ✅ present | `ai/outcomes.py`: accepted proposals linked to the journal trade, rejected/expired ones scored from bars; hit rate and filter edge by model |
+| Bangla, Banglish and English search | ✅ present | `ai/translit.py` glossary and suffix stemming, FTS5 trigram index |
+| Per-route models and a sqlite-vec vector index | 🔧 to build | AI_RESEARCH build list #9 and #16 |
+| AI journal tool reads the weekly reviews | 🔧 to build | `query_journal` does not read `weekly_reviews` yet |
 
 ## Operations and reliability (2026-12-21 night)
 
@@ -479,7 +488,19 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Electron single instance, crash reload, hang dialog, window state | ✅ present | `electron/main.cjs` |
 | doctor check for MT5's internal MCP server and AI trading | ✅ present | `doctor.py` |
 | CI on Windows and Linux | 🟡 partial | `.github/workflows/ci.yml` written; not run on GitHub yet; branch protection is his setting |
-| Update script with backup and rollback | 🔧 to build | gap list P1 #17 (`backup now --reason pre-update` exists) |
+| Update script with backup and rollback | 🟡 partial | `scripts/update.ps1`, `update.sh`, `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows |
+| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs`; to run on his GPU; 8-hour soak, startup and tick-to-paint open |
+| BitLocker check in doctor | 🔧 to build | gap list P1 #17 |
+
+## Journal (2026-12-22)
+
+| Item | Status | How / why |
+| --- | --- | --- |
+| Chart screenshots at entry and exit (and by hand) | ✅ present | `journal_media.py` (files under `<data folder>/journal_media`, 4 MB each, 1 GB cap, retention), `lib/journalShots.ts` |
+| Tilt meter (behaviour only, informs, never blocks) | ✅ present | `tilt.py`; Trades tab card and status bar |
+| Missed-trade log with the outcome from bars | ✅ present | `missed.py`; Journal > Missed |
+| Exit efficiency and own-trade replay on the chart | ✅ present | `journal_review.py`, `lib/journalReplay.ts` |
+| Weekly auto review (plain arithmetic, per ISO week) | ✅ present | `journal_review.py`, `GET /journal/reviews`; Journal > Weekly review |
 
 ## What is left
 - 🟡 Breadth indicators (A/D ratio, CVI) use a basket of your own symbols: FX and crypto have no exchange breadth.
@@ -487,7 +508,9 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 - 🟡 Pine v6: PineTS covers most built-ins; a script using a missing one shows the error in the editor.
 - 🟡 On-chain metrics and news: only free sources (basic chain stats, RSS).
 - ❌ Paid or closed data (analyst forecasts, dividends, ETF flows, invite-only scripts, TradingView social).
-- 🔧 Survey ideas not built yet: look-ahead checker, prop cost ledger, order-flow recorder and replay, footprint analytics, multi-venue heatmap.
-- 🟡 Exness Trader API and CI: built, not yet run against the real API or on GitHub.
-- 🔧 Trade side: exposure guard, prop presets and rule tracker, trade copier, armed hotkeys, update script.
-- 🔧 AI: prompt caching, context compaction, quarantined news reader, source marks and hash-chained audit log, proposal-to-trade tracking; morning brief on a schedule.
+- ✅ Survey ideas: all built (the look-ahead checker and prop cost ledger landed 2026-12-22).
+- 🟡 Exness Trader API, CI, update script (.ps1) and chart bench: built, not yet run against the real API, on GitHub or on his PC.
+- 🔧 Trade side: news lock and pre-news flatten for own accounts. Dragging a pending order's line is not offered (adapters cannot change the entry price).
+- 🔧 AI: per-route models, sqlite-vec, `query_journal` reading the weekly reviews.
+- 🔧 Operations: BitLocker check in doctor, 8-hour soak.
+- Order flow (recorder, backfill, replay, analytics, Bybit/OKX) is built but not yet checked against the live feeds (blocked in the build sandbox).

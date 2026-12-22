@@ -190,26 +190,26 @@ for "does it every time"; watch for saturation.
 ## 6. Prioritised build list
 
 "Building" = already in the other agent's current work. All items are free and run on his PC.
-Status updated 2026-12-21 night from the code in `engine/tt_engine/ai/` (Done / Partly / Open).
+Status updated 2026-12-22 from the code in `engine/tt_engine/ai/` (Done / Partly / Open). Phone chats: a message that arrives through the remote gateway never acts at once; alerts, notes and memories it asks for become cards confirmed on the PC.
 
 | # | Priority | Item | Effort | Status |
 | --- | --- | --- | --- | --- |
 | 1 | P0 | MT5 AI/MCP setting check in setup doc and settings screen (5.9) | S | Done 2026-12-21: doctor `mt5-mcp-server` / `mt5-ai-trading` checks, runbook step 10b, MT5 safety box in AI settings |
 | 2 | P0 | Numeric grounding check + one revise round + warning marks (5.3) | M | Done: `ai/grounding.py`, one revise round, unverified numbers marked (per-figure source marks are #15) |
-| 3 | P0 | Untrusted-data wrapping, capability rule, quarantined news reader, injection eval cases (5.9) | S | Partly: DATA-block wrapping, capability rule (`ai/pending.py` Confirm cards) and injection eval cases done; quarantined news reader open |
+| 3 | P0 | Untrusted-data wrapping, capability rule, quarantined news reader, injection eval cases (5.9) | S | Done 2026-12-22: DATA-block wrapping, capability rule, injection eval cases, and the quarantined news reader (`ai/newsreader.py`: a no-tools reader, rules or a model named in AI settings, returns only closed-list fields; headlines go to his screen only) |
 | 4 | P0 | Tool wrappers for existing engine code: `get_news`, `walk_forward`, `monte_carlo`, `market_clock`, `get_risk_rules` (5.4, 5.5) | S | Done: all five in `ai/tools.py` |
 | 5 | P0 | `submit_analysis` structured card (5.3) | S | Done as `save_analysis` + analysis cards in the chat |
 | 6 | P0 | Knowledge base (FTS5), skills in Agent Skills format, memory with his confirmation for writes, custom instructions, settings screen (5.1, 5.2) | M | Done: FTS5 KB with 6 seeded docs, 8 versioned skills (front matter name, description, when_to_use, tools, version), memory only from his own words with Confirm cards for earlier words, custom instructions, AI settings screen |
 | 7 | P0 | Eval harness with fixtures, code graders, safety set (5.10) | M | Done: offline and live cases, dry-run toolbox, run history (`ai/evals.py`); his 1-5 rubric calibration open |
-| 8 | P1 | Forecast ledger resolution, Brier score, calibration per model/skill (5.6) | M | Partly: analyses scored after the horizon with a Brier score, by symbol and timeframe; per model/skill calibration open |
-| 9 | P1 | Routing, per-route models, fallback chain, prompt caching, daily cap, cost per answer (5.2, 5.8) | M | Partly: default + analysis provider with auto routing, fallback chain ending at Ollama, daily cap, cost per answer done; prompt caching and per-route models open |
-| 10 | P1 | Context compaction and compact tool outputs (5.2) | S | Open |
+| 8 | P1 | Forecast ledger resolution, Brier score, calibration per model/skill (5.6) | M | Done 2026-12-22: analyses scored after the horizon with a Brier score, by symbol/timeframe, by provider/model and by skill (AI settings > Analyses) |
+| 9 | P1 | Routing, per-route models, fallback chain, prompt caching, daily cap, cost per answer (5.2, 5.8) | M | Partly: default + analysis provider with auto routing, fallback chain ending at Ollama, daily cap, cost per answer, and prompt caching (Anthropic cache_control on tools, the stable system prefix and the newest message; cached tokens priced at the cache rate; savings in each answer's cost line and AI settings) done; per-route models open |
+| 10 | P1 | Context compaction and compact tool outputs (5.2) | S | Done 2026-12-22: `ai/compaction.py`: above the token budget (AI settings > Routing) older turns become a summary DATA block from a no-tools call, with exact tool values still in use copied by code; grounding still reads the original tool results |
 | 11 | P1 | Strategy research skill with trial counting and deflated Sharpe, out-of-sample headline (5.5) | M | Partly: strategy-research skill and `walk_forward` / `monte_carlo` tools done; trial counting and deflated Sharpe open |
-| 12 | P1 | Proposal → trade linkage, shadow-tracking of rejected proposals, post-trade and weekly review skills (5.6) | M | Partly: trade-review and journal-review skills done; proposal-to-trade linkage and shadow tracking open |
+| 12 | P1 | Proposal → trade linkage, shadow-tracking of rejected proposals, post-trade and weekly review skills (5.6) | M | Done 2026-12-22: trade-review and journal-review skills; proposals carry provider/model/skill, accepted ones link to the journal trade, rejected or expired ones are scored as shadow trades from bars (`ai/outcomes.py`); hit rate and filter edge in AI settings > Analyses |
 | 13 | P1 | Deep analysis mode: bull/bear/risk/judge (5.2) | M | Done: Deep analysis (`ai/deep.py`), read-only tools, cost estimate first |
-| 14 | P1 | Morning brief scheduled run (5.7) | M | Partly: morning-brief skill on request; no scheduled run yet |
-| 15 | P1 | Per-figure source marks in the UI; hash-chained audit log (5.3, 5.9) | M | Open |
-| 16 | P2 | Hybrid retrieval: sqlite-vec + local embeddings + rank fusion; Bangla trigram index (5.1) | M | Partly: optional Ollama embeddings with rank fusion (vectors in SQLite, no sqlite-vec); Bangla trigram index open |
+| 14 | P1 | Morning brief scheduled run (5.7) | M | Done 2026-12-22: `ai/brief.py` scheduler in the engine (time, weekdays, watchlist, provider: PC-only settings), read-only tools, budget-checked, stored with history, the chat's bell and Telegram (notification chat id, read-only) |
+| 15 | P1 | Per-figure source marks in the UI; hash-chained audit log (5.3, 5.9) | M | Done 2026-12-22: every number in an answer is marked with the tool call (and audit row) it matched; `ai_calls` is a hash chain (prev_hash, row_hash, head in kv) with `/ai/audit/verify` and a Verify button |
+| 16 | P2 | Hybrid retrieval: sqlite-vec + local embeddings + rank fusion; Bangla trigram index (5.1) | M | Partly: optional Ollama embeddings with rank fusion; Bangla-friendly search done 2026-12-22 (Bangla vowel signs kept inside words, a trigram index, English/Bangla/Banglish glossary expansion and light suffix stemming in `ai/translit.py`); sqlite-vec open |
 | 17 | P2 | Orchestrator-workers for multi-symbol scans (5.2) | M | New |
 | 18 | P2 | Nightly re-validation of saved strategies (5.5) | M | New |
 | 19 | P2 | Voice input with faster-whisper (5.7) | M | New |

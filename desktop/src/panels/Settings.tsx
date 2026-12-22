@@ -36,7 +36,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
         if (canon && broker) symbol_map[canon.toUpperCase()] = broker;
       }
       const common = { id, name: form.name || id, kind: form.kind, platform: form.platform, broker: form.broker, login: Number(form.login),
-        color: form.color, credential_ref: ref, symbol_map };
+        color: form.color, credential_ref: ref, symbol_map,
+        // keep the saved risk and prop-firm rules of an existing account (this form doesn't edit them)
+        ...(() => { const prev = s?.accounts.find((a: any) => a.id === id); return prev ? { risk: prev.risk, prop: prev.prop } : {}; })() };
       await api('/settings/accounts', { method: 'PUT', json: isApi ? {
         ...common, broker: 'Exness', api_host: form.api_host.trim().replace(/\/$/, ''), api_environment: form.api_environment,
         allow_live_trading: form.api_environment === 'live' && form.kind === 'live' && form.allow_live_trading,
@@ -140,7 +142,46 @@ function RiskRules({ accounts }: { accounts: any[] }) {
         {num('pause_minutes', 'Pause length, minutes', 15)}
         {num('symbol_cooldown_minutes', 'Same-symbol cooldown after a loss, min', 5, '0 = off')}
       </div>
+      <ExposureCaps key={id} r={r} setR={setR} />
       <div className="modal-actions"><button className="primary" onClick={save}>Save risk rules</button></div>
+    </>
+  );
+}
+
+/** Exposure guard caps (risk if the stops are hit, % of equity; 0 = off). Only tighter than the ceiling is accepted. */
+const ASSET_CLASSES = ['fx', 'metals', 'indices', 'crypto', 'energy', 'other'];
+function ExposureCaps({ r, setR }: { r: any; setR: (x: any) => void }) {
+  const [groups, setGroups] = useState(() => Object.entries(r.correlation_groups || {}).map(([k, v]: any) => `${k}: ${v.join(', ')}`).join('; '));
+  const n = (k: string, label: string, step: number, hint: string) => (
+    <label>{label}<input aria-label={label} type="number" step={step} min={0} value={r[k] ?? 0} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} /><small className="muted">{hint}</small></label>
+  );
+  const cls = r.asset_class_risk_pct || {};
+  const setGroupsText = (t: string) => {
+    setGroups(t);
+    const out: Record<string, string[]> = {};
+    for (const part of t.split(';')) {
+      const [name, list] = part.split(':');
+      const ms = (list || '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+      if (name?.trim() && ms.length >= 2) out[name.trim()] = ms;
+    }
+    setR({ ...r, correlation_groups: out });
+  };
+  return (
+    <>
+      <h5 className="muted">Exposure guard</h5>
+      <div className="form-grid three exposure-caps">
+        {n('max_currency_risk_pct', 'Max net risk per currency, %', 0.5, '0 = off; long EURUSD + long GBPUSD = USD twice')}
+        {n('max_correlated_risk_pct', 'Max risk in a correlated group, %', 0.5, '0 = off')}
+        <label className="inline"><input type="checkbox" checked={r.use_builtin_correlation !== false} onChange={(e) => setR({ ...r, use_builtin_correlation: e.target.checked })} /> Built-in correlated groups</label>
+        {n('max_trades_per_day', 'Max trades per day', 1, '0 = off')}
+        {n('max_trades_per_symbol_per_day', 'Max trades per symbol per day', 1, '0 = off')}
+        {ASSET_CLASSES.map((c) => (
+          <label key={c}>{`Max ${c} risk, %`}<input aria-label={`Max ${c} risk`} type="number" step={0.5} min={0} value={cls[c] ?? 0}
+            onChange={(e) => { const v = Number(e.target.value); const next = { ...cls }; if (v > 0) next[c] = v; else delete next[c]; setR({ ...r, asset_class_risk_pct: next }); }} /></label>
+        ))}
+        <label className="span2">Own correlated groups (name: SYM, SYM; …  "-" in front = moves the other way)
+          <input value={groups} onChange={(e) => setGroupsText(e.target.value)} placeholder="gold miners: XAUUSD, XAGUSD; usd: EURUSD, -USDCHF" /></label>
+      </div>
     </>
   );
 }

@@ -19,7 +19,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 
@@ -65,13 +65,15 @@ class Claim:
 class GroundingResult:
     checked: int
     unverified: list[str] = field(default_factory=list)
+    marks: list[dict[str, Any]] = field(default_factory=list)  # per-figure source marks: raw, value, source label
 
     @property
     def ok(self) -> bool:
         return not self.unverified
 
     def to_event(self) -> dict[str, Any]:
-        return {"type": "grounding", "ok": self.ok, "checked": self.checked, "unverified": self.unverified}
+        return {"type": "grounding", "ok": self.ok, "checked": self.checked, "unverified": self.unverified,
+                "marks": self.marks[:60]}
 
 
 def _strip(text: str) -> str:
@@ -183,20 +185,38 @@ def numbers_in(obj: Any, out: list[float] | None = None, depth: int = 0) -> list
 
 
 class Sources:
-    """Sorted pool of source numbers for fast tolerance lookups."""
+    """Sorted pool of source numbers for fast tolerance lookups. Each value may carry a label (which tool result,
+    his message, his knowledge) so an answer's numbers can show where they came from; the first label wins, so
+    objects added first (tool results) are preferred over text."""
 
-    def __init__(self, values: Iterable[float] = ()):
-        self._v = sorted(set(round(x, 10) for x in values))
+    def __init__(self, values: Iterable[float] = (), label: Any = None):
+        self._v: list[float] = []
+        self._lab: dict[float, Any] = {}
+        self.add(values, label)
 
-    def add(self, values: Iterable[float]) -> None:
-        self._v = sorted(set(self._v) | set(round(x, 10) for x in values))
+    def add(self, values: Iterable[float], label: Any = None) -> None:
+        vals = [round(x, 10) for x in values]
+        if label is not None:
+            for v in vals:
+                self._lab.setdefault(v, label)
+        self._v = sorted(set(self._v) | set(vals))
 
     def __len__(self) -> int:
         return len(self._v)
 
     def near(self, target: float, tol: float) -> bool:
-        i = bisect.bisect_left(self._v, target - tol)
-        return i < len(self._v) and self._v[i] <= target + tol
+        return self.find(target, tol) is not None
+
+    def find(self, target: float, tol: float) -> Optional[float]:
+        """The source value closest to target within tol (None when there is none)."""
+        lo = bisect.bisect_left(self._v, target - tol)
+        hi = bisect.bisect_right(self._v, target + tol)
+        if lo >= hi:
+            return None
+        return min(self._v[lo:hi], key=lambda v: abs(v - target))
+
+    def label_of(self, value: Optional[float]) -> Any:
+        return None if value is None else self._lab.get(value)
 
 
 def build_sources(texts: Iterable[str] = (), objects: Iterable[Any] = ()) -> Sources:
@@ -208,7 +228,18 @@ def build_sources(texts: Iterable[str] = (), objects: Iterable[Any] = ()) -> Sou
     return Sources(vals)
 
 
-def claim_grounded(c: Claim, src: Sources) -> bool:
+def build_labeled_sources(texts: Iterable[tuple[str, Any]] = (), objects: Iterable[tuple[Any, Any]] = ()) -> Sources:
+    """Like build_sources, with a label per text or object. Objects (tool results) are added first."""
+    src = Sources()
+    for o, label in objects:
+        src.add(numbers_in(o), label)
+    for t, label in texts:
+        src.add(numbers_in_text(t), label)
+    return src
+
+
+def claim_match(c: Claim, src: Sources) -> Optional[float]:
+    """The source value that grounds a claim, or None."""
     tol = 0.5 * 10 ** -c.decimals * c.scale + 1e-9 * max(1.0, c.value)
     if c.approx:
         tol = max(tol, 0.003 * c.value)
@@ -224,18 +255,32 @@ def claim_grounded(c: Claim, src: Sources) -> bool:
             tt = tol_frac
         elif c.unit == "pips" and i > 0:
             tt = tol * t / c.value if c.value else tol
-        if src.near(t, tt):
-            return True
-    return False
+        hit = src.find(t, tt)
+        if hit is not None:
+            return hit
+    return None
+
+
+def claim_grounded(c: Claim, src: Sources) -> bool:
+    return claim_match(c, src) is not None
 
 
 def check(text: str, sources: Sources) -> GroundingResult:
     claims = extract_claims(text)
     bad: list[str] = []
+    marks: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for c in claims:
-        if not claim_grounded(c, sources) and c.raw not in bad:
-            bad.append(c.raw)
-    return GroundingResult(checked=len(claims), unverified=bad)
+        hit = claim_match(c, sources)
+        if hit is None:
+            if c.raw not in bad:
+                bad.append(c.raw)
+            continue
+        label = sources.label_of(hit)
+        if label is not None and c.raw not in seen:
+            seen.add(c.raw)
+            marks.append({"raw": c.raw, "value": hit, "source": label})
+    return GroundingResult(checked=len(claims), unverified=bad, marks=marks)
 
 
 def revise_message(unverified: list[str]) -> str:
@@ -284,6 +329,18 @@ def call_objects(calls: list[dict[str, Any]]) -> list[Any]:
             continue
         out.append(trusted(result))
         out.append(trusted(args))
+    return out
+
+
+def labeled_call_objects(calls: list[dict[str, Any]]) -> list[tuple[Any, Any]]:
+    """call_objects() with a label per object: which tool call (and its audit row, when the agent logged it)."""
+    out: list[tuple[Any, Any]] = []
+    for i, c in enumerate(calls):
+        label = {"kind": "tool", "name": str(c.get("name") or ""), "call": i}
+        if c.get("audit_id") is not None:
+            label["audit_id"] = c["audit_id"]
+        for o in call_objects([c]):
+            out.append((o, label))
     return out
 
 

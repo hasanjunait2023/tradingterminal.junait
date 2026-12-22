@@ -1,6 +1,42 @@
 # STATUS: Trading Terminal
 
-Updated 2026-12-21 night (first written 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI and operations sections: 356 of 389 present, 12 partial, 15 still to build).
+Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 381 of 404 present, 13 partial, 4 still to build, 6 not possible free).
+
+## 2026-12-22: trade side, hotkeys, research, order flow, AI, journal and updates
+Six build agents in parallel. All of it is tested here on the simulator, fake brokers and mocked feeds; the live
+checks are VERIFY-ON-PC 27-38.
+| Area | What works | Verified how |
+| --- | --- | --- |
+| Exposure guard | `exposure.py` inside `risk.check_order`; every figure is risk if every stop is hit (% of equity, never notional): net risk per currency (an order that reduces an exposure is always allowed), gross risk per asset class, risk in one direction of a correlated group (built-in table or his own groups; `-USDCHF` counts against), new entries per broker day per account and per symbol, prop `max_lots` per order, Friday-evening warning when the firm forbids weekend holds. Caps 0 = off, off by default, only tighter than the ceiling; ⚙ Settings > Risk rules > Exposure guard; `GET /exposure/{account}` | pytest `test_exposure.py` |
+| Prop presets, tracker, ledger | `prop_presets.py`: FTMO, FundedNext, The5ers, FundingPips, E8, each with its rules page (`source_url`) and `checked_on` 2026-12-22; a field the page did not state stays None. A preset only fills the form; nothing changes until Save. Rule tracker (target, trading and profitable days, best-day share, largest lot, weekend holds, news rule, live loss levels) `GET /prop/{account}/tracker`; cost ledger (fees, resets, payouts, refunds, ROI) `/prop/ledger`, writes PC only. Prop firm panel (`PropTracker.tsx`) | pytest `test_prop_presets.py`; browser `ui_trade_side.mjs` |
+| Trade copier | `copier.py`, off by default: only master positions opened after it is turned on are copied (never late past `max_delay_s`); every copy is a normal `Engine.place` through the follower's own risk rules; sizing by follower risk % or a lot multiplier; idempotent client ids (comment tag `cp-…`) with the link row written before the send; a refused copy is never retried; proportional partial closes; stops tightened with the master and widened only when the master widened and the follower's rules allow, never removed; prop accounts need `allow_copy_trading`; per-follower symbol map. Copier panel (`Copier.tsx`); config PC only | pytest `test_copier.py`; browser `ui_trade_side.mjs` |
+| Settings fix | re-saving an account in ⚙ Settings no longer resets its risk rules and prop rules | browser `ui_trade_side.mjs` |
+| Hotkeys and chart orders | `TradeHotkeys.tsx` + `hotkeyRules.ts` (order ticket > Hotkeys tab): buy, sell, flatten, BE, cancel pendings, reverse; unbound until he binds them, clashes refused, armed per account per window for the session only, LIVE/PROP need the typed word and the one-click lot cap, ignored while typing. `ClickPlace.tsx`: ⊕ Place order or Alt+click puts a limit or stop at the clicked price with the engine's risk preview and a confirm. Dragging a pending line to change its entry is not offered (the adapters modify SL/TP only; cancel-and-replace is not atomic) | unit `hotkeyRules.test.ts`; browser `ui_hotkeys.mjs` |
+| Unknown orders | `order_resolve.py`: `GET /orders/unknown`, `POST /orders/{account}/{cid}/resolve` (executed / not executed; "not executed" refused while the engine sees the order's tag; kept as a risk event; PC only); `UnknownOrders.tsx` banner | pytest `test_order_resolve.py` |
+| Small UI | Pine editor light theme; AI settings checkbox for a remote embeddings server (off by default; it warns that documents then leave the PC) | browser tests |
+| Market-data store | `datastore.py`: `marketdata.db` (SQLite WAL), M1 bars and ticks per broker source and broker symbol, paged backfill, coverage, gaps/spikes/invalid bars reported and never repaired, retention, live quote recorder; backtests use it when it covers the range. Data manager panel. Limits: MT5's "Max bars in chart" still caps the first backfill; the Exness API adapter gives bid-only ticks | pytest `test_research2.py`; browser `ui_research2.mjs` |
+| Backtest realism | `realism.py`: variable spread per entry from stored quotes or an hour-of-day profile, real-tick stop/target fills, costs listed. Optimise, walk-forward and forward tests still use the fixed spread; broker-vs-broker compare is open | pytest `test_research2.py` |
+| Repaint check | `repaint.py` (rule strategies: full history vs growing prefixes, repaint vs future data, warm-up), `POST /backtest/repaint`; Pine: `lib/pineRepaint.ts` runs the script on truncated copies in its own worker; Strategy tester buttons | pytest `test_research2.py`; unit `repaintCheck.test.ts`; browser `ui_research2.mjs` |
+| Forward tests | `forward.py`: shadow (no orders) or paper (sends only to a simulator account, checked on every send), resumes after a restart, compare with the backtest of the same period; `/forward/*` | pytest `test_research2.py` |
+| Order flow | `orderflow/recorder.py` (sessions on disk, size caps, retention), `backfill.py` (Binance aggTrades), `replay.py` (0.25x-60x, seek), `analytics.py` (stacked imbalances, naked POCs, unfinished auctions, walls, absorption hints), `venues.py` (Bybit and OKX public streams, multi-venue heatmap, spot vs perp CVD); ReplayBar, FlowTools, MultiVenue; `docs/ORDERFLOW.md`. Not run against the live feeds: Binance, Bybit and OKX are blocked in this sandbox | pytest `test_orderflow_extras.py`; unit `orderflow2.test.ts`; browser `ui_orderflow2.mjs` |
+| AI | prompt caching (Anthropic `cache_control`, cached tokens priced at the cache rate); context compaction (`ai/compaction.py`); quarantined news reader (`ai/newsreader.py`, closed-list fields only); Brier score by model and by skill; proposal outcomes with shadow trades for rejected ones (`ai/outcomes.py`); scheduled morning brief (`ai/brief.py`: read-only tools, budget-checked, history, bell, Telegram; settings and "run now" PC only; runs inside the engine process that the app starts; a missed run catches up within 3 hours of the next start); per-figure source marks and a hash-chained audit log with Verify (`ai/audit.py`); phone chats can't store memory, notes or alerts directly (they become Confirm cards, confirmed on the PC); Bangla/Banglish search (`ai/translit.py`, trigram index). Still open: per-route models, sqlite-vec | pytest `test_ai_build2.py`; browser `ui_ai2.mjs` |
+| Journal | `journal_media.py` (entry/exit chart pictures under `<data folder>\journal_media`), `tilt.py` (tilt meter, informs only), `missed.py` (missed trades, outcome from M1 bars), `journal_review.py` (exit efficiency, weekly review per ISO week), `journal_routes.py`; `Journal2.tsx`, own-trade replay on the chart. Still open: the AI's `query_journal` does not read the weekly reviews | pytest `test_journal_upgrade.py`; unit `journalMetrics.test.ts`; browser `ui_journal2.mjs` |
+| Updates | `scripts/update.ps1`, `scripts/update.sh`, `tt_engine/updater.py`: refuse on local changes and while positions or pendings are open (unless `-Force`), stop the app, pre-update backup, fast-forward, packages, rebuild, tests, rollback to the previous commit on failure (database only with `-Restore`). The .sh is tested on temp git repos; the .ps1 was not run (no PowerShell here) | pytest `test_update_script.py` |
+| Chart bench | `tests-ui/bench_chart.mjs`: 10k and 100k M1 bars, 12 indicators, FPS, p50/p95/worst frame, heap; the numbers only mean something on his GPU. Still open: 8-hour soak, startup and tick-to-paint, BitLocker check in doctor | run on the PC |
+| Test fix | two older test files (`test_reliability.py`, `test_review_fixes.py`) now set the simulator clock (T0) per engine, so the full suite passes in one run | pytest |
+
+Not built this round: news lock and pre-news flatten for own accounts (prop accounts already have the news lock).
+
+New tests: engine `test_exposure`, `test_prop_presets`, `test_copier`, `test_order_resolve`, `test_research2`,
+`test_orderflow_extras`, `test_ai_build2`, `test_journal_upgrade`, `test_update_script`; desktop unit `hotkeyRules`,
+`orderflow2`, `repaintCheck`, `journalMetrics`; browser `ui_trade_side`, `ui_hotkeys`, `ui_research2`, `ui_orderflow2`,
+`ui_ai2`, `ui_journal2`; bench `bench_chart.mjs` (PC only).
+
+Engine tests: 524 passed · Desktop unit: 102 passed · Browser: ui_reference, ui_tester, ui_journal, ui_manage, ui_trade_side, ui_hotkeys, ui_research2, ui_orderflow2, ui_journal2, ui_ai_settings all pass with no page errors (ui_ai2 passed in its own run)
+
+Security review (same day, 11 fixes, tests in engine/tests/test_security_review3.py and desktop/test/copierRules.test.ts): MT5 failed position/order reads now raise instead of reading as flat; copier switch-on, master change and new follower now ask (live/prop named as real money); copier waits when the master clock can't be read; a send that fails before the broker is final (no retry loop); four more pruning/spending routes PC-only; the phone gateway now sets X-TT-Remote itself and drops the client's copy; route matching ignores method case and trailing slash; audit chain catches forged unhashed rows and a removed head; journal PUT can't rewrite screenshot lists; media served with nosniff + sandbox CSP; Telegram token scrubbed from error logs; update script refuses option-like refs. Left by design: prop rules have no ceiling (PC-only), approved phones can approve new devices.
+
+Added to VERIFY-ON-PC below as 27-38.
 
 ## Phase 1: done in this container
 | Area | What works | Verified how |
@@ -120,6 +156,27 @@ Added to VERIFY-ON-PC below as 17-26.
 24. Keep-awake: `powercfg /requests` lists the engine while a demo position is open, not after it closes.
 25. Electron: single instance, renderer crash reload, window state (packaged exe and dev).
 26. CI on GitHub: first push runs `ci.yml` green on Windows and Linux; branch protection is his choice.
+27. Trade copier with two MT5 demo accounts (his yes): master open, partial close, SL tighten and widen, close, and an
+    app restart in between; each follower copy appears once, with comment tag `cp-…`, and the follower's risk rules decide.
+28. Trades-per-day caps near the broker's midnight: the count resets on the MT5 server day, not the PC's day.
+29. Broker symbol suffixes (`XAUUSDm` and the like) in the exposure caps and the copier's symbol map: the right
+    currency and asset class are counted and the follower gets its own symbol.
+30. Prop presets: open each firm's source page and compare it with the preset before relying on it (checked 2026-12-22).
+31. Layouts saved before this update don't show the new panels (Prop firm, Copier, Data manager): Reset layout or
+    Ctrl+K opens them.
+32. Order flow live feeds: Binance record/backfill/replay, Bybit and OKX in the multi-venue panel (blocked here).
+33. Hotkeys and click-to-place on the Exness demo (his yes): bind, arm, buy/sell/flatten/BE/cancel/reverse, one limit and
+    one stop by click with the risk preview; disarmed after a reload.
+34. Journal screenshots with real MT5 fills: entry and exit pictures on the trade; exit efficiency and replay match
+    MT5 History.
+35. `scripts\update.ps1` once on his PC (his yes), first on a clean checkout with nothing open (there is no dry-run
+    switch): refuses while positions are open, makes the backup, runs the tests, rolls back on a failure.
+36. `bench_chart.mjs` on his GPU: p95 frame at most 16.7 ms at 10k bars and 33 ms at 100k.
+37. Morning brief: schedule set in AI settings on the PC; it runs at that time while the app is open and arrives on
+    Telegram (bot token and chat id typed by him).
+38. MT5 "Max bars in chart" (Tools > Options > Charts) raised for a deeper first backfill of the market-data store.
+39. MT5 empty reads: with no positions and no pendings, the terminal must answer an empty list (not a failure), or the engine now reports a broker error. Also check `history_deals_get` with no deals returns an empty tuple.
+40. Copier switch-on on the PC shows the confirm naming any live/prop follower as REAL MONEY.
 The agent runbook with exact commands and PASS checks for all of these: `docs/PC_SETUP_AGENT.md`.
 
 ## Review pass (fresh-context subagent, 15 findings)
@@ -132,10 +189,11 @@ Known: the simulator resets its balance on restart while the stored peak equity 
 Binance spot sync dropped u == lastUpdateId too late and resynced without backoff (1); the latency bench could trade a prop challenge on a demo server: now needs the exact configured login and server, re-checked before every order (2); a remote device could release the kill switch (3); the Rithmic settings route could send another stored secret to any host: password ref fixed, rithmic.com only, MT5 refs fixed (4); device approval now expires after 10 minutes and uses a non-blocking banner (5); with remote.host set only that name and origin are accepted (6); static path check uses is_relative_to (7); a signed-out phone goes to the login page instead of reconnecting (8).
 
 ## Next
-1. Phase 2 (MT5 on his PC): run the setup guide, connect an Exness demo, run the VERIFY-ON-PC list (1-26). Finding 11 is fixed in code; check it with item 21.
-5. Still to build (see `docs/PRODUCT_GAP_RESEARCH.md` and `docs/AI_RESEARCH.md`): exposure/correlation guard, prop-firm
-   presets and rule tracker, trade copier, armed hotkeys, local market-data store, update script with rollback;
-   AI prompt caching, context compaction, quarantined news reader, hash-chained audit log, proposal-to-trade tracking.
+1. Phase 2 (MT5 on his PC): run the setup guide, connect an Exness demo, run the VERIFY-ON-PC list (1-40). Finding 11 is fixed in code; check it with item 21.
+5. Still to build (see `docs/PRODUCT_GAP_RESEARCH.md` and `docs/AI_RESEARCH.md`): news lock and pre-news flatten for
+   own accounts; AI per-route models, sqlite-vec, `query_journal` reading the weekly reviews; BitLocker check in doctor,
+   8-hour soak; footprint display modes and filters; broker-vs-broker data compare. (Built 2026-12-22: exposure guard,
+   prop presets and tracker, copier, hotkeys, market-data store, update script and the AI items in that section.)
 2. Done: Rithmic connector (market data only), settings, `verify`/`bench` tools, packaging config, agent runbook.
 3. Done: remote access + PWA (docs/REMOTE.md).
 4. Seconds/tick timeframes on the main chart, packaging config, final review pass.
