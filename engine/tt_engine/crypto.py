@@ -71,6 +71,6 @@ class CryptoDerivs:
             return hit[1]
         async with httpx.AsyncClient(timeout=10) as c:
             rows = await asyncio.gather(*(self._one(c, s, period) for s in symbols), return_exceptions=True)
-        out = [r if isinstance(r, dict) else {"symbol": s, "error": str(r)[:200]} for s, r in zip(symbols, rows)]
+        out = [r if isinstance(r, dict) else {"symbol": s, "error": "data unavailable — retry"} for s, r in zip(symbols, rows)]  # plain: raw httpx text carries URLs
         self._cache[key] = (now, out)
         return out

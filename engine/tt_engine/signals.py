@@ -306,8 +306,9 @@ class SignalService:
                 if cfg.relay_url:
                     await self.poll_once()
             except Exception as e:  # noqa: BLE001 - relay down must never hurt trading
-                self.last_error = str(e)[:200]
-                log.warning("signals relay poll failed: %s", self.last_error)
+                # user-facing status stays plain (no raw URL/httpx text); detail goes to the log
+                self.last_error = "relay did not answer — check Settings > Signals"
+                log.warning("signals relay poll failed: %s", str(e)[:300])
             await asyncio.sleep(max(2, int(cfg.poll_seconds or 5)))
 
     def start(self) -> None:
@@ -379,11 +380,17 @@ def register(app: Any, engine: Any, A: list, settings_file: Any = None) -> None:
             return await svc.run_now()
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        except httpx.HTTPError as e:
-            raise HTTPException(502, f"signals relay did not answer: {str(e)[:200]}") from e
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
+            log.warning("signals run failed: %s", str(e)[:300])
+            raise HTTPException(502, "Signal run failed — the relay did not answer. Retry in a moment.") from e
 
     @app.put("/settings/signals", dependencies=A)
     async def put_signals(cfg: SignalsConfig):
+        for label, url in (("relay URL", cfg.relay_url), ("run URL", cfg.run_url)):
+            u = (url or "").strip()
+            host = u.split("://", 1)[1].split("/")[0] if "://" in u else ""
+            if u and not (u.startswith(("http://", "https://")) and ("." in host or host.startswith("localhost"))):
+                raise HTTPException(400, f"{label} must be a full http(s) address, e.g. https://example.com/seating-relay")
         if cfg.token_ref != "signals:relay":
             raise HTTPException(400, "token_ref must be signals:relay")
         engine.settings.signals = cfg

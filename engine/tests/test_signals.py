@@ -168,3 +168,27 @@ def test_live_relay_shape_and_symbol_mapping():
         assert calls[-1][0] == "POST" and calls[-1][1].endswith("/seating-relay/hi")
         await s.http.aclose()
     asyncio.run(go())
+
+
+def test_run_failure_is_plain_502_and_bad_url_rejected():
+    """QA 2026-12-22: 'hi' 502 toast showed the raw relay URL; a bad relay URL saved fine
+    then crashed run with an uncaught InvalidURL 500. Both must be plain now."""
+    from tt_engine.brokers.sim import SimBroker
+    from tt_engine.brokers.worker import InProcessWorker
+    from tt_engine.models import AccountConfig
+    eng = Engine(Settings(accounts=[AccountConfig(id="a0", name="Paper", platform="sim")]),
+                 Store(":memory:"), lambda cfg: InProcessWorker(SimBroker(auto_walk=False)))
+    app = create_app(eng, "t" * 40, start_engine=False)
+    H = {"X-TT-Token": "t" * 40}
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.put("/settings/signals", headers=H,
+                  json={"relay_url": "not a url", "run_url": "", "poll_seconds": 5, "token_ref": "signals:relay"})
+        assert r.status_code == 400 and "http" in r.json()["detail"]
+        r = c.put("/settings/signals", headers=H,
+                  json={"relay_url": "http://127.0.0.1:9/seating-relay", "run_url": "",
+                        "poll_seconds": 5, "token_ref": "signals:relay"})
+        assert r.status_code == 200, r.text
+        r = c.post("/signals/run", headers=H, json={})
+        assert r.status_code == 502, r.text
+        detail = r.json()["detail"]
+        assert detail.startswith("Signal run failed") and "127.0.0.1" not in detail and "http" not in detail

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { useApp, toast } from '../lib/store';
 import { setChartSymbol } from '../lib/chartBridge';
+import { digitsFor, formatPrice } from './watchlistRules';
 
 const rating = (v: number | null | undefined) => (v == null ? '—' : v > 0.5 ? 'Strong buy' : v > 0.1 ? 'Buy' : v >= -0.1 ? 'Neutral' : v >= -0.5 ? 'Sell' : 'Strong sell');
 const ratingTone = (v: number | null | undefined) => (v == null ? '' : v > 0.1 ? 'good' : v < -0.1 ? 'bad' : 'muted');
@@ -44,7 +45,7 @@ export function Screener() {
           <tr key={r.symbol} className="clickable" onClick={() => setChartSymbol(r.symbol)}>
             <td>{r.symbol}</td>
             {r.error ? <td colSpan={5} className="bad">{r.error}</td> : <>
-              <td>{r.last}</td><td className={r.change_pct >= 0 ? 'good' : 'bad'}>{r.change_pct?.toFixed(2)}</td><td>{r.atr_pct ?? '—'}</td><td>{r.rsi ?? '—'}</td>
+              <td>{formatPrice(r.last, digitsFor(r.symbol))}</td><td className={r.change_pct >= 0 ? 'good' : 'bad'}>{r.change_pct?.toFixed(2)}</td><td>{r.atr_pct != null ? r.atr_pct.toFixed(2) : '—'}</td><td>{r.rsi != null ? r.rsi.toFixed(1) : '—'}</td>
               <td className={ratingTone(r.rating)}>{rating(r.rating)}</td>{cond && <td>{r.match ? '✓' : ''}</td>}</>}
           </tr>
         ))}</tbody>

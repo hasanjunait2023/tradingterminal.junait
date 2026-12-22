@@ -100,12 +100,17 @@ function checkSignedIn(res: Response) {
 
 export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, ...rest } = init;
-  const res = await fetch(base() + path, {
+  let res: Response;
+  try {
+    res = await fetch(base() + path, {
     ...rest,
     method: rest.method || (json !== undefined ? 'POST' : 'GET'),
     headers: { ...authHeaders(), ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(rest.headers || {}) },
-    body: json !== undefined ? JSON.stringify(json) : rest.body,
-  });
+      body: json !== undefined ? JSON.stringify(json) : rest.body,
+    });
+  } catch {
+    throw new Error('Cannot reach the engine — check it is running, then retry');
+  }
   checkSignedIn(res);
   const r = readBody(res.status, await res.text());
   if (!r.ok) throw new Error(r.error);
@@ -140,32 +145,45 @@ export const contract = {
     api<OkResponse>('/watch', { json: { account_id: accountId, symbol, on } }),
 };
 
-/** Reads a response body. An error page that is not JSON (a 500 "Internal Server Error", a proxy page)
- *  gives "HTTP <status>: <start of the text>" instead of a JSON parse error. */
+/** Reads a response body. Every error string here can reach a toast, so it stays plain:
+ *  no raw JSON, no HTML snippet, no URL — the engine's own plain detail, or a short retry line. */
 export function readBody(status: number, text: string): { ok: true; data: any } | { ok: false; error: string } {
   const good = status >= 200 && status < 300;
   let data: any = null;
   if (text) {
     try { data = JSON.parse(text); } catch {
-      const snippet = text.trim().slice(0, 200);
-      return { ok: false, error: good ? `the engine answered with something that is not JSON: ${snippet}` : `HTTP ${status}: ${snippet}` };
+      return { ok: false, error: good ? 'The engine answered in a way the app could not read — retry' : `Engine error (HTTP ${status}) — retry` };
     }
   }
   if (good) return { ok: true, data };
   const d = data?.detail;
-  return { ok: false, error: d ? (typeof d === 'string' ? d : JSON.stringify(d)) : `HTTP ${status}` };
+  if (typeof d === 'string' && d) return { ok: false, error: d };
+  if (Array.isArray(d)) {  // FastAPI 422: [{loc, msg}] -> "field: msg; field: msg", never raw JSON
+    const parts = d.slice(0, 3).map((e: any) => {
+      const field = Array.isArray(e?.loc) ? String(e.loc[e.loc.length - 1] ?? '') : '';
+      const msg = String(e?.msg ?? 'invalid value');
+      return field && field !== 'body' ? `${field}: ${msg}` : msg;
+    });
+    if (parts.length) return { ok: false, error: parts.join('; ') };
+  }
+  return { ok: false, error: `Engine error (HTTP ${status}) — retry` };
 }
 
 export async function* apiStream(path: string, json: unknown): AsyncGenerator<EngineEvent> {
-  const res = await fetch(base() + path, {
-    method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(json),
-  });
+  let res: Response;
+  try {
+    res = await fetch(base() + path, {
+      method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(json),
+    });
+  } catch {
+    throw new Error('Cannot reach the engine — check it is running, then retry');
+  }
   checkSignedIn(res);
   if (!res.ok) {
     const r = readBody(res.status, await res.text()); // the engine's own detail, not raw JSON
-    throw new Error(r.ok ? `HTTP ${res.status}` : r.error);
+    throw new Error(r.ok ? `Engine error (HTTP ${res.status}) — retry` : r.error);
   }
-  if (!res.body) throw new Error('the engine sent no answer stream');
+  if (!res.body) throw new Error('The engine sent no answer — retry');
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';

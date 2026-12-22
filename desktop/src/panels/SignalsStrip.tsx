@@ -109,7 +109,8 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
       if (s) { onSignal(s); setView(null); toast('Seating Time result is in', 'good'); }
       else toast('Workflow triggered — result will appear here when it lands', 'info');
     } catch (e: any) {
-      toast(e.message, 'bad');
+      // plain toast only: the not-set hint helps Boss fix Settings; anything else (502/relay) is one retry line
+      toast(/not set/.test(e?.message ?? '') ? e.message : 'Signal run failed — retry', 'bad');
     } finally {
       setRunning(false);
     }
