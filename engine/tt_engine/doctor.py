@@ -144,6 +144,31 @@ def _port(port: int) -> Check:
             return Check("port", "WARN", f"{port} in use (engine already running?)", "Close the other engine or set engine_port 0")
 
 
+def _build() -> Check:
+    """Which commit is installed/running, and is it the repo HEAD (audit F5/A-5)?
+    Set TT_REPO_DIR (checkout) or TT_REPO_HEAD to enable the stale check."""
+    from .build_info import public_build_info
+
+    b = public_build_info(env=os.environ)  # explicit env: never the /health cache
+    if not b["commit"]:
+        return Check("build", "WARN", "build commit unknown (no build-info.json stamp, not a git checkout)",
+                     "Rebuild the installed app: cd desktop; npm run dist (docs/PACKAGING.md)")
+    detail = f"commit {b['commit_short']}"
+    if b["built_at"]:
+        detail += f" built {b['built_at']}"
+    detail += f" ({b['source']})"
+    if b["dirty"]:
+        detail += " DIRTY tree"
+    if b["stale"]:
+        return Check("build", "WARN",
+                     f"{detail} is {b['relation']} than repo HEAD {b['repo_head_short']}",
+                     "Rebuild + reinstall: cd desktop; npm run dist, then run the new installer")
+    if b["stale"] is False:
+        detail += ", matches repo HEAD"
+    return Check("build", "WARN" if b["dirty"] else "OK", detail,
+                 "Commit or stash, then rebuild" if b["dirty"] else "")
+
+
 def _tools() -> list[Check]:
     out = []
     for exe, why in [("node", "desktop app build"), ("npm", "desktop app build")]:
@@ -456,7 +481,7 @@ def _bitlocker() -> Check:
 
 
 def run() -> list[Check]:
-    checks: list[Check] = [_py()]
+    checks: list[Check] = [_py(), _build()]
     checks += _packages()
     checks.append(_keyring())
     checks += _settings()

@@ -175,8 +175,11 @@ PASS: all items as written. Close the app.
 cd desktop; npm run dist; cd ..
 Get-ChildItem desktop\release\*.exe
 ```
-PASS: one portable exe exists. Start it: same checks as step 6 items 1 and 3 (Pine must work in the exe).
-The exe uses this repo's `engine\.venv` (path written at build time); rebuild if the repo folder moves.
+PASS: installer exe (`Trading Terminal <version>-<commit>.exe`) + `win-unpacked\` exist. Install it (or start
+`win-unpacked\Trading Terminal.exe`): same checks as step 6 items 1 and 3 (Pine must work in the exe), and the
+status bar shows `build v... <commit>` matching `git rev-parse --short=12 HEAD`. The engine is bundled
+(docs/PACKAGING.md): it must still start with the repo folder renamed away - that rename test is the PASS
+for the bundle. `npm run dist:portable` builds the single-file fallback instead.
 
 ## 7b. Chart bench on his GPU (V-BENCH, optional)
 `tests-ui/bench_chart.mjs` needs Playwright. 🛑 **STOP.** Ask: "Chart speed bench চালাব? এর জন্য একটা আলাদা scratch

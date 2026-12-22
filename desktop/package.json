@@ -10,12 +10,14 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "start": "electron .",
-    "dist": "npm run build && node scripts/write-engine-path.mjs && electron-builder --win portable",
+    "dist": "node scripts/dist.mjs",
     "test": "node --experimental-strip-types --no-warnings --test \"test/**/*.test.ts\"",
     "pine-worker": "node scripts/extract-pine-worker.mjs",
     "predev": "npm run pine-worker",
     "prebuild": "npm run pine-worker",
-    "postinstall": "npm run pine-worker"
+    "postinstall": "npm run pine-worker",
+    "dist:portable": "node scripts/dist.mjs --portable",
+    "bundle:engine": "node scripts/bundle-engine.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
@@ -53,14 +55,38 @@
     ],
     "extraResources": [
       {
-        "from": "build/engine-path.txt",
-        "to": "engine-path.txt"
+        "from": "build/engine-bundle/engine",
+        "to": "engine"
+      },
+      {
+        "from": "build/engine-bundle/build-info.json",
+        "to": "build-info.json"
+      },
+      {
+        "from": "build/engine-bundle/desktop",
+        "to": "desktop"
+      },
+      {
+        "from": "build/engine-bundle/README-BUNDLE.txt",
+        "to": "README-BUNDLE.txt"
       }
     ],
     "win": {
-      "target": "portable",
-      "icon": "public/icon.svg"
+      "target": [
+        "nsis",
+        "dir"
+      ],
+      "icon": "public/icon.svg",
+      "artifactName": "Trading Terminal ${version}.${ext}"
     },
-    "asar": true
+    "asar": true,
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Trading Terminal"
+    }
   }
 }
