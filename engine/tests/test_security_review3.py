@@ -322,6 +322,7 @@ def test_update_script_refuses_option_like_refs(tmp_path):
         else:
             script_arg = f"/{drive}{rest}"
     for bad in ("--upload-pack=touch /tmp/x", "origin/main;id", "a..b", "$(id)"):
-        p = subprocess.run([*cmd, script_arg, "--ref", bad], capture_output=True, text=True, timeout=30,
+        # 120 s: a cold WSL start on a loaded PC can take most of 30 s by itself.
+        p = subprocess.run([*cmd, script_arg, "--ref", bad], capture_output=True, text=True, timeout=120,
                            cwd=tmp_path)
         assert p.returncode == 2 and "bad --ref" in p.stderr, (bad, p.stderr)
