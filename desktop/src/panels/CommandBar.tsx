@@ -1,15 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { setChartSymbol } from '../lib/chartBridge';
 import { api } from '../lib/api';
-import { getState, useApp } from '../lib/store';
+import { getState, setState, useApp } from '../lib/store';
+import { buildCommands, moveSelection, parseSymbolQuery, rankCommands, symbolCommands, type Command } from './navRules';
 
-// Ctrl+K command bar, Bloomberg style: "XAUUSD 5", "eurusd h1", "market", "quant", "close all", "reset layout".
+// Ctrl+K command bar, Bloomberg style: "XAUUSD 5", "eurusd h1", "cop" + arrows + Enter,
+// panels, account switch, settings sections, alert on the active symbol. Mouse never required.
 export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: string) => void; onResetLayout: () => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  const [sel, setSel] = useState(0);
   const [symbols, setSymbols] = useState<string[]>([]);
   const acc = useApp((s) => s.activeAccount);
+  const accounts = useApp((s) => s.accounts);
+  const activeSymbol = useApp((s) => s.activeSymbol);
   const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -19,48 +25,73 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  useEffect(() => { if (open) { setQ(''); setTimeout(() => input.current?.focus(), 0); } }, [open]);
-  useEffect(() => { if (acc && open && !symbols.length) api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setSymbols).catch(() => {}); }, [acc, open]);
+  useEffect(() => { if (open) { setQ(''); setSel(0); setTimeout(() => input.current?.focus(), 0); } }, [open]);
+  useEffect(() => { if (acc && open && !symbols.length) api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setSymbols).catch(() => {}); }, [acc, open, symbols.length]);
+  useEffect(() => { setSel(0); }, [q]);
+  useEffect(() => {
+    list.current?.querySelector(`[data-cmdk="${sel}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [sel]);
 
-  const items = useMemo(() => {
-    const t = q.trim().toUpperCase();
-    const out: { label: string; run: () => void }[] = [];
-    const m = /^([A-Z0-9.]+)\s*(M?\d+|H\d+|D|W|MN)?$/.exec(t);
-    const tf = (x?: string) => {
-      if (!x) return undefined;
-      if (x === 'D' || x === 'W') return x;
-      if (x === 'MN') return 'M';
-      if (x.startsWith('H')) return String(Number(x.slice(1)) * 60);
-      return x.replace('M', '');
-    };
-    if (m) {
-      for (const s of symbols.filter((s) => s.toUpperCase().startsWith(m[1])).slice(0, 6)) {
-        out.push({ label: `Chart ${s}${m[2] ? ' ' + m[2] : ''}`, run: () => setChartSymbol(s, tf(m[2])) });
-      }
+  const items = useMemo<Command[]>(() => {
+    const cmds = buildCommands({
+      accounts: Object.values(accounts).map((a) => ({ id: a.id, name: a.name, kind: a.kind })),
+      activeAccount: acc, activeSymbol,
+    });
+    const ranked = rankCommands(cmds, q, 12);
+    const syms = symbolCommands(symbols, q);
+    if (!syms.length) return ranked;
+    // A real symbol prefix (or an explicit timeframe) means the trader typed a symbol: chart first.
+    const parsed = parseSymbolQuery(q);
+    const strong = !!parsed?.tf || symbols.some((s) => s.toUpperCase().startsWith(parsed?.prefix ?? '\0'));
+    return (strong ? [...syms, ...ranked] : [...ranked, ...syms]).slice(0, 12);
+  }, [q, symbols, accounts, acc, activeSymbol]);
+
+  const run = (c: Command) => {
+    setOpen(false);
+    switch (c.kind) {
+      case 'symbol': setChartSymbol(c.symbol!, c.tf); break;
+      case 'panel': window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: c.panelId, title: c.title } })); break;
+      case 'workspace': onWorkspace(c.workspace!); break;
+      case 'account': if (c.accountId && c.accountId !== getState().activeAccount) setState({ activeAccount: c.accountId }); break;
+      case 'settings': window.dispatchEvent(new CustomEvent('tt:open-settings', { detail: { section: c.section } })); break;
+      case 'action':
+        if (c.action === 'reset-layout') onResetLayout();
+        else if (c.action === 'new-window') window.tt?.newWindow({});
+        else if (c.action === 'alert-symbol') window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'alerts', title: 'Alerts' } }));
+        else if (c.action?.startsWith('close-')) {
+          const which = c.action === 'close-all' ? undefined : c.action.replace('close-', '');
+          const what = which ? `every ${which} position` : 'every position and order';
+          if (confirm(`Close ${what}?`)) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: which ? { which } : {} });
+        }
+        break;
     }
-    const cmds: [string, () => void][] = [
-      ['Workspace: Chart', () => onWorkspace('chart')], ['Workspace: Market terminal', () => onWorkspace('market')],
-      ['Workspace: Quant / Algo', () => onWorkspace('quant')], ['Workspace: Order flow', () => onWorkspace('flow')],
-      ['Workspace: Technicals and calculator', () => onWorkspace('tech')], ['Reset this layout', onResetLayout],
-      ['New window', () => window.tt?.newWindow({})],
-      ['Open Prop firm tracker', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'prop', title: 'Prop firm' } }))],
-      ['Open Trade copier', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'copier', title: 'Copier' } }))],
-      ['Open Data manager (local market data)', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'data', title: 'Data manager' } }))],
-      ['Close all positions (active account)', () => { if (confirm('Close every position and order?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: {} }); }],
-      ['Close profitable positions (active account)', () => { if (confirm('Close every profitable position?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: { which: 'profitable' } }); }],
-      ['Close losing positions (active account)', () => { if (confirm('Close every losing position?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: { which: 'losing' } }); }],
-    ];
-    for (const [label, run] of cmds) if (!t || label.toUpperCase().includes(t)) out.push({ label, run });
-    return out.slice(0, 10);
-  }, [q, symbols, onWorkspace, onResetLayout]);
+  };
 
   if (!open) return null;
+  const clamped = items.length ? Math.min(sel, items.length - 1) : 0;
   return (
     <div className="cmdk" onClick={() => setOpen(false)}>
       <div className="cmdk-card" onClick={(e) => e.stopPropagation()}>
-        <input ref={input} value={q} placeholder="XAUUSD M5 · eurusd h1 · market · close all" onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && items[0]) { items[0].run(); setOpen(false); } }} />
-        {items.map((it, i) => <div key={i} className="cmdk-item" onClick={() => { it.run(); setOpen(false); }}>{it.label}</div>)}
+        <input ref={input} value={q} placeholder="XAUUSD M5 · copier · account · settings news" aria-label="Command bar"
+          role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={items.length ? `cmdk-${clamped}` : undefined}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSel((s) => moveSelection(Math.min(s, Math.max(items.length - 1, 0)), e.key === 'ArrowDown' ? 1 : -1, items.length));
+            } else if (e.key === 'Home') { e.preventDefault(); setSel(0); }
+            else if (e.key === 'End') { e.preventDefault(); setSel(Math.max(items.length - 1, 0)); }
+            else if (e.key === 'Enter' && items[clamped]) run(items[clamped]);
+          }} />
+        <div ref={list} id="cmdk-list" role="listbox" aria-label="Commands" className="cmdk-list">
+          {items.map((it, i) => (
+            <div key={it.id} id={`cmdk-${i}`} data-cmdk={i} role="option" aria-selected={i === clamped}
+              className={`cmdk-item${i === clamped ? ' sel' : ''}`}
+              onMouseEnter={() => setSel(i)} onClick={() => run(it)}>{it.label}</div>
+          ))}
+          {!items.length && <div className="cmdk-item muted">No matching command</div>}
+        </div>
+        <div className="cmdk-hint muted">↑↓ choose · Enter run · Esc close</div>
       </div>
     </div>
   );
