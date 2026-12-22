@@ -1,0 +1,181 @@
+// Pure logic for symbol tabs + TradingView-style layout picker + link toggles.
+// Vela provides the grid/sync engine (setLayout, ws.sync, getState/applyState);
+// this module only decides tab state, preset geometry and link mapping.
+
+export interface ChartTab {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  layoutId: string;
+  /** Vela workspace state document for this tab (own cells/drawings), when captured. */
+  doc?: unknown;
+}
+
+export interface TabsState { tabs: ChartTab[]; activeId: string }
+
+let seq = 0;
+export function newTab(symbol: string, timeframe: string, layoutId = '1'): ChartTab {
+  return { id: `tab-${Date.now().toString(36)}-${++seq}`, symbol, timeframe, layoutId };
+}
+
+export function initialTabs(symbol: string, timeframe: string, layoutId = '1'): TabsState {
+  const t = newTab(symbol, timeframe, layoutId);
+  return { tabs: [t], activeId: t.id };
+}
+
+/** Add a tab and make it active. Same symbol may open twice (different TF/layout). */
+export function addTab(s: TabsState, tab: ChartTab): TabsState {
+  return { tabs: [...s.tabs, tab], activeId: tab.id };
+}
+
+/** Close a tab; never leaves zero tabs. Closing the active tab activates its neighbour. */
+export function closeTab(s: TabsState, id: string): TabsState {
+  if (s.tabs.length <= 1) return s;
+  const i = s.tabs.findIndex((t) => t.id === id);
+  if (i < 0) return s;
+  const tabs = s.tabs.filter((t) => t.id !== id);
+  const activeId = s.activeId === id ? tabs[Math.min(i, tabs.length - 1)].id : s.activeId;
+  return { tabs, activeId };
+}
+
+export function activateTab(s: TabsState, id: string): TabsState {
+  return s.tabs.some((t) => t.id === id) ? { ...s, activeId: id } : s;
+}
+
+/** Move tab `id` to index `to` (drag reorder), clamped. */
+export function moveTab(s: TabsState, id: string, to: number): TabsState {
+  const from = s.tabs.findIndex((t) => t.id === id);
+  if (from < 0) return s;
+  const tabs = [...s.tabs];
+  const [t] = tabs.splice(from, 1);
+  tabs.splice(Math.max(0, Math.min(to, tabs.length)), 0, t);
+  return { ...s, tabs };
+}
+
+/** Patch one tab (symbol/timeframe/layout/doc capture). */
+export function patchTab(s: TabsState, id: string, patch: Partial<ChartTab>): TabsState {
+  return { ...s, tabs: s.tabs.map((t) => (t.id === id ? { ...t, ...patch, id: t.id } : t)) };
+}
+
+export function activeTab(s: TabsState): ChartTab {
+  return s.tabs.find((t) => t.id === s.activeId) ?? s.tabs[0];
+}
+
+// ----- persistence (localStorage shape, sanitized on load) --------------------
+const MAX_DOC_BYTES = 1_500_000;
+
+export function serializeTabs(s: TabsState): string {
+  const tabs = s.tabs.map((t) => {
+    if (t.doc === undefined) return t;
+    try {
+      if (JSON.stringify(t.doc).length > MAX_DOC_BYTES) return { ...t, doc: undefined };
+    } catch { return { ...t, doc: undefined }; }
+    return t;
+  });
+  return JSON.stringify({ tabs, activeId: s.activeId });
+}
+
+export function parseTabs(raw: string | null, fallback: TabsState): TabsState {
+  try {
+    const v = JSON.parse(raw || '');
+    if (!v || !Array.isArray(v.tabs) || !v.tabs.length) return fallback;
+    const tabs: ChartTab[] = v.tabs
+      .filter((t: any) => t && typeof t.id === 'string' && typeof t.symbol === 'string' && t.symbol)
+      .slice(0, 40)
+      .map((t: any) => ({
+        id: t.id, symbol: t.symbol,
+        timeframe: typeof t.timeframe === 'string' && t.timeframe ? t.timeframe : '15',
+        layoutId: typeof t.layoutId === 'string' && t.layoutId ? t.layoutId : '1',
+        ...(t.doc && typeof t.doc === 'object' ? { doc: t.doc } : {}),
+      }));
+    if (!tabs.length) return fallback;
+    const activeId = tabs.some((t) => t.id === v.activeId) ? v.activeId : tabs[0].id;
+    return { tabs, activeId };
+  } catch { return fallback; }
+}
+
+// ----- layout presets (TradingView rows) ---------------------------------------
+// Built-in Vela ids: 1, 2h, 2v, 4, 8. Uniform grids use Vela's dynamic g<rows>x<cols>
+// (max 4x4 = 16). Asymmetric TV shapes are registered by ChartPanel via registerLayout.
+export interface LayoutPreset { id: string; cells: number; label: string }
+export interface LayoutRow { count: number; presets: LayoutPreset[] }
+
+export const LAYOUT_ROWS: LayoutRow[] = [
+  { count: 1, presets: [{ id: '1', cells: 1, label: '1 chart' }] },
+  { count: 2, presets: [
+    { id: '2h', cells: 2, label: '2 side by side' },
+    { id: '2v', cells: 2, label: '2 stacked' },
+  ] },
+  { count: 3, presets: [
+    { id: 'tt3', cells: 3, label: '3: main + 2 stacked' },
+    { id: 'g1x3', cells: 3, label: '3 side by side' },
+    { id: 'g3x1', cells: 3, label: '3 stacked' },
+  ] },
+  { count: 4, presets: [
+    { id: '4', cells: 4, label: '4 grid' },
+    { id: 'g1x4', cells: 4, label: '4 side by side' },
+    { id: 'g4x1', cells: 4, label: '4 stacked' },
+  ] },
+  { count: 5, presets: [{ id: 'tt5', cells: 5, label: '5: main + 4' }] },
+  { count: 6, presets: [
+    { id: 'g2x3', cells: 6, label: '6 grid (3 × 2)' },
+    { id: 'g3x2', cells: 6, label: '6 grid (2 × 3)' },
+  ] },
+  { count: 7, presets: [{ id: 'tt7', cells: 7, label: '7: main + 6' }] },
+  { count: 8, presets: [
+    { id: '8', cells: 8, label: '8 grid (4 × 2)' },
+    { id: 'g4x2', cells: 8, label: '8 grid (2 × 4)' },
+  ] },
+  { count: 9, presets: [{ id: 'g3x3', cells: 9, label: '9 grid' }] },
+  { count: 10, presets: [{ id: 'tt10', cells: 10, label: '10: main + 9' }] },
+  { count: 12, presets: [
+    { id: 'g3x4', cells: 12, label: '12 grid (4 × 3)' },
+    { id: 'g4x3', cells: 12, label: '12 grid (3 × 4)' },
+  ] },
+  { count: 14, presets: [{ id: 'tt14', cells: 14, label: '14: main + 13' }] },
+  { count: 16, presets: [{ id: 'g4x4', cells: 16, label: '16 grid' }] },
+];
+
+export const ALL_PRESETS: LayoutPreset[] = LAYOUT_ROWS.flatMap((r) => r.presets);
+export function presetCells(id: string): number {
+  return ALL_PRESETS.find((p) => p.id === id)?.cells ?? 1;
+}
+
+/** Asymmetric presets to register with Vela (grid-template-areas shapes). */
+export const CUSTOM_LAYOUTS = [
+  { id: 'tt3', label: '3: main + 2 stacked', cols: [2, 1], rows: [1, 1],
+    areas: ['main a', 'main b'], cells: ['main', 'a', 'b'] },
+  { id: 'tt5', label: '5: main + 4', cols: [2, 1, 1], rows: [1, 1],
+    areas: ['main a b', 'main c d'], cells: ['main', 'a', 'b', 'c', 'd'] },
+  { id: 'tt7', label: '7: main + 6', cols: [2, 1, 1], rows: [1, 1, 1],
+    areas: ['main a b', 'main c d', 'e e f'], cells: ['main', 'a', 'b', 'c', 'd', 'e', 'f'] },
+  { id: 'tt10', label: '10: main + 9', cols: [2, 1, 1, 1], rows: [1, 1, 1],
+    areas: ['main a b c', 'main d e f', 'g g h i'],
+    cells: ['main', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] },
+  { id: 'tt14', label: '14: main + 13', cols: [2, 1, 1, 1, 1], rows: [1, 1, 1],
+    areas: ['main a b c d', 'main e f g h', 'i j k l m'],
+    cells: ['main', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm'] },
+] as const;
+
+// ----- link charts toggles ------------------------------------------------------
+// TradingView rows mapped to Vela sync kinds. Vela kinds: viewport, symbol,
+// timeframe, crosshair, drawings, style. TV "Time" (time-axis) and "Date range"
+// (visible range) are one Vela kind (viewport) — Date range drives it, Time is
+// shown disabled with an honest tooltip instead of faking a second switch.
+export interface LinkState { symbol: boolean; timeframe: boolean; crosshair: boolean; dateRange: boolean }
+export const DEFAULT_LINKS: LinkState = { symbol: false, timeframe: false, crosshair: false, dateRange: false };
+
+export type VelaSyncKind = 'symbol' | 'timeframe' | 'crosshair' | 'viewport';
+export function linkSyncKinds(l: LinkState): Record<VelaSyncKind, boolean> {
+  return { symbol: l.symbol, timeframe: l.timeframe, crosshair: l.crosshair, viewport: l.dateRange };
+}
+
+export function parseLinks(raw: string | null): LinkState {
+  try {
+    const v = JSON.parse(raw || '');
+    return {
+      symbol: !!v?.symbol, timeframe: !!v?.timeframe,
+      crosshair: !!v?.crosshair, dateRange: !!v?.dateRange,
+    };
+  } catch { return { ...DEFAULT_LINKS }; }
+}
