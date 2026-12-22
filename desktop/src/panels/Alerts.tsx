@@ -96,8 +96,8 @@ export function Alerts() {
             <td>{r.timeframe}</td><td>{r.fired_count}</td>
             <td className="row-actions">
               <button onClick={() => openEdit(r)}>Edit</button>
-              <button onClick={() => api(`/alerts/${r.id}/active`, { json: { active: !r.active } }).then(load)}>{r.active ? 'Pause' : 'Resume'}</button>
-              <button className="x" onClick={() => api(`/alerts/${r.id}`, { method: 'DELETE' }).then(load)}>×</button>
+              <button onClick={() => api(`/alerts/${r.id}/active`, { json: { active: !r.active } }).then(load).catch((e) => toast(e.message, 'bad'))}>{r.active ? 'Pause' : 'Resume'}</button>
+              <button className="x" onClick={() => api(`/alerts/${r.id}`, { method: 'DELETE' }).then(load).catch((e) => toast(e.message, 'bad'))}>×</button>
             </td>
           </tr>
         ))}</tbody>

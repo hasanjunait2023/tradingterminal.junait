@@ -418,7 +418,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     @app.get("/bars", dependencies=A)
     async def bars(account_id: str, symbol: str, timeframe: str = "60", from_ms: Optional[int] = Query(None, alias="from"),
                    to_ms: Optional[int] = Query(None, alias="to"), limit: int = 1000):
-        return await engine.bars(account_id, symbol, timeframe, from_ms, to_ms, min(limit, 5000))
+        return await engine.bars(account_id, symbol, timeframe, from_ms, to_ms, max(1, min(limit, 5000)))
 
     @app.post("/watch", dependencies=A, response_model=OkResponse)
     async def watch(body: WatchBody):

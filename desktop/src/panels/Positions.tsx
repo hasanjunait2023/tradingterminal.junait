@@ -220,8 +220,8 @@ export function Positions() {
                   <td className="pick-col"><input type="checkbox" aria-label={`Select ${o.symbol} #${o.ticket} for OCO`} disabled={!!pair} checked={picked.includes(o.ticket)} onChange={() => togglePick(o.ticket)} /></td>
                   <td><span className="link" onClick={() => setChartSymbol(o.symbol)}>{o.symbol}</span>
                     {pair && <span className="chip accent" title={`One cancels the other: if this fills, #${pair.other} is cancelled (and the other way round)`}>OCO #{pair.other}</span>}</td>
-                  <td className={o.side}>{o.side} {o.type}</td><td>{o.volume}</td><td>{o.price}</td>
-                  <td>{o.sl ?? '—'}</td><td>{o.tp ?? '—'}</td>
+                  <td className={o.side}>{o.side} {o.type}</td><td>{o.volume}</td><td>{formatPrice(o.price, digitsFor(o.symbol))}</td>
+                  <td>{formatPrice(o.sl, digitsFor(o.symbol))}</td><td>{formatPrice(o.tp, digitsFor(o.symbol))}</td>
                   <td className="row-actions">
                     {pair && <button title="Remove the OCO link; both orders stay" onClick={() => unlinkOco(pair.id)}>Unlink</button>}
                     <button onClick={() => call(contract.cancelOrder(acc, o.ticket), 'Order cancelled')}>Cancel</button>
