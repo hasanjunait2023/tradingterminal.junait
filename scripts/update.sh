@@ -94,7 +94,7 @@ rollback() {
 }
 
 deps() {
-  (cd "$ROOT/engine" && "$PY" -m pip install -q -r requirements-dev.txt) || return 1
+  (cd "$ROOT/engine" && "$PY" -m pip install -q -r requirements-dev.txt -c constraints.txt) || return 1
   (cd "$ROOT/desktop" && npm ci --no-audit --no-fund --silent && npm run build --silent) || return 1
 }
 

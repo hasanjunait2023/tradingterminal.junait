@@ -1,10 +1,15 @@
-fastapi>=0.115
-uvicorn[standard]>=0.30
-pydantic>=2.8
-httpx>=0.27
-cryptography>=42  # Ed25519 request signing (Exness Trader API)
-websockets>=13  # Exness Trader API streams (also comes with uvicorn[standard])
-keyring>=25
-numpy>=1.26
-sqlite-vec>=0.1.6  # optional vector index for knowledge embeddings (Apache-2.0/MIT); the app scans without it
-MetaTrader5>=5.0.45 ; sys_platform == "win32"
+# Direct runtime dependencies. Every entry has an upper bound so a fresh install can never
+# silently pull a new major (A-8). Exact versions for reproducible installs live in
+# constraints.txt; CI and scripts/setup.* install with `-c constraints.txt`.
+# Bump deliberately: raise the bound here, regenerate constraints.txt (see its header),
+# run the engine suite, then commit both files together.
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+pydantic>=2.8,<3
+httpx>=0.27,<0.30
+cryptography>=42,<52  # Ed25519 request signing (Exness Trader API)
+websockets>=13,<18  # Exness Trader API streams (also comes with uvicorn[standard])
+keyring>=25,<26
+numpy>=1.26,<3
+sqlite-vec>=0.1.6,<0.2  # optional vector index for knowledge embeddings (Apache-2.0/MIT); the app scans without it
+MetaTrader5>=5.0.45,<6 ; sys_platform == "win32"

@@ -19,3 +19,10 @@ settings.local.json
 refs/
 desktop/public/pine-worker.js
 desktop/build/
+
+# quality gates (ruff/mypy/coverage)
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
