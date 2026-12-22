@@ -17,6 +17,29 @@ Read `AGENTS.md` and `docs/PC_SETUP_AGENT.md` first; their hard rules override t
 - Fix commits on top of the merge: `82bbbfb`, `e4a9628`, `33e51ee`, `d130602`, plus the
   verify-log/handover commit. Earlier PC fixes under the merge: `13d279c` (Binance routed
   websockets), `a89eb6a` (pytest basetemp), base `7712760`.
+- 2026-12-22 evening: `origin/main` advanced to `ccf5db4` "AI provider presets:
+  subscriptions, APIs, local, FreeLLMAPI, Antigravity CLI" (21 presets; runbook
+  `docs/PC_SETUP_AGENT.md` section 14b, VERIFY-ON-PC 44-51). Merged into `pc-fixes`
+  -> merge `2d09740`; one conflict (`STATUS.md` top: PC handover pointer vs the new
+  AI-presets section), kept both. Evening fix commits: `fb47a17` (Antigravity
+  settings-path test expected `os.path.join` backslashes for a posix `aux_dir`;
+  `build_argv` joins in the style of `aux_dir` - test fixed, Windows-path assertion
+  added) and `cfc3158` (desktop build case collision `AIProviders.tsx` vs
+  `aiProviders.ts` on Windows; logic file renamed to `aiProviderPresets.ts`, test to
+  `aiProviderPresets.test.ts`). Final evening verify: engine pytest **671 passed,
+  10 skipped**, desktop `npm test` **128 pass**, typecheck exit 0, build exit 0
+  (427 modules). Doctor still FAIL on `mt5-mcp-server` only (16 OK, 7 WARN, 1 FAIL).
+  No dependency changed in `ccf5db4`, so `setup.ps1` was not re-run and nothing was
+  installed. `tests-ui/ui_ai_presets.mjs` is a Linux-test-machine script by design
+  (its header says nothing there runs on Junait's PC) - SKIPPED here, covered by the
+  engine + desktop preset tests. AI presets read-only surface on this PC: 21 presets
+  load; claude/antigravity (`agy`)/copilot CLIs found, codex/gemini not found;
+  ollama/LM Studio/FreeLLMAPI ports not listening; settings.json provider entries
+  carry `key_ref: ai:<id>` and no key. Items 44-51 (Add/Test connection, every key
+  and CLI login) are Junait's - PENDING BOSS, see checklist. The portable exe on
+  disk still predates the AI-presets merge (rebuilt 17:11, before `ccf5db4` was
+  merged); rebuild with `npm run dist` only on Junait's word / when he wants the new
+  Providers tab in the exe. App was left open as found.
 - Untracked, left untouched on purpose: `.claude/STATE.md`, `.claude/file-cache.json`,
   `desktop/tsconfig.tsbuildinfo`. A pre-merge encoding-mojibake diff of
   `docs/VERIFY_LOG.md` is kept as `stash@{0}` ("verify-log encoding mojibake 2026-12-22
@@ -148,6 +171,14 @@ Needs Junait's click or yes (ask, wait, do not work around):
 - [ ] Backup restore test yes (step 13b item 7). BitLocker/Device Encryption decision.
 
 Needs Junait's secret or account (he types it himself in the app):
+- [ ] AI providers (V-AI-PROVIDERS, VERIFY-ON-PC 44-51, runbook section 14b): pick
+      subscription/API/local cards in AI settings > Providers; Junait types every API
+      key himself and logs in to each CLI himself (`claude`, `codex login`, `gemini`,
+      `copilot` + `/login`, `agy login`); installing a CLI or FreeLLMAPI is a
+      system-wide install - ask first, he installs FreeLLMAPI himself. Then agent
+      presses Test connection and logs it (paid API test spends a little - say so
+      first). Already on this PC: claude/agy/copilot CLIs found, codex/gemini not
+      found, ollama/LM Studio/FreeLLMAPI not running, no AI keys stored yet.
 - [ ] AI keys (V-AI), Telegram token + chat id (V-TELEGRAM, V-NOTIFY, V-BRIEF),
       Exness Trader API demo key (V-EXNESS-API, never Allow live trading),
       Rithmic login (V-RITHMIC), Tailscale (V-REMOTE), prop firm reset/dashboard
