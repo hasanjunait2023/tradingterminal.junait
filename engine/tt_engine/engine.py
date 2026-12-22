@@ -401,27 +401,130 @@ class Engine:
             if held and lock is not None:
                 lock.release()
 
-    async def _flatten_now(self, rt: AccountRuntime, reason: str) -> list[dict[str, Any]]:
+    # SEC-04: every flatten path (guard, close_all, kill switch) retries a refused/partial
+    # close a bounded number of times, then verifies by re-reading the book. Success is only
+    # ever reported for tickets the broker no longer holds; anything left is an honest
+    # failure plus an alarm, never a silent "done" over a still-open position.
+    FLATTEN_MAX_ATTEMPTS = 3  # per ticket, like the prop guard's GUARD_MAX_TRIES; no close storm
+    FLATTEN_RETRY_DELAY_S = 0.1  # small backoff between attempts (fresh tick on each broker call)
+
+    async def _close_ticket(self, rt: AccountRuntime, ticket: int, expected_volume: float,
+                            close_volume: Optional[float] = None, attempts: Optional[int] = None) -> dict[str, Any]:
+        """Close one position with bounded retries: requotes/refusals and partial closes
+        (only part of the volume filled) are retried against the remainder. The deviation
+        stays at the broker default on every attempt, never widened to force a fill."""
+        entry: dict[str, Any] = {"ok": False, "ticket": ticket, "kind": "position", "attempts": 0,
+                                 "message": "", "filled_volume": 0.0, "partial": False}
+        filled_total = 0.0
+        max_attempts = attempts or self.FLATTEN_MAX_ATTEMPTS
+        for attempt in range(1, max_attempts + 1):
+            entry["attempts"] = attempt
+            try:
+                # a partial-volume close retries only the unfilled remainder of that volume
+                ask = None if close_volume is None else max(close_volume - filled_total, 0.0)
+                res: OrderResult = await self._call(rt, "close_position", ticket, ask)
+                entry.update(res.model_dump())
+                entry.update({"ticket": ticket, "kind": "position", "attempts": attempt})
+                got = res.filled_volume if res.filled_volume is not None else res.volume
+                if res.ok and got:
+                    filled_total += got
+                entry["filled_volume"] = filled_total or None
+                want = close_volume if close_volume is not None else expected_volume
+                short = bool(want and filled_total and filled_total < want - 1e-9)
+                entry["partial"] = bool(res.partial or short)
+                if res.ok and not entry["partial"]:
+                    entry["ok"] = True
+                    return entry
+                if res.ok:  # partial close: the remainder is still open, close it too
+                    entry["message"] = (f"partially closed {filled_total:g} of {want:g}; "
+                                        "retrying the remainder")
+            except Exception as e:  # noqa: BLE001 - retrying a ticket close cannot double-close it
+                entry.update({"ok": False, "message": str(e)})
+            if attempt < max_attempts and self.FLATTEN_RETRY_DELAY_S:
+                await asyncio.sleep(self.FLATTEN_RETRY_DELAY_S * attempt)
+        entry["ok"] = False
+        return entry
+
+    async def _cancel_ticket(self, rt: AccountRuntime, ticket: int,
+                             attempts: Optional[int] = None) -> dict[str, Any]:
+        entry: dict[str, Any] = {"ok": False, "ticket": ticket, "kind": "pending", "attempts": 0, "message": ""}
+        max_attempts = attempts or self.FLATTEN_MAX_ATTEMPTS
+        for attempt in range(1, max_attempts + 1):
+            entry["attempts"] = attempt
+            try:
+                res: OrderResult = await self._call(rt, "cancel_order", ticket)
+                entry.update(res.model_dump())
+                entry.update({"ticket": ticket, "kind": "pending", "attempts": attempt})
+                if res.ok:
+                    entry["ok"] = True
+                    return entry
+            except Exception as e:  # noqa: BLE001
+                entry.update({"ok": False, "message": str(e)})
+            if attempt < max_attempts and self.FLATTEN_RETRY_DELAY_S:
+                await asyncio.sleep(self.FLATTEN_RETRY_DELAY_S * attempt)
+        entry["ok"] = False
+        return entry
+
+    async def _flatten_targets(self, rt: AccountRuntime, pendings: list[PendingOrder],
+                               positions: list[Position], reason: str, alarm: bool,
+                               attempts: Optional[int] = None) -> list[dict[str, Any]]:
+        """Cancel/close the given tickets (bounded retries), then verify by re-reading the
+        book: a ticket counts as done only if the broker no longer holds it. Anything left
+        (or a book that cannot be re-read) is reported ok=False and alarmed."""
         out: list[dict[str, Any]] = []
-        for o in list(rt.pendings):
-            try:
-                out.append((await self._call(rt, "cancel_order", o.ticket)).model_dump())
-            except Exception as e:  # noqa: BLE001
-                out.append({"ok": False, "ticket": o.ticket, "message": str(e)})
-        for p in list(rt.positions):
-            try:
-                out.append((await self._call(rt, "close_position", p.ticket, None)).model_dump())
-            except Exception as e:  # noqa: BLE001
-                out.append({"ok": False, "ticket": p.ticket, "message": str(e)})
+        for o in pendings:
+            out.append(await self._cancel_ticket(rt, o.ticket, attempts=attempts))
+        for p in positions:
+            out.append(await self._close_ticket(rt, p.ticket, p.volume, attempts=attempts))
+        verified = True
+        try:
+            rt.positions = await self._call(rt, "positions")
+            rt.pendings = await self._call(rt, "pending_orders")
+        except Exception as e:  # noqa: BLE001 - cannot verify = cannot claim flat
+            verified = False
+            log.warning("verify after flatten on %s failed: %s", rt.cfg.id, e)
+        still_pos = {p.ticket: p for p in rt.positions}
+        still_pend = {o.ticket: o for o in rt.pendings}
+        for entry in out:
+            entry["verified"] = verified
+            left = still_pos.get(entry["ticket"]) if entry["kind"] == "position" else still_pend.get(entry["ticket"])
+            if not verified:
+                entry["ok"] = False
+                entry["message"] = (f"{entry.get('message') or 'close sent'}; could not verify the book is flat")
+            elif left is not None:
+                entry["ok"] = False
+                entry["remaining_volume"] = left.volume
+                entry["message"] = (f"still {'open' if entry['kind'] == 'position' else 'pending'} "
+                                    f"({left.volume:g} lots) after {entry['attempts']} attempt(s): "
+                                    f"{entry.get('message') or 'refused'}")
+            else:
+                entry["ok"] = True  # gone from the book, whatever the last reply said
+                entry.pop("remaining_volume", None)
+        failed = [r for r in out if not r.get("ok")]
+        if failed:
+            remaining = [r["ticket"] for r in failed]
+            detail = (f"{reason}: {len(failed)} of {len(out)} not closed; still open: "
+                      + ", ".join(f"#{r['ticket']} ({r.get('message', '')[:80]})" for r in failed))
+            self._risk_event(rt.cfg.id, reason, "flatten_failed", detail)
+            self.emit({"type": "flatten_failed", "account_id": rt.cfg.id, "reason": reason,
+                       "remaining": remaining, "results": out})
+            if alarm:  # the guard path has its own gave-up alarm; manual/kill flatten alarms here
+                self.notifier.notify("guard", f"{rt.cfg.id}:flatten_failed:{now_ms()}",
+                                     f"{rt.cfg.id}: flatten did not close everything; still open "
+                                     f"{', '.join('#' + str(t) for t in remaining)}; close by hand",
+                                     rt.cfg.id, "critical", force=True)
+        return out
+
+    async def _flatten_now(self, rt: AccountRuntime, reason: str) -> list[dict[str, Any]]:
+        # attempts=1: the live guard retries the whole flatten itself (GUARD_MAX_TRIES,
+        # spaced, then a gave-up alarm); inner retries would multiply broker calls.
+        # Verification and honest failure reporting still apply here.
+        out = await self._flatten_targets(rt, list(rt.pendings), list(rt.positions), reason, alarm=False,
+                                          attempts=1)
         failed = [r for r in out if not r.get("ok")]
         self._risk_event(rt.cfg.id, reason, "close_all",
                          f"{len(out) - len(failed)} of {len(out)} closed or cancelled"
                          + (f"; refused: {'; '.join(str(r.get('message', ''))[:80] for r in failed)}" if failed else ""))
-        try:
-            rt.positions = await self._call(rt, "positions")
-            rt.pendings = await self._call(rt, "pending_orders")
-        except Exception as e:  # noqa: BLE001 - the next refresh reads them
-            log.warning("re-read after flatten on %s failed: %s", rt.cfg.id, e)
         self._emit_account(rt)
         return out
 
@@ -574,23 +677,28 @@ class Engine:
 
     async def _reconcile_unknown(self, rt: AccountRuntime) -> None:
         """Resolve orders whose send result was lost, by the client id we put in the broker comment."""
-        rows = self.store.query("SELECT client_order_id, type, created_ms, broker_symbol, side FROM orders "
+        rows = self.store.query("SELECT client_order_id, type, volume, created_ms, broker_symbol, side FROM orders "
                                 "WHERE account_id=? AND status='unknown'", (rt.cfg.id,))
         for r in rows:
             cid = r["client_order_id"]
             tag = cid[:31]
             pos = next((p for p in rt.positions if p.comment == tag), None)
             pend = next((o for o in rt.pendings if o.comment == tag), None)
-            status, ticket = None, None
+            status, ticket, filled = None, None, None
             if pos:
-                status, ticket = "filled", pos.ticket
+                # a position smaller than the order was a partial fill (SEC-04)
+                filled = pos.volume
+                status = "partially_filled" if filled < float(r["volume"]) - 1e-9 else "filled"
+                ticket = pos.ticket
             elif pend:
-                status, ticket = "placed", pend.ticket
+                status, ticket, filled = "placed", pend.ticket, 0.0
             elif now_ms() - r["created_ms"] > 120_000:
                 deals = await self._call(rt, "deals", r["created_ms"] - 60_000, now_ms() + 60_000)
                 hit = next((x for x in deals if x.comment == tag and x.entry == "in"), None)
                 if hit:
-                    status, ticket = "filled", hit.position_id
+                    filled = hit.volume
+                    status = "partially_filled" if filled < float(r["volume"]) - 1e-9 else "filled"
+                    ticket = hit.position_id
                 elif self._untagged_lookalike(rt, r):
                     # a position/order this terminal can't attribute (a lost tag) may be this very order:
                     # calling it "not executed" would let the trader send it a second time
@@ -598,9 +706,11 @@ class Engine:
                 else:
                     status, ticket = "not_executed", None
             if status:
-                self.store.execute("UPDATE orders SET status=?, position_ticket=COALESCE(?, position_ticket) "
-                                   "WHERE client_order_id=?", (status, ticket, cid))
-                self.emit({"type": "order", "account_id": rt.cfg.id, "client_order_id": cid, "status": status})
+                self.store.execute("UPDATE orders SET status=?, position_ticket=COALESCE(?, position_ticket), "
+                                   "filled_volume=COALESCE(?, filled_volume), partial=? WHERE client_order_id=?",
+                                   (status, ticket, filled, 1 if status == "partially_filled" else 0, cid))
+                self.emit({"type": "order", "account_id": rt.cfg.id, "client_order_id": cid, "status": status,
+                           "partial": status == "partially_filled", "filled_volume": filled})
 
     @staticmethod
     def _untagged_lookalike(rt: AccountRuntime, row: dict[str, Any]) -> bool:
@@ -717,19 +827,46 @@ class Engine:
                            "status": "unknown", "message": str(e)})
                 return {"ok": False, "status": "unknown", "message": str(e), "decision": decision.model_dump()}
             rt.latency_ms = (rt.latency_ms + [(time.perf_counter() - t0) * 1000])[-500:]
-            status = ("filled" if req.type is OrderType.MARKET else "placed") if res.ok else "rejected"
+            # SEC-04: record what the broker actually filled. A fill below the requested
+            # volume (MT5 retcode 10010, or any adapter reporting a smaller filled volume)
+            # is a partial fill, never a full one.
+            requested = decision.volume
+            if res.ok and req.type is OrderType.MARKET:
+                filled = res.filled_volume if res.filled_volume is not None else res.volume
+                if filled is None:
+                    filled = requested  # adapter did not report a volume: assume the fill it claimed
+                partial = bool(res.partial or filled < requested - 1e-9)
+            elif res.ok:  # pending placed: nothing filled yet
+                filled, partial = 0.0, False
+            else:
+                filled, partial = None, False
+            res.filled_volume, res.partial = filled, partial
+            if res.ok and req.type is OrderType.MARKET:
+                res.volume = filled
+            status = ("partially_filled" if partial else
+                      "filled" if req.type is OrderType.MARKET else "placed") if res.ok else "rejected"
+            # the recorded risk is the risk actually taken: scale it to the filled volume
+            scale = (filled / requested) if (partial and filled is not None and requested) else 1.0
             self.store.execute(
                 "UPDATE orders SET status=?, broker_ticket=?, position_ticket=?, retcode=?, message=?, fill_price=?, "
-                "t_broker_ack=? WHERE client_order_id=?",
+                "filled_volume=?, partial=?, risk_money=?, risk_pct=?, t_broker_ack=? WHERE client_order_id=?",
                 (status, res.order_ticket, res.position_ticket, res.retcode, res.message, res.fill_price,
-                 res.t_broker_ack_ms, req.client_order_id),
+                 filled, 1 if partial else 0, round(decision.risk_money * scale, 2),
+                 round(decision.risk_pct * scale, 4), res.t_broker_ack_ms, req.client_order_id),
             )
+            if partial:
+                self._risk_event(rt.cfg.id, req.symbol, "partial_fill",
+                                 f"filled {filled:g} of {requested:g} lots requested "
+                                 f"({req.side.value} {req.symbol}, retcode {res.retcode})")
             await self.refresh(rt.cfg.id)
             ev = {"type": "order", "account_id": rt.cfg.id, "client_order_id": req.client_order_id, "status": status,
+                  "partial": partial, "filled_volume": filled, "requested_volume": requested,
                   "result": res.model_dump(), "decision": decision.model_dump()}
             self.emit(ev)
             self._emit_account(rt)
-            return {"ok": res.ok, "status": status, "result": res.model_dump(), "decision": decision.model_dump()}
+            return {"ok": res.ok, "status": status, "partial": partial, "filled_volume": filled,
+                    "requested_volume": requested, "result": res.model_dump(),
+                    "decision": decision.model_dump()}
 
     async def place_group(self, group: str, template: OrderRequest) -> list[dict[str, Any]]:
         members = self.settings.groups.get(group)
@@ -821,11 +958,31 @@ class Engine:
         """idempotency_key: the same key for a re-send of the same close, so a broker that honours keys
         (Exness) never executes it twice; adapters without keys (MT5, simulator) ignore it."""
         rt = self.rt(account_id)
-        kw = {"idempotency_key": idempotency_key} if idempotency_key else {}
-        res: OrderResult = await self._call(rt, "close_position", ticket, volume, **kw)
+        if idempotency_key:
+            # keyed closes (trade manager, copier) keep their at-most-once semantics exactly:
+            # one send, no retry under the same key
+            res: OrderResult = await self._call(rt, "close_position", ticket, volume,
+                                                idempotency_key=idempotency_key)
+            await self.refresh(account_id)
+            self._emit_account(rt)
+            return res.model_dump()
+        # manual close: bounded requote/partial retries, then verify (full close: ticket gone;
+        # partial-volume close: the filled volume is reported, the remainder stays by design)
+        pos = next((p for p in rt.positions if p.ticket == ticket), None)
+        entry = await self._close_ticket(rt, ticket, pos.volume if pos else (volume or 0.0),
+                                         close_volume=volume)
         await self.refresh(account_id)
+        if volume is None:
+            left = next((p for p in rt.positions if p.ticket == ticket), None)
+            entry["verified"] = True
+            if left is not None:
+                entry.update({"ok": False, "remaining_volume": left.volume,
+                              "message": f"still open ({left.volume:g} lots) after "
+                                         f"{entry['attempts']} attempt(s): {entry.get('message') or 'refused'}"})
+            else:
+                entry["ok"] = True
         self._emit_account(rt)
-        return res.model_dump()
+        return entry
 
     async def cancel(self, account_id: str, ticket: int) -> dict[str, Any]:
         rt = self.rt(account_id)
@@ -855,12 +1012,15 @@ class Engine:
         def pick_ord(o: PendingOrder) -> bool:
             return which in ("all", "pendings")
 
-        out = []
-        for o in [o for o in rt.pendings if pick_ord(o)]:
-            out.append((await self._call(rt, "cancel_order", o.ticket)).model_dump())
-        for p in [p for p in rt.positions if pick_pos(p)]:
-            out.append((await self._call(rt, "close_position", p.ticket, None)).model_dump())
-        self._risk_event(account_id, reason, "close_all" if which == "all" else f"close_{which}")
+        # bounded retries per ticket, then verify the targeted tickets are gone from the
+        # book; per-ticket outcomes are honest (ok=False + alarm if anything remains)
+        out = await self._flatten_targets(
+            rt, [o for o in rt.pendings if pick_ord(o)], [p for p in rt.positions if pick_pos(p)],
+            reason, alarm=True)
+        failed = [r for r in out if not r.get("ok")]
+        self._risk_event(account_id, reason, "close_all" if which == "all" else f"close_{which}",
+                         f"{len(out) - len(failed)} of {len(out)} closed or cancelled"
+                         + (f"; still open: {', '.join('#' + str(r['ticket']) for r in failed)}" if failed else ""))
         await self.refresh(account_id)
         self._emit_account(rt)
         return out
@@ -871,10 +1031,19 @@ class Engine:
             rt.state = rt.state.model_copy(update={"kill_switch": on})
             self._save_state(rt)
         self._risk_event(account_id, "kill switch", "on" if on else "off")
+        results: list[dict[str, Any]] = []
         if on and close_positions:
-            await self.close_all(account_id, reason="kill switch")
+            results = await self.close_all(account_id, reason="kill switch")
         self._emit_account(rt)
-        return {"ok": True, "kill_switch": on}
+        remaining = [r["ticket"] for r in results if not r.get("ok")]
+        # honest: the kill switch is on either way, but ok only when the book verified flat
+        out: dict[str, Any] = {"ok": not remaining, "kill_switch": on,
+                               "results": results, "remaining": remaining}
+        if remaining:
+            out["message"] = (f"kill switch is on, but {len(remaining)} position(s)/order(s) could not be "
+                              f"closed and are still open: {', '.join('#' + str(t) for t in remaining)}; "
+                              "close them by hand")
+        return out
 
     def _risk_event(self, account_id: str, rule: str, action: str, detail: str = "") -> None:
         self.store.execute("INSERT INTO risk_events(account_id,time_ms,rule,action,detail) VALUES(?,?,?,?,?)",

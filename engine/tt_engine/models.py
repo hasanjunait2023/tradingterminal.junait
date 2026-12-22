@@ -357,7 +357,9 @@ class OrderResult(BaseModel):
     deal_id: Optional[int] = None
     position_ticket: Optional[int] = None
     fill_price: Optional[float] = None
-    volume: Optional[float] = None
+    volume: Optional[float] = None  # legacy alias of filled_volume on a fill/close
+    filled_volume: Optional[float] = None  # volume the broker actually filled (None = not reported)
+    partial: bool = False  # the broker filled less than was requested (e.g. MT5 retcode 10010)
     t_engine_ms: Optional[int] = None
     t_broker_ack_ms: Optional[int] = None
 

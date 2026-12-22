@@ -232,6 +232,10 @@ onEvent((e: EngineEvent) => {
       break;
     case 'order':
       if (e.status === 'filled') notify('fill', `${accName(e.account_id)}: pending order filled`, 'good');
+      if (e.status === 'partially_filled') {
+        const msg = `${accName(e.account_id)}: PARTIAL fill ${e.filled_volume ?? e.result?.filled_volume ?? '?'} of ${e.requested_volume ?? '?'} lots`;
+        toast(msg, 'bad'); notify('fill', msg, 'bad');
+      }
       break;
     case 'trade_closed': {
       const t = e.trade;

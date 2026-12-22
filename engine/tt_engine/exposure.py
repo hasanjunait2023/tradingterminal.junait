@@ -307,7 +307,7 @@ def apply(req: OrderRequest, account: AccountConfig, info: AccountInfo, ctx: "Ma
 
 
 # ----- trade counting (engine side; reads the store) -------------------------------------------------------------
-ENTRY_STATUSES = ("filled", "placed", "sending", "unknown")
+ENTRY_STATUSES = ("filled", "partially_filled", "placed", "sending", "unknown")
 
 
 def count_today(store: Any, rt: Any, day_start: int) -> TradeCounts:

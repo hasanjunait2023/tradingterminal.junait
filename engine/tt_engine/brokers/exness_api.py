@@ -1420,15 +1420,18 @@ class ExnessApiBroker(BrokerAdapter):
             res.fill_price = fnum(px) if px else None
             vol = (d or {}).get("volume") or (q or {}).get("volume")
             res.volume = fnum(vol) if vol else None
+            res.filled_volume = res.volume
         elif kind == "pending":
             o = next((x for x in orders if x.get("order_type") in ("limit", "stop")), None)
             res.order_ticket = int(o["order_id"]) if o and o.get("order_id") else None
             res.volume = fnum(o.get("volume")) if o and o.get("volume") else None
+            res.filled_volume = 0.0
         elif kind == "close":
             d = next((x for x in deals if x.get("type") == "close"), None)
             res.deal_id = int(d["deal_id"]) if d and d.get("deal_id") else None
             res.fill_price = fnum(d.get("price")) if d and d.get("price") else None
             res.volume = fnum(d.get("volume")) if d and d.get("volume") else None
+            res.filled_volume = res.volume
         return res
 
     def send(self, order: BrokerOrder) -> OrderResult:
@@ -1480,17 +1483,22 @@ class ExnessApiBroker(BrokerAdapter):
                                 and abs(fnum(p.get("volume")) - vol) < 1e-9
                                 and parse_ms(p.get("create_time")) >= t0 - 5_000):
                             return OrderResult(ok=True, position_ticket=int(pid), fill_price=fnum(p.get("open_price")) or None,
-                                               volume=vol, message="done")
+                                               volume=vol, filled_volume=vol, message="done")
                 else:
                     for oid, o in self._orders.items():
                         if (oid not in before[1] and o.get("instrument") == sym and o.get("order_type") == body["type"]
                                 and o.get("direction") == order.side.value
                                 and abs(fnum(o.get("volume")) - vol) < 1e-9
                                 and abs(fnum(o.get("price")) - fnum(body["price"])) < 10 ** -digits / 2):
-                            return OrderResult(ok=True, order_ticket=int(oid), volume=vol, message="placed")
+                            return OrderResult(ok=True, order_ticket=int(oid), volume=vol, filled_volume=0.0,
+                                               message="placed")
             return None
 
         res = self._run(kind, op, "POST", path, body, idem, tag, effect)
+        if res.ok and kind == "market":
+            filled = res.filled_volume if res.filled_volume is not None else res.volume
+            res.filled_volume = filled
+            res.partial = filled is not None and filled < vol - 1e-9
         self._tag_result(kind, res, tag)
         return res
 
@@ -1602,6 +1610,11 @@ class ExnessApiBroker(BrokerAdapter):
         idem = idempotency_key_for(idempotency_key) if idempotency_key else f"tt-close-{uuid.uuid4().hex[:24]}"
         res = self._run("close", "closePosition", "DELETE", path, None, idem, "", closed)
         res.position_ticket = ticket
+        if res.ok:
+            asked = float(volume) if partial else cur_vol  # type: ignore[arg-type]
+            filled = res.filled_volume if res.filled_volume is not None else res.volume
+            res.filled_volume = filled
+            res.partial = filled is not None and filled < asked - 1e-9
         return res
 
     def cancel_order(self, ticket: int) -> OrderResult:

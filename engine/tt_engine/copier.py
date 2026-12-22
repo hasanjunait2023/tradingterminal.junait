@@ -404,9 +404,9 @@ class Copier:
         if res.get("duplicate"):
             order = res["order"]
             st = order.get("status")
-            if st == "filled" and order.get("position_ticket"):
+            if st in ("filled", "partially_filled") and order.get("position_ticket"):
                 self._update(link, status="open", follower_ticket=order["position_ticket"],
-                             follower_volume0=order.get("volume"), detail="")
+                             follower_volume0=order.get("filled_volume") or order.get("volume"), detail="")
                 self._log(m, t, acc, "open", True, f"copied {order.get('volume')} lots (resumed)")
             elif st in ("rejected", "not_executed"):
                 self._update(link, status="failed", detail=order.get("message") or st)
@@ -416,7 +416,7 @@ class Copier:
             return
         if res.get("ok"):
             r = res.get("result") or {}
-            vol = r.get("volume") or (res.get("decision") or {}).get("volume")
+            vol = r.get("filled_volume") or r.get("volume") or (res.get("decision") or {}).get("volume")
             if not r.get("position_ticket"):  # filled but no ticket in the reply: find it by its tag
                 self._update(link, status="unknown", follower_volume0=vol, detail="filled; looking up the position")
                 return
@@ -445,8 +445,9 @@ class Copier:
             # decides again (and the max-delay rule keeps it from being copied late)
             self.store.execute("DELETE FROM copier_links WHERE client_order_id=?", (link["client_order_id"],))
             return
-        if order["status"] == "filled" and order.get("position_ticket"):
-            self._update(link, status="open", follower_ticket=order["position_ticket"], follower_volume0=order["volume"])
+        if order["status"] in ("filled", "partially_filled") and order.get("position_ticket"):
+            self._update(link, status="open", follower_ticket=order["position_ticket"],
+                         follower_volume0=order.get("filled_volume") or order["volume"])
             self._log(link["master_account"], link["master_ticket"], link["follower_account"], "open", True,
                       "copy confirmed at the broker")
             return
