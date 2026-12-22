@@ -6,6 +6,7 @@ import { api, onEvent } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import './journal.css';
 import { EffCell, EffFacts, MissedTab, ReplayButtons, ReviewTab, ShotStrip, TiltCard } from './Journal2';
+import { tradesToCsv } from './journalMetrics';
 
 // ----- types ------------------------------------------------------------------------------------
 interface Trade {
@@ -215,6 +216,13 @@ function TradesTab({ source, rev, day, clearDay, books, onSaved }: { source: str
         <span>Expectancy <b className={tone(s.expectancy)}>{s2(s.expectancy)}</b></span>
         <span>Net <b className={tone(s.net)}>{s2(s.net ?? 0)}</b></span>
         <span>Max DD <b>{f2(s.max_drawdown_money ?? 0)}</b></span>
+        <button disabled={!rows.length} onClick={() => {
+          const blob = new Blob([tradesToCsv(rows)], { type: 'text/csv' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `journal-${source.replace(/[^A-Za-z0-9_-]/g, '_')}-${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        }}>Export CSV</button>
       </div>
       <div className="jr-scroll">
       <table className="jr-trades">

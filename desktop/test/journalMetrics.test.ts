@@ -94,3 +94,16 @@ test('symbol matching ignores prefixes and broker suffixes', () => {
   assert.ok(!sameSymbol('US30', 'US3000X'));
   assert.ok(!sameSymbol('', 'EURUSD'));
 });
+
+import { tradesToCsv } from '../src/panels/journalMetrics.ts';
+test('tradesToCsv: header, quoting, setup/note carried, oldest first', () => {
+  const csv = tradesToCsv([
+    { account_id: 'a0', position_id: 2, symbol: 'XAUUSD', side: 'buy', status: 'closed', open_ms: 2000, close_ms: 3000, net: 10, setup: 'Breakout', notes: 'said "go", then waited' },
+    { account_id: 'a0', position_id: 1, symbol: 'EURUSD', side: 'sell', status: 'closed', open_ms: 1000, close_ms: 1500, net: -5 },
+  ]);
+  const lines = csv.trim().split('\n');
+  assert.match(lines[0], /^account,position_id,symbol/);
+  assert.match(lines[1], /EURUSD/);
+  assert.match(lines[2], /Breakout/);
+  assert.match(lines[2], /"said ""go"", then waited"/);
+});

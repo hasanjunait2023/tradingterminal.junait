@@ -700,11 +700,12 @@ class Engine:
             )
             self.store.execute(
                 "INSERT INTO orders(client_order_id,account_id,symbol,broker_symbol,side,type,volume,price,sl,tp,status,"
-                "source,proposal_id,group_id,risk_money,risk_pct,t_ui,t_engine,created_ms) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "source,proposal_id,group_id,risk_money,risk_pct,t_ui,t_engine,created_ms,journal_setup,journal_note) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (req.client_order_id, rt.cfg.id, req.symbol, bsym, req.side.value, req.type.value, decision.volume,
                  decision.entry_price, req.sl, req.tp, "sending", req.source.value, req.proposal_id, group_id,
-                 decision.risk_money, decision.risk_pct, req.t_ui_ms, t_engine, now_ms()),
+                 decision.risk_money, decision.risk_pct, req.t_ui_ms, t_engine, now_ms(),
+                 req.journal_setup.strip() or None, req.journal_note.strip() or None),
             )
             t0 = time.perf_counter()
             try:
@@ -724,6 +725,8 @@ class Engine:
                 (status, res.order_ticket, res.position_ticket, res.retcode, res.message, res.fill_price,
                  res.t_broker_ack_ms, req.client_order_id),
             )
+            if res.ok and status == "filled" and res.position_ticket:
+                journal.apply_entry_capture(self.store, rt.cfg.id, int(res.position_ticket))
             await self.refresh(rt.cfg.id)
             ev = {"type": "order", "account_id": rt.cfg.id, "client_order_id": req.client_order_id, "status": status,
                   "result": res.model_dump(), "decision": decision.model_dump()}
@@ -937,6 +940,7 @@ class Engine:
         rt.last_deal_sync_ms = now
         closed: list[dict[str, Any]] = []
         for pid in changed:
+            journal.apply_entry_capture(self.store, account_id, pid)
             t = journal.rebuild_trade(self.store, account_id, pid)
             if t and t["status"] == "closed" and t["close_ms"] and t["open_ms"]:
                 closed.append(t)

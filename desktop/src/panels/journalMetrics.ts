@@ -142,3 +142,35 @@ export function weekRangeLabel(fromMs: number, toMs: number): string {
   const f = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return `${f(fromMs)} – ${f(toMs - 1)}`;
 }
+
+// ----- CSV export -----------------------------------------------------------------------------
+export interface CsvTrade {
+  account_id?: string; position_id?: number; symbol?: string; side?: string; status?: string;
+  open_ms?: number; close_ms?: number | null; avg_entry?: number; avg_exit?: number | null;
+  volume?: number; gross?: number; costs?: number; net?: number; r_multiple?: number | null;
+  mae?: number | null; mfe?: number | null; setup?: string | null; strategy?: string | null;
+  tags?: string | null; emotion?: string | null; rating?: number | null; mistakes?: string | null;
+  notes?: string | null; plan_followed?: number | null;
+}
+const CSV_COLS: [string, (t: CsvTrade) => unknown][] = [
+  ['account', (t) => t.account_id], ['position_id', (t) => t.position_id], ['symbol', (t) => t.symbol],
+  ['side', (t) => t.side], ['status', (t) => t.status],
+  ['opened', (t) => (t.open_ms ? new Date(t.open_ms).toISOString() : '')],
+  ['closed', (t) => (t.close_ms ? new Date(t.close_ms).toISOString() : '')],
+  ['entry', (t) => t.avg_entry], ['exit', (t) => t.avg_exit], ['volume', (t) => t.volume],
+  ['gross', (t) => t.gross], ['costs', (t) => t.costs], ['net', (t) => t.net],
+  ['r_multiple', (t) => t.r_multiple], ['mae', (t) => t.mae], ['mfe', (t) => t.mfe],
+  ['setup', (t) => t.setup], ['strategy', (t) => t.strategy], ['tags', (t) => t.tags],
+  ['emotion', (t) => t.emotion], ['rating', (t) => t.rating], ['mistakes', (t) => t.mistakes],
+  ['plan_followed', (t) => t.plan_followed], ['notes', (t) => t.notes],
+];
+function csvCell(v: unknown): string {
+  if (v == null) return '';
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+/** Journal trades as CSV (setup/note captured at entry included), oldest first. */
+export function tradesToCsv(trades: CsvTrade[]): string {
+  const rows = [...trades].sort((a, b) => (a.open_ms ?? 0) - (b.open_ms ?? 0));
+  return [CSV_COLS.map(([h]) => h).join(','), ...rows.map((t) => CSV_COLS.map(([, f]) => csvCell(f(t))).join(','))].join('\n') + '\n';
+}

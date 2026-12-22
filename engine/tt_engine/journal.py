@@ -108,6 +108,38 @@ def upsert_entry(store: Store, account_id: str, position_id: int, fields: dict[s
     )
 
 
+def apply_entry_capture(store: Store, account_id: str, position_id: int) -> bool:
+    """Carry the setup/note captured in the ticket at entry into the journal entry.
+
+    The intent lives on the order row (a pending order has no position yet); once the position
+    is known this copies it across. It only fills empty fields, so a later post-hoc edit by the
+    trader is never overwritten by a re-sync. Returns True when something was written."""
+    if not position_id:
+        return False
+    row = store.one(
+        "SELECT journal_setup, journal_note FROM orders WHERE account_id=? "
+        "AND (position_ticket=? OR broker_ticket=? OR broker_ticket IN "
+        "(SELECT order_ticket FROM deals WHERE account_id=? AND position_id=?)) "
+        "AND (journal_setup IS NOT NULL AND journal_setup<>'' "
+        "OR journal_note IS NOT NULL AND journal_note<>'') ORDER BY created_ms LIMIT 1",
+        (account_id, position_id, position_id, account_id, position_id))
+    if not row:
+        return False
+    existing = store.one("SELECT setup, strategy, notes FROM journal_entries WHERE account_id=? AND position_id=?",
+                         (account_id, position_id)) or {}
+    fields: dict[str, Any] = {}
+    if row["journal_setup"] and not existing.get("setup"):
+        fields["setup"] = row["journal_setup"]
+        if not existing.get("strategy"):
+            fields["strategy"] = row["journal_setup"]  # playbook name: breakdown + checklist key off it
+    if row["journal_note"] and not existing.get("notes"):
+        fields["notes"] = row["journal_note"]
+    if not fields:
+        return False
+    upsert_entry(store, account_id, position_id, fields)
+    return True
+
+
 def list_trades(store: Store, account_id: Optional[str] = None, limit: int = 500) -> list[dict[str, Any]]:
     sql = ("SELECT t.*, j.setup, j.strategy, j.tags, j.emotion, j.rating, j.mistakes, j.notes, j.plan_followed, "
            "j.screenshots, j.checklist FROM trades t LEFT JOIN journal_entries j ON j.account_id=t.account_id AND "

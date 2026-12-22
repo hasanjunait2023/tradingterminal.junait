@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS orders (
     retcode INTEGER, message TEXT,
     fill_price REAL,
     t_ui INTEGER, t_engine INTEGER, t_broker_ack INTEGER,
+    journal_setup TEXT, journal_note TEXT,
     created_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS orders_account_pos ON orders(account_id, position_ticket);
@@ -123,6 +124,8 @@ CREATE TABLE IF NOT EXISTS kv (
 
 MIGRATIONS = (
     "ALTER TABLE journal_entries ADD COLUMN checklist TEXT",  # playbook rules ticked for the trade (JSON)
+    "ALTER TABLE orders ADD COLUMN journal_setup TEXT",  # setup captured in the ticket at entry
+    "ALTER TABLE orders ADD COLUMN journal_note TEXT",  # one-line plan captured at entry
 )
 
 
