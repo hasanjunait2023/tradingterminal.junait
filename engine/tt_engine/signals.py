@@ -36,6 +36,7 @@ from typing import Any, Callable, Optional
 import httpx
 
 from . import secrets
+from .config import SignalsConfig  # module-level: FastAPI must resolve the annotation
 from .db import Store, now_ms
 
 log = logging.getLogger("tt.signals")
@@ -348,7 +349,7 @@ class SignalService:
 def register(app: Any, engine: Any, A: list, settings_file: Any = None) -> None:
     from fastapi import Body, HTTPException
 
-    from .config import SignalsConfig, save_settings
+    from .config import save_settings
 
     svc: SignalService = engine.signals
 
