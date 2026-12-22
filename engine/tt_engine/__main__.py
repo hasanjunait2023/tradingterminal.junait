@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import secrets
+import signal
 import socket
 import sys
 from logging.handlers import RotatingFileHandler
@@ -127,6 +128,8 @@ def main() -> None:
     async def serve_all() -> None:
         await asyncio.gather(*(s.serve() for s in servers))
 
+    if hasattr(signal, "SIGBREAK"):  # Windows Ctrl+Break: same clean stop as Ctrl+C (exit 0)
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     try:
         asyncio.run(serve_all())
     except KeyboardInterrupt:

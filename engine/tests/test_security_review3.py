@@ -300,13 +300,28 @@ def test_post_scrubs_token_from_error(caplog):
 
 # ----- update script: a ref that git could read as an option is refused ---------------------------------------
 def test_update_script_refuses_option_like_refs(tmp_path):
+    import os
     import shutil
     import subprocess
 
-    if not shutil.which("bash"):
+    bash = shutil.which("bash")
+    if not bash:
         pytest.skip("needs bash")
     script = Path(__file__).resolve().parents[2] / "scripts" / "update.sh"
+    script_arg = str(script)
+    cmd = ["bash"]
+    if os.name == "nt":
+        # WSL bash (System32\bash.exe) needs /mnt/c/... and its launcher re-parses
+        # arguments through a shell (a ";" in --ref would run as a command), so go
+        # through `wsl --exec`, which passes arguments untouched. Git Bash takes /c/...
+        posix = script.as_posix()
+        drive, rest = posix[0].lower(), posix[2:]
+        if "system32" in bash.lower():
+            script_arg = f"/mnt/{drive}{rest}"
+            cmd = ["wsl", "--exec", "bash"]
+        else:
+            script_arg = f"/{drive}{rest}"
     for bad in ("--upload-pack=touch /tmp/x", "origin/main;id", "a..b", "$(id)"):
-        p = subprocess.run(["bash", str(script), "--ref", bad], capture_output=True, text=True, timeout=30,
+        p = subprocess.run([*cmd, script_arg, "--ref", bad], capture_output=True, text=True, timeout=30,
                            cwd=tmp_path)
         assert p.returncode == 2 and "bad --ref" in p.stderr, (bad, p.stderr)

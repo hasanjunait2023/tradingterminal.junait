@@ -40,9 +40,12 @@ def _start_engine(tmp_path, port):
     import urllib.request
     from pathlib import Path
     engine_dir = Path(__file__).resolve().parents[1]
+    kw = {}
+    if os.name == "nt":  # so the test can send CTRL_C_EVENT to the child alone
+        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     p = subprocess.Popen([sys.executable, "-m", "tt_engine", "--port", str(port), "--token", "t", "--data-dir", str(tmp_path)],
                          cwd=engine_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         env={**os.environ, "PYTHONUNBUFFERED": "1"})
+                         env={**os.environ, "PYTHONUNBUFFERED": "1"}, **kw)
     deadline = time.monotonic() + 90  # generous: a loaded PC or tracing slows the start a lot
     while time.monotonic() < deadline:
         try:
@@ -60,15 +63,20 @@ def test_ctrl_c_stops_the_engine_cleanly_and_it_starts_again_on_the_same_folder(
     """Ctrl+C in the engine's console printed a KeyboardInterrupt traceback (uvicorn re-raises the
     signal after its graceful shutdown), which reads like a crash. It now exits with code 0 and no
     traceback, the data-folder lock is released, and a second start on the same folder works."""
+    import os
     import signal
+    # Windows Popen.send_signal rejects SIGINT, and CREATE_NEW_PROCESS_GROUP disables
+    # CTRL_C_EVENT for the child; CTRL_BREAK_EVENT still reaches it (uvicorn handles
+    # SIGBREAK like SIGINT on Windows).
+    stop = signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT
     port = _free_port()
     p = _start_engine(tmp_path, port)
-    p.send_signal(signal.SIGINT)
+    p.send_signal(stop)
     out, err = p.communicate(timeout=30)
     assert b"Traceback" not in err, err.decode()[-2000:]
     assert p.returncode == 0
     p2 = _start_engine(tmp_path, port)
-    p2.send_signal(signal.SIGINT)
+    p2.send_signal(stop)
     p2.communicate(timeout=30)
     assert p2.returncode == 0
 
