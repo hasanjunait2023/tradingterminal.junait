@@ -1,25 +1,25 @@
 /* Watchlist Pro — Boss's TradingView-style grouped list. Compact, tabular, no flash. */
 .wl { display:flex; flex-direction:column; height:100%; overflow:hidden; background:var(--panel); }
-.wl-head { display:flex; align-items:center; gap:4px; padding:6px 8px; border-bottom:1px solid var(--line); position:relative; }
+.wl-head { display:flex; align-items:center; gap:4px; padding:4px 8px; min-height:var(--panel-bar-h); border-bottom:1px solid var(--line); position:relative; }
 .wl-head select { font-weight:600; border:none; background:transparent; padding:2px; max-width:130px; }
 .wl-head .spacer { flex:1; }
-.wl-icon-btn { border:none; background:transparent; padding:2px 6px; color:var(--text-2); font-size:14px; }
+.wl-icon-btn { border:none; background:transparent; padding:2px 6px; color:var(--text-2); font-size:var(--fs-strong); }
 .wl-flags { display:flex; gap:4px; padding:5px 8px; border-bottom:1px solid var(--line-soft); overflow-x:auto; scrollbar-width:none; }
 .wl-flags::-webkit-scrollbar { display:none; }
 .wl-chip { flex:none; width:22px; height:22px; border-radius:50%; border:1px solid var(--line); background:var(--raised);
-  display:inline-flex; align-items:center; justify-content:center; font-size:11px; padding:0; color:var(--text-2); }
+  display:inline-flex; align-items:center; justify-content:center; font-size:var(--fs-label); padding:0; color:var(--text-2); }
 .wl-chip.on { border-color:var(--accent); color:var(--text); box-shadow:0 0 0 1px var(--accent); }
-.wl-chip .flag { width:12px; height:12px; border-radius:3px; }
-.flag-red { background:#f23645; } .flag-blue { background:#2962ff; } .flag-green { background:#089981; }
-.flag-yellow { background:#f7b500; } .flag-purple { background:#9c27b0; } .flag-cyan { background:#00bcd4; }
+.wl-chip .flag { width:12px; height:12px; border-radius:var(--r-sm); }
+.flag-red { background:var(--flag-red); } .flag-blue { background:var(--flag-blue); } .flag-green { background:var(--flag-green); }
+.flag-yellow { background:var(--flag-yellow); } .flag-purple { background:var(--flag-purple); } .flag-cyan { background:var(--flag-cyan); }
 .wl-add { display:flex; gap:4px; padding:6px 8px; border-bottom:1px solid var(--line-soft); }
 .wl-add input { flex:1; min-width:0; text-transform:uppercase; }
 .wl-scroll { flex:1; overflow:auto; }
 .wl table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
-.wl th { text-align:right; color:var(--muted); font-weight:500; font-size:11px; padding:4px 8px;
+.wl th { text-align:right; color:var(--muted); font-weight:500; font-size:var(--fs-label); padding:4px 8px;
   position:sticky; top:0; background:var(--panel); z-index:1; }
 .wl th:first-child { text-align:left; }
-.wl td { text-align:right; padding:3px 8px; white-space:nowrap; border-bottom:1px solid var(--line-soft); }
+.wl td { text-align:right; padding:4px 8px; height:var(--row); white-space:nowrap; border-bottom:1px solid var(--line-soft); }
 .wl td:first-child { text-align:left; }
 .wl tr.wl-row { cursor:pointer; }
 .wl tr.wl-row:hover { background:var(--hover); }
@@ -27,21 +27,21 @@
 .wl tr.wl-row.locked { color:var(--muted); cursor:default; }
 .wl tr.wl-row.stale td { opacity:.55; }
 .wl tr.wl-row.dragging { opacity:.4; }
-.wl .sym { display:inline-flex; align-items:center; gap:6px; font-weight:500; }
+.wl .sym { display:inline-flex; align-items:center; gap:8px; font-weight:500; }
 .wl .badge-ccy { width:18px; height:18px; border-radius:50%; flex:none; display:inline-flex; align-items:center;
-  justify-content:center; font-size:8px; font-weight:700; color:#fff; background:var(--accent); }
-.wl .flag-dot { width:8px; height:8px; border-radius:2px; flex:none; }
+  justify-content:center; font-size:8px; font-weight:700; color:var(--on-accent); background:var(--accent); }
+.wl .flag-dot { width:8px; height:8px; border-radius:var(--r-xs); flex:none; }
 .wl sup { font-size:9px; margin-left:1px; }
-.wl .lock { color:var(--muted); font-size:11px; }
-.wl tr.wl-group td { text-align:left; color:var(--text-2); font-weight:600; font-size:11px;
+.wl .lock { color:var(--muted); font-size:var(--fs-label); }
+.wl tr.wl-group td { text-align:left; color:var(--text-2); font-weight:600; font-size:var(--fs-label);
   padding:6px 8px 2px; border-bottom:none; cursor:pointer; user-select:none; }
 .wl .chev { display:inline-block; width:12px; color:var(--muted); }
 .wl-menu { position:absolute; top:36px; right:8px; z-index:60; min-width:210px; background:var(--raised);
   border:1px solid var(--line); border-radius:var(--r-lg); padding:4px; box-shadow:var(--shadow-pop); }
 .wl-ctx { position:fixed; z-index:70; min-width:190px; background:var(--raised); border:1px solid var(--line);
   border-radius:var(--r-lg); padding:4px; box-shadow:var(--shadow-pop); }
-.wl-ctx .flags-row { display:flex; gap:6px; padding:6px 10px; }
-.wl-ctx .flags-row button { width:18px; height:18px; border-radius:4px; border:1px solid var(--line); padding:0; }
+.wl-ctx .flags-row { display:flex; gap:8px; padding:6px 10px; }
+.wl-ctx .flags-row button { width:18px; height:18px; border-radius:var(--r-sm); border:1px solid var(--line); padding:0; }
 .wl-ctx .flags-row button.on { box-shadow:0 0 0 2px var(--accent); }
 .wl .x { border:none; background:transparent; color:var(--muted); padding:0 2px; visibility:hidden; }
 .wl tr.wl-row:hover .x { visibility:visible; }

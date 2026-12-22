@@ -2,6 +2,7 @@
 
 The terminal is a tool you look at for hours, so the chrome stays quiet and the numbers carry the colour.
 Screens before and after the clean-up pass: `docs/screens/before/` and `docs/screens/after/`.
+The working token/component system and its audit live in `docs/DESIGN-SYSTEM.md` (2026-12-23); where the two differ, that file wins.
 
 ## Direction
 - Product: a personal trading terminal for charts, orders, risk, journal and AI on one Windows PC.
