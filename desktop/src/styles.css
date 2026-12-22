@@ -475,3 +475,14 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .sig-history button:hover, .sig-history button.on { background:var(--hover); border-color:var(--line); }
 .app.narrow .sig-session-name, .app.narrow .sig-chip.wait, .app.narrow .sig-chip.skip, .app.narrow .sig-age { display:none; }
 .app.narrow .signals-panel { left:auto; right:0; transform:none; }
+
+/* Screenshot menu (Boss 2026-12-22) */
+.tt-shot { position:absolute; top:8px; right:8px; z-index:40; }
+.tt-shot-btn { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:4px 8px; cursor:pointer; font-size:14px; line-height:1.2; opacity:.85; }
+.tt-shot-btn:hover { opacity:1; }
+.tt-shot-menu { position:absolute; top:calc(100% + 6px); right:0; min-width:220px; background:#111; border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 32px rgba(0,0,0,.5); padding:6px; display:flex; flex-direction:column; }
+.tt-shot-menu button { display:flex; gap:10px; align-items:center; text-align:left; background:none; border:0; color:inherit; padding:10px 12px; border-radius:8px; cursor:pointer; font-size:14px; }
+.tt-shot-menu button:hover { background:rgba(255,255,255,.08); }
+.tt-shot-select { position:absolute; inset:0; z-index:45; cursor:crosshair; background:rgba(0,0,0,.25); touch-action:none; }
+.tt-shot-rect { position:absolute; border:1.5px solid #4da3ff; background:rgba(77,163,255,.12); pointer-events:none; }
+.tt-shot-hint { position:absolute; top:10px; left:50%; transform:translateX(-50%); background:#111; border:1px solid var(--line); border-radius:8px; padding:6px 12px; font-size:12px; pointer-events:none; }

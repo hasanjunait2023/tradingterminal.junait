@@ -5,6 +5,7 @@ import { attachWorkspace, detachWorkspace, syncOrderLines } from '../lib/chartBr
 import { getState, setState, toast } from '../lib/store';
 import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
+import { ScreenshotMenu } from './ScreenshotMenu';
 import { gridTradeTarget, overlayRect, type RectLike } from './gridTrade';
 import { ChartTabsBar } from './ChartTabsBar';
 import {
@@ -331,6 +332,7 @@ export function ChartPanel({ layout = false as false | string }) {
   const chart = (
     <div className="chart-wrap" ref={wrap}>
       <div ref={host} className="chart-host" />
+      <ScreenshotMenu ws={wsObj} wrap={wrap} />
       {!multi && <OneClickStrip />}
       {!multi && <ClickPlace ws={wsObj} wrap={wrap} />}
       {multi && grid && (
