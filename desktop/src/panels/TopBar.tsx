@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, contract, onEvent } from '../lib/api';
 import { Settings } from './Settings';
 import { AppMenu, Bell } from './AppChrome';
-import { setState, toast, useApp, type AccountView } from '../lib/store';
+import { feedbackToast, setState, useApp, type AccountView } from '../lib/store';
+import { WarningsCentre } from './WarningsCentre';
 import { fmtMoney, guardMeters } from './manageRules';
 import { newsLockChip } from './newsLock';
 import { Icon } from './Icon';
@@ -94,9 +95,9 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
     if (on && !confirm(`Kill switch on ${a.name}: block new orders and close every position?`)) return;
     try {
       const r = await contract.killSwitch(a.id, { on, close_positions: on });
-      if (on && r && r.ok === false) toast(r.message || `Kill switch ON for ${a.name}, but positions are still open`, 'bad');
-      else toast(on ? `Kill switch ON for ${a.name}` : `Kill switch off for ${a.name}`, on ? 'bad' : 'good');
-    } catch (e: any) { toast(e.message, 'bad'); }
+      if (on && r && r.ok === false) feedbackToast(r.message || `Kill switch ON for ${a.name}, but positions are still open`, 'bad');
+      else feedbackToast(on ? `Kill switch ON for ${a.name}` : `Kill switch off for ${a.name}`, on ? 'bad' : 'good');
+    } catch (e: any) { feedbackToast(e.message, 'bad'); }
   }
 
   return (
@@ -127,6 +128,7 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
         ))}
       </nav>
       {window.tt && <button onClick={() => window.tt!.newWindow({ workspace })} title="Open another window (drag it to another monitor)" aria-label="New window"><Icon name="window" /></button>}
+      <WarningsCentre />
       <Bell />
       <button onClick={() => setSettings('accounts')} title="Accounts and AI keys" aria-label="Settings"><Icon name="settings" /></button>
       <AppMenu onShortcuts={onShortcuts} />

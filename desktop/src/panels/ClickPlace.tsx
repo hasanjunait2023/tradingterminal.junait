@@ -8,7 +8,7 @@
 // a pending order's SL / TP but not its entry price, and cancel-and-replace is not atomic.
 import { useEffect, useRef, useState } from 'react';
 import { contract, newOrderId, type OrderRequest, type RiskDecision } from '../lib/api';
-import { getState, notify, toast, useApp } from '../lib/store';
+import { feedbackToast, getState, notify, toast, useApp } from '../lib/store';
 import { getOneClick } from './OneClick';
 import { clickStopSource, pendingTypeFor, roundToDigits, stopOnRightSide, tpFromR, type LevelUnitT } from './hotkeyRules';
 import { ticketLevelsFor } from './ticketShare';
@@ -138,10 +138,10 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
       const r = await contract.placeOrder({ ...body, client_order_id: newOrderId('cp'), t_ui_ms: Date.now(), comment: 'chart click' });
       if (r.ok) {
         const m = `${pop.side.toUpperCase()} ${type?.toUpperCase()} ${r.decision?.volume ?? d.volume} ${symbol} at ${pop.price} ${r.status}`;
-        toast(m, 'good'); notify('fill', m, 'good'); onClose();
-      } else if (r.status === 'unknown') { toast(`Outcome unknown (${r.message}). Check Positions; new orders stay blocked until it is resolved.`, 'bad'); onClose(); }
-      else toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
-    } catch (e: any) { toast(`Order error: ${e.message}`, 'bad'); } finally { setBusy(false); }
+        feedbackToast(m, 'good'); notify('fill', m, 'good'); onClose();
+      } else if (r.status === 'unknown') { feedbackToast(`Outcome unknown (${r.message}). Check Positions; new orders stay blocked until it is resolved.`, 'bad'); onClose(); }
+      else feedbackToast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
+    } catch (e: any) { feedbackToast(`Order error: ${e.message}`, 'bad'); } finally { setBusy(false); }
   };
   const w = wrap.current?.clientWidth ?? 800;
   const h = wrap.current?.clientHeight ?? 600;
@@ -164,7 +164,6 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
         {d && (<>
           <div>Lot <b>{d.volume || '—'}</b> · Risk <b>{d.risk_money}</b> ({d.risk_pct}%){d.reward_risk != null && <> · R:R <b>{d.reward_risk}</b></>}</div>
           {d.reasons.map((r) => <div key={r} className="bad">✕ {r}</div>)}
-          {d.warnings.map((x) => <div key={x} className="warn">! {x}</div>)}
         </>)}
       </div>
       {real && d?.allowed && <label className="inline bad cp-real"><input type="checkbox" checked={realOk} onChange={(e) => setRealOk(e.target.checked)} /> Real-money {K} account {account?.name}: I checked this order</label>}

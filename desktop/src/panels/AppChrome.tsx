@@ -1,7 +1,7 @@
 // App chrome: account status bar (Exness-style), notification centre, theme switch, keyboard
 // shortcuts sheet and workspace export / import.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dismissStartup, getState, refreshStartupReport, reopenStartup, setState, setTheme, sounds, toast, useApp } from '../lib/store';
+import { dismissStartup, getState, refreshStartupReport, reopenStartup, setState, setTheme, sounds, toast, useApp, warn } from '../lib/store';
 import { api } from '../lib/api';
 import { buildLabel, staleWarning, type BuildInfo } from '../lib/buildInfo';
 import { startupSummary } from './manageRules';
@@ -18,15 +18,16 @@ export function DiskGuard() {
   useEffect(() => {
     let alive = true;
     const load = () => api('/disk').then((d) => { if (alive) setDisk(d); }).catch(() => {});
-    load();
-    const t = setInterval(load, 60_000);
+    load(); const t = setInterval(load, 60_000);
     return () => { alive = false; clearInterval(t); };
   }, []);
-  if (!disk || disk.level === 'ok' || disk.level === 'unknown') return null;
-  const gib = (disk.free_bytes / 1073741824).toFixed(1);
-  return <span className={disk.level === 'critical' ? 'bad' : 'warn'}
-    title="Free space on the data drive. Below 2 GiB, recording and history downloads stop to protect the journal; orders are never blocked.">
-    Disk {gib} GiB free{disk.level === 'critical' ? ' — recording stopped' : ''}</span>;
+  useEffect(() => {
+    if (!disk || disk.level === 'ok' || disk.level === 'unknown') return;
+    const gib = (disk.free_bytes / 1073741824).toFixed(1);
+    warn(`Disk ${gib} GiB free${disk.level === 'critical' ? ' — recording stopped' : ''}`,
+      disk.level === 'critical' ? 'high' : 'warn', { source: 'Disk', key: 'disk' });
+  }, [disk?.level, disk?.free_bytes]);
+  return null; // warnings centre only (Boss 2026-12-22)
 }
 
 export function StatusBar() {
