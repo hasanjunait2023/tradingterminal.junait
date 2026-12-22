@@ -1,65 +1,286 @@
-import { useEffect, useState } from 'react';
-import { api, contract, watch } from '../lib/api';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, watch } from '../lib/api';
 import { useApp } from '../lib/store';
 import { setChartSymbol } from '../lib/chartBridge';
-import { useNow } from './QuoteAgeChip';
-import { pricesStale, quoteFreshness } from './quoteAge';
+import {
+  FLAG_COLORS, activeList, dayChange, digitsFor, filterByFlag, formatChange, formatPct,
+  formatPrice, formatSpreadPips, groupSymbols, moveWithinGroup, nextListName, parseState,
+  resolveSymbol, sortSymbols, splitSup, type FlagColor, type WatchState,
+} from './watchlistRules';
+import './watchlist.css';
 
-const DEFAULT = ['XAUUSD', 'XAGUSD', 'USOIL', 'EURUSD', 'GBPUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'];
+// Boss's watchlist (2026-12-22 screenshots): grouped pairs, colour flags, custom lists,
+// Symbol | Last | Chg | Chg%. No lag/blinking: each row subscribes ONLY to its own quote
+// object, so a tick re-renders that row's numbers and nothing else. Day change is live
+// vs the previous daily close from the engine /screener (prev_close) — never invented;
+// unavailable symbols render locked/greyed with no fake price.
+
+interface Stat { prev_close?: number; change_pct?: number; atr_pct?: number; rating?: number; error?: string }
+
+const load = (): WatchState => parseState(localStorage.getItem('tt.watchlist.v1'), localStorage.getItem('tt.watch'));
 
 export function Watchlist() {
   const acc = useApp((s) => s.activeAccount);
-  const quotes = useApp((s) => s.quotes);
   const active = useApp((s) => s.activeSymbol);
-  const [list, setList] = useState<string[]>(() => JSON.parse(localStorage.getItem('tt.watch') || 'null') || DEFAULT);
-  const [all, setAll] = useState<string[]>([]);
+  const [st, setSt] = useState<WatchState>(load);
+  const [all, setAll] = useState<string[] | null>(null);
+  const [stats, setStats] = useState<Record<string, Stat>>({});
+  const [flagFilter, setFlagFilter] = useState<FlagColor | null>(null);
+  const [adding, setAdding] = useState(false);
   const [add, setAdd] = useState('');
-  const [stats, setStats] = useState<Record<string, any>>({});
-  const now = useNow(1000);
+  const [menu, setMenu] = useState(false);
+  const [ctx, setCtx] = useState<{ sym: string; x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { if (acc) contract.symbols(acc).then(setAll).catch(() => {}); }, [acc]);
+  useEffect(() => { localStorage.setItem('tt.watchlist.v1', JSON.stringify(st)); }, [st]);
   useEffect(() => {
     if (!acc) return;
-    list.forEach((s) => watch(acc, s, true));
-    return () => list.forEach((s) => watch(acc, s, false));
-  }, [acc, list]);
-  useEffect(() => { localStorage.setItem('tt.watch', JSON.stringify(list)); }, [list]);
-  // daily change, ATR % and technical rating per symbol, refreshed every 30 s
+    api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setAll).catch(() => setAll(null));
+  }, [acc]);
+
+  const list = activeList(st);
+  const available = useMemo(() => (all ? new Set(all.map((s) => s.toUpperCase())) : null), [all]);
+  const resolved = useMemo(() => list.symbols.map((s) => resolveSymbol(s, available)), [list.symbols, available]);
+  const visible = useMemo(() => {
+    const pct: Record<string, number | null> = {};
+    for (const s of resolved) pct[s] = stats[s]?.change_pct ?? null;
+    return sortSymbols(filterByFlag(resolved, st.flags, flagFilter), st.sort, pct);
+  }, [resolved, st.flags, flagFilter, st.sort, stats]);
+  const groups = useMemo(() => groupSymbols(visible), [visible]);
+
+  // watch only symbols the account actually has; locked rows get no subscription
+  const watchKey = resolved.filter((s) => !available || available.has(s)).join(',');
   useEffect(() => {
-    if (!acc || !list.length) return;
-    const load = () => api<any[]>('/screener', { json: { account_id: acc, symbols: list, timeframe: '1D' } })
+    if (!acc || !watchKey) return;
+    const syms = watchKey.split(',');
+    syms.forEach((s) => watch(acc, s, true));
+    return () => syms.forEach((s) => watch(acc, s, false));
+  }, [acc, watchKey]);
+
+  // prev-close / rating / ATR per symbol, refreshed every 30 s (not per tick)
+  useEffect(() => {
+    if (!acc || !watchKey) return;
+    const syms = watchKey.split(',');
+    const loadStats = () => api<any[]>('/screener', { json: { account_id: acc, symbols: syms, timeframe: '1D' } })
       .then((rows) => setStats(Object.fromEntries(rows.map((r) => [r.symbol, r])))).catch(() => {});
-    load();
-    const t = setInterval(load, 30_000);
+    loadStats();
+    const t = setInterval(loadStats, 30_000);
     return () => clearInterval(t);
-  }, [acc, list]);
+  }, [acc, watchKey]);
+
+  const patch = useCallback((p: Partial<WatchState>) => setSt((s) => ({ ...s, ...p })), []);
+  // Rows render RESOLVED symbols (OILUSD -> USOIL); list mutations must map back
+  // to the stored entry or drag duplicates / context-remove no-ops (review note).
+  const listRef = useRef<string[]>([]); listRef.current = list.symbols;
+  const availRef = useRef<Set<string> | null>(null); availRef.current = available;
+  const dragRef = useRef<string | null>(null); dragRef.current = drag;
+  const toListSym = useCallback((resolvedSym: string) =>
+    listRef.current.find((x) => resolveSymbol(x, availRef.current) === resolvedSym) ?? resolvedSym, []);
+  const rowRemove = useCallback((sym: string) => {
+    const entry = toListSym(sym);
+    setSt((s) => ({ ...s, lists: s.lists.map((l) => (l.id === s.activeListId ? { ...l, symbols: l.symbols.filter((x) => x !== entry) } : l)) }));
+  }, [toListSym]);
+  const rowCtx = useCallback((sym: string, x: number, y: number) => setCtx({ sym, x, y }), []);
+  const rowDragStart = useCallback((sym: string) => setDrag(sym), []);
+  const rowDragEnd = useCallback(() => setDrag(null), []);
+  const rowDrop = useCallback((sym: string) => {
+    const d = dragRef.current;
+    if (d && d !== sym) {
+      const from = toListSym(d); const before = toListSym(sym);
+      setSt((s) => ({ ...s, lists: s.lists.map((l) => (l.id === s.activeListId ? { ...l, symbols: moveWithinGroup(l.symbols, from, before) } : l)) }));
+    }
+    setDrag(null);
+  }, [toListSym]);
+  const patchList = useCallback((symbols: string[]) =>
+    setSt((s) => ({ ...s, lists: s.lists.map((l) => (l.id === s.activeListId ? { ...l, symbols } : l)) })), []);
+
+  const addSymbol = () => {
+    const s = add.trim().toUpperCase();
+    if (s && !list.symbols.includes(s)) patchList([...list.symbols, s]);
+    setAdd(''); setAdding(false);
+  };
+  const newList = () => {
+    const name = nextListName(st.lists);
+    const id = `list-${Date.now()}`;
+    patch({ lists: [...st.lists, { id, name, symbols: [] }], activeListId: id });
+    setMenu(false);
+  };
 
   return (
-    <div className="table-panel">
-      <div className="panel-bar">
-        <input list="tt-symbols" value={add} placeholder="Add symbol" onChange={(e) => setAdd(e.target.value.toUpperCase())}
-          onKeyDown={(e) => { if (e.key === 'Enter' && add && !list.includes(add)) { setList([...list, add]); setAdd(''); } }} />
-        <datalist id="tt-symbols">{all.map((s) => <option key={s} value={s} />)}</datalist>
+    <div className="wl" ref={rootRef} onClick={() => { setCtx(null); setMenu(false); }}>
+      <div className="wl-head">
+        <select value={st.activeListId} title="Watchlist" onClick={(e) => e.stopPropagation()}
+          onChange={(e) => patch({ activeListId: e.target.value })}>
+          {st.lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+        <span className="spacer" />
+        <button className="wl-icon-btn" title="Add symbol" onClick={(e) => { e.stopPropagation(); setAdding(!adding); }}>+</button>
+        <button className="wl-icon-btn" title="Expand" onClick={(e) => {
+          e.stopPropagation();
+          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+          else rootRef.current?.requestFullscreen?.().catch(() => {});
+        }}>⛶</button>
+        <button className="wl-icon-btn" title="Watchlist menu" onClick={(e) => { e.stopPropagation(); setMenu(!menu); }}>…</button>
+        {menu && (
+          <div className="wl-menu" onClick={(e) => e.stopPropagation()}>
+            <div className="menu-item" onClick={newList}>New list</div>
+            <div className="menu-item" onClick={() => {
+              const name = window.prompt('List name', list.name)?.trim();
+              if (name) setSt((s) => ({ ...s, lists: s.lists.map((l) => (l.id === s.activeListId ? { ...l, name } : l)) }));
+              setMenu(false);
+            }}>Rename list</div>
+            {list.id !== 'all' && <div className="menu-item" onClick={() => {
+              patch({ lists: st.lists.filter((l) => l.id !== list.id), activeListId: 'all' }); setMenu(false);
+            }}>Delete list</div>}
+            <div className="menu-sep" />
+            {([['manual', 'Sort: manual'], ['symbol', 'Sort: symbol'], ['changePct', 'Sort: change %']] as const).map(([v, label]) => (
+              <div key={v} className="menu-item" onClick={() => { patch({ sort: v }); setMenu(false); }}>
+                {label}{st.sort === v ? ' ✓' : ''}
+              </div>
+            ))}
+            <div className="menu-item" onClick={() => { patch({ extraCols: !st.extraCols }); setMenu(false); }}>
+              Bid/Ask/Spread columns{st.extraCols ? ' ✓' : ''}
+            </div>
+          </div>
+        )}
       </div>
-      <table>
-        <thead><tr><th>Symbol</th><th>Bid</th><th>Ask</th><th>Spread</th><th>Age</th><th>Day %</th><th>ATR %</th><th>Rating</th><th /></tr></thead>
-        <tbody>
-          {list.map((s) => {
-            const q = quotes[`${acc}|${s}`];
-            const fresh = quoteFreshness(q?.time_ms, now);
-            return (
-              <tr key={s} className={`clickable ${s === active ? 'active' : ''}${pricesStale(fresh) && q ? ' stale-row' : ''}`} onClick={() => setChartSymbol(s)}>
-                <td>{s}</td><td>{q?.bid ?? '—'}</td><td>{q?.ask ?? '—'}</td><td>{q ? +(q.ask - q.bid).toPrecision(3) : '—'}</td>
-                <td className={fresh.tone === 'muted' ? 'muted' : fresh.tone} title={fresh.state === 'stale' ? 'Stale quote: feed frozen or market closed' : 'Age of the last tick'}>{q ? fresh.label : '—'}</td>
-                <td className={(stats[s]?.change_pct ?? 0) >= 0 ? 'good' : 'bad'}>{stats[s]?.change_pct != null ? stats[s].change_pct.toFixed(2) : '—'}</td>
-                <td>{stats[s]?.atr_pct ?? '—'}</td>
-                <td className={stats[s]?.rating > 0.1 ? 'good' : stats[s]?.rating < -0.1 ? 'bad' : 'muted'}>{stats[s]?.rating == null ? '—' : stats[s].rating > 0.5 ? 'Strong buy' : stats[s].rating > 0.1 ? 'Buy' : stats[s].rating >= -0.1 ? 'Neutral' : stats[s].rating >= -0.5 ? 'Sell' : 'Strong sell'}</td>
-                <td><button className="x" onClick={(e) => { e.stopPropagation(); setList(list.filter((x) => x !== s)); }}>×</button></td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+
+      <div className="wl-flags">
+        <button className={`wl-chip ${flagFilter === null ? 'on' : ''}`} title="All symbols"
+          onClick={() => setFlagFilter(null)}>A</button>
+        {FLAG_COLORS.map((c) => (
+          <button key={c} className={`wl-chip ${flagFilter === c ? 'on' : ''}`} title={`${c} flag`}
+            onClick={() => setFlagFilter(flagFilter === c ? null : c)}>
+            <span className={`flag flag-${c}`} />
+          </button>
+        ))}
+        {st.lists.filter((l) => l.id !== 'all').map((l) => (
+          <button key={l.id} className={`wl-chip ${st.activeListId === l.id ? 'on' : ''}`} title={l.name}
+            onClick={() => patch({ activeListId: l.id })}>{l.name.slice(0, 1).toUpperCase()}</button>
+        ))}
+        <button className="wl-chip" title="New list" onClick={newList}>+</button>
+      </div>
+
+      {adding && (
+        <div className="wl-add">
+          <input autoFocus list="tt-symbols" value={add} placeholder="Add symbol"
+            onChange={(e) => setAdd(e.target.value.toUpperCase())}
+            onKeyDown={(e) => { if (e.key === 'Enter') addSymbol(); if (e.key === 'Escape') setAdding(false); }} />
+          <datalist id="tt-symbols">{(all || []).map((s) => <option key={s} value={s} />)}</datalist>
+          <button onClick={addSymbol}>Add</button>
+        </div>
+      )}
+
+      <div className="wl-scroll">
+        <table>
+          <thead><tr>
+            <th>Symbol</th><th>Last</th><th>Chg</th><th>Chg%</th>
+            {st.extraCols && <><th>Bid</th><th>Ask</th><th>Spread</th><th>Age</th><th>Rating</th></>}
+            <th />
+          </tr></thead>
+          <tbody>
+            {groups.map((g) => (
+              <Fragment key={g.name}>
+                <tr key={`g-${g.name}`} className="wl-group" onClick={() =>
+                  patch({ collapsed: { ...st.collapsed, [g.name]: !st.collapsed[g.name] } })}>
+                  <td colSpan={st.extraCols ? 10 : 5}>
+                    <span className="chev">{st.collapsed[g.name] ? '›' : '⌄'}</span>{g.name}
+                  </td>
+                </tr>
+                {!st.collapsed[g.name] && g.symbols.map((s) => (
+                  <Row key={s} sym={s} acc={acc} active={s === active}
+                    locked={!!available && !available.has(s)}
+                    flag={st.flags[s]} stat={stats[s]} extraCols={st.extraCols}
+                    dragging={drag === s}
+                    onRemove={rowRemove} onCtx={rowCtx}
+                    onDragStart={rowDragStart} onDragEnd={rowDragEnd} onDrop={rowDrop} />
+                ))}
+              </Fragment>
+            ))}
+            {!visible.length && <tr><td colSpan={5} className="muted">No symbols — use + to add.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+
+      {ctx && (
+        <div className="wl-ctx" style={{ left: ctx.x, top: ctx.y }} onClick={(e) => e.stopPropagation()}>
+          <div className="flags-row">
+            {FLAG_COLORS.map((c) => (
+              <button key={c} className={`flag-${c} ${st.flags[ctx.sym] === c ? 'on' : ''}`} title={c}
+                onClick={() => {
+                  const flags = { ...st.flags };
+                  if (flags[ctx.sym] === c) delete flags[ctx.sym]; else flags[ctx.sym] = c;
+                  patch({ flags }); setCtx(null);
+                }} />
+            ))}
+          </div>
+          {st.lists.filter((l) => l.id !== st.activeListId).map((l) => (
+            <div key={l.id} className="menu-item" onClick={() => {
+              const entry = toListSym(ctx.sym);
+              if (!l.symbols.includes(entry))
+                setSt((s) => ({ ...s, lists: s.lists.map((x) => (x.id === l.id ? { ...x, symbols: [...x.symbols, entry] } : x)) }));
+              setCtx(null);
+            }}>Add to {l.name}</div>
+          ))}
+          <div className="menu-item" onClick={() => {
+            rowRemove(ctx.sym); setCtx(null);
+          }}>Remove from list</div>
+        </div>
+      )}
     </div>
   );
 }
+
+const Row = memo(function Row(p: {
+  sym: string; acc: string; active: boolean; locked: boolean; flag?: FlagColor;
+  stat?: Stat; extraCols: boolean; dragging: boolean;
+  onRemove: (sym: string) => void; onCtx: (sym: string, x: number, y: number) => void;
+  onDragStart: (sym: string) => void; onDragEnd: () => void; onDrop: (sym: string) => void;
+}) {
+  // isolated subscription: only THIS row re-renders when its own tick lands;
+  // the age clock lives in the row so the parent never re-renders on a timer
+  const q = useApp((s) => s.quotes[`${p.acc}|${p.sym}`]);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 2000); return () => clearInterval(t); }, []);
+  const digits = digitsFor(p.sym);
+  const last = q?.bid ?? null;
+  const dc = dayChange(last, p.stat?.prev_close);
+  const [main, sup] = splitSup(last, digits);
+  const tone = dc == null ? 'muted' : dc.change > 0 ? 'good' : dc.change < 0 ? 'bad' : '';
+  const stale = !!q && now - q.time_ms > 5000;
+  const age = q ? Math.max(0, Math.round((now - q.time_ms) / 1000)) : null;
+  return (
+    <tr className={`wl-row ${p.active ? 'active' : ''} ${p.locked ? 'locked' : ''} ${stale ? 'stale' : ''} ${p.dragging ? 'dragging' : ''}`}
+      draggable={!p.locked}
+      onDragStart={() => p.onDragStart(p.sym)} onDragEnd={p.onDragEnd}
+      onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); p.onDrop(p.sym); }}
+      onClick={() => { if (!p.locked) setChartSymbol(p.sym); }}
+      onContextMenu={(e) => { e.preventDefault(); p.onCtx(p.sym, e.clientX, e.clientY); }}
+      title={p.locked ? `${p.sym} is not available on this account` : stale ? `Quote ${age}s old` : p.sym}>
+      <td><span className="sym">
+        <span className="badge-ccy">{p.sym.slice(0, 2)}</span>
+        {p.flag && <span className={`flag-dot flag-${p.flag}`} />}
+        {p.sym}
+      </span></td>
+      {p.locked ? (
+        <td colSpan={p.extraCols ? 8 : 3}><span className="lock">🔒</span></td>
+      ) : (<>
+        <td>{main}{sup && <sup>{sup}</sup>}</td>
+        <td className={tone}>{formatChange(dc?.change, digits)}</td>
+        <td className={tone}>{formatPct(dc?.pct)}</td>
+        {p.extraCols && <>
+          <td>{formatPrice(q?.bid, digits)}</td>
+          <td>{formatPrice(q?.ask, digits)}</td>
+          <td>{q ? formatSpreadPips(q.bid, q.ask, p.sym, digits) : '—'}</td>
+          <td className={stale ? 'bad' : 'muted'}>{age == null ? '—' : `${age}s`}</td>
+          <td className={(p.stat?.rating ?? 0) > 0.1 ? 'good' : (p.stat?.rating ?? 0) < -0.1 ? 'bad' : 'muted'}>
+            {p.stat?.rating == null ? '—' : p.stat.rating > 0.5 ? 'Strong buy' : p.stat.rating > 0.1 ? 'Buy'
+              : p.stat.rating >= -0.1 ? 'Neutral' : p.stat.rating >= -0.5 ? 'Sell' : 'Strong sell'}
+          </td>
+        </>}
+      </>)}
+      <td><button className="x" title="Remove" onClick={(e) => { e.stopPropagation(); p.onRemove(p.sym); }}>×</button></td>
+    </tr>
+  );
+});

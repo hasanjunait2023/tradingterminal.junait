@@ -7,6 +7,7 @@ import { ManagePosition } from './ManagePosition';
 import { managedIndex, ocoIndex, ocoProblem, ruleSummary } from './manageRules';
 import { slTpPatch } from './slTpEdit.ts';
 import { UnknownOrders } from './UnknownOrders';
+import { digitsFor, formatPrice } from './watchlistRules';
 
 type Tab = 'open' | 'pending' | 'closed';
 type Which = CloseWhich;
@@ -180,9 +181,9 @@ export function Positions() {
                   <tr key={p.ticket}>
                     <td><span className="link" onClick={() => setChartSymbol(p.symbol)}>{p.symbol}</span>
                       {managed.has(`${acc}|${p.ticket}`) && <span className="chip accent mng-badge" title={`Managed: ${ruleSummary(managed.get(`${acc}|${p.ticket}`)?.rules)}`}>Managed</span>}</td>
-                    <td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{p.open_price}</td>
-                    <td>{live?.now ?? '—'}</td><td className={live && live.pips >= 0 ? 'good' : 'bad'}>{live ? live.pips.toFixed(1) : '—'}</td>
-                    <td>{p.sl ?? '—'}</td><td>{p.tp ?? '—'}</td><td>{fmtTime(p.open_time_ms)}</td>
+                    <td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{formatPrice(p.open_price, digitsFor(p.symbol))}</td>
+                    <td>{formatPrice(live?.now, digitsFor(p.symbol))}</td><td className={live && live.pips >= 0 ? 'good' : 'bad'}>{live ? live.pips.toFixed(1) : '—'}</td>
+                    <td>{formatPrice(p.sl, digitsFor(p.symbol))}</td><td>{formatPrice(p.tp, digitsFor(p.symbol))}</td><td>{fmtTime(p.open_time_ms)}</td>
                     <td className={p.profit >= 0 ? 'good' : 'bad'}>{p.profit.toFixed(2)}</td>
                     <td className="row-actions">
                       <button title="Edit SL / TP" aria-label={`Edit SL and TP of ${p.symbol} #${p.ticket}`} onClick={() => setEditing(p.ticket)}>✎</button>
@@ -272,7 +273,7 @@ function EditRow({ p, acc, onDone }: { p: Position; acc: string; onDone: () => v
   }
   return (
     <tr className="editing">
-      <td>{p.symbol}</td><td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{p.open_price}</td>
+      <td>{p.symbol}</td><td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{formatPrice(p.open_price, digitsFor(p.symbol))}</td>
       <td colSpan={2} className="muted">risk is re-checked</td>
       <td><input aria-label="Stop loss" inputMode="decimal" value={sl} onChange={(e) => setSl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} /></td>
       <td><input aria-label="Take profit" inputMode="decimal" value={tp} onChange={(e) => setTp(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} /></td>

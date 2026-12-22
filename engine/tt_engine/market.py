@@ -177,6 +177,10 @@ def screen_row(symbol: str, bars: Sequence[dict[str, Any]], condition: Optional[
     r = cnd.rsi(c, 14)
     row: dict[str, Any] = {
         "symbol": symbol, "last": float(c[-1]), "change_pct": round(float((c[-1] / c[-2] - 1) * 100), 3),
+        # watchlist day change: previous daily close is the honest baseline (TV Chg/Chg%);
+        # the UI recomputes live from the tick against prev_close, never invents a price
+        "prev_close": float(c[-2]), "change": float(c[-1] - c[-2]),
+        "day_open": float(bars[-1].get("open", c[-1])),
         "atr_pct": round(float(a[-1] / c[-1] * 100), 3) if not np.isnan(a[-1]) else None,
         "rsi": round(float(r[-1]), 1) if not np.isnan(r[-1]) else None,
         "rating": technical_rating(bars),
