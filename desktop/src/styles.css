@@ -418,3 +418,9 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .bottom-slim:hover { background:var(--hover); }
 .bottom-chev { background:none; border:0; color:var(--muted); cursor:pointer; font-size:14px; padding:2px 8px; line-height:1; }
 .bottom-chev:hover { color:var(--text); }
+/* Exness-style preparation (Boss 2026-12-22) */
+.prep-defaults { display:flex; align-items:center; gap:10px; font-size:12px; }
+.prep-defaults label { display:inline-flex; align-items:center; gap:4px; }
+.prep-defaults input { width:52px; text-align:right; font-variant-numeric:tabular-nums; }
+.prep-cancel { padding:8px; font-weight:600; }
+.prep-fees { display:flex; justify-content:space-between; font-size:12px; font-variant-numeric:tabular-nums; }

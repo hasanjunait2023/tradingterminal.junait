@@ -7,6 +7,7 @@ import { getState, setState, toast, type Position } from './store';
 let ws: VelaWorkspace | null = null;
 const AI_MARK = 'tt-ai';
 const ORDER_MARK = 'tt-order';
+const PREP_MARK = 'tt-prep';
 const aiIds = new Set<string>();
 // drawing id -> what it stands for
 const orderLines = new Map<string, { account: string; ticket: number; kind: 'entry' | 'sl' | 'tp'; price?: number; label?: string }>();
@@ -25,17 +26,21 @@ export function attachWorkspace(w: VelaWorkspace) {
   const chart = w.chart as any;
   // drop lines left over from a previous session (they are rebuilt from live positions)
   try {
-    const stale = (chart.drawings.all() as any[]).filter((d) => d.props?.tt === AI_MARK || d.props?.tt === ORDER_MARK).map((d) => d.id);
+    const stale = (chart.drawings.all() as any[]).filter((d) => [AI_MARK, ORDER_MARK, PREP_MARK].includes(d.props?.tt)).map((d) => d.id);
     if (stale.length) chart.drawings.removeMany(stale);
   } catch { /* chart not ready yet */ }
   chart.on('drawing:edited', (e: any) => onDrawingEdited(e));
+  chart.on('drawing:dragging', (e: any) => onPrepDragging(e));
+  chart.on('drawing:removed', (e: any) => onPrepRemoved(e));
   chart.on('market:changed', (e: any) => {
     setState({ activeSymbol: stripPrefix(e.symbol), activeTimeframe: e.timeframe });
     syncOrderLines();
+    syncPrepLines(); // prep lines belong to one symbol: hide on other charts, restore on return
   });
+  syncPrepLines(); // lines set before the chart attached (or symbol already matches)
 }
 
-export function detachWorkspace() { ws = null; orderLines.clear(); aiIds.clear(); }
+export function detachWorkspace() { ws = null; orderLines.clear(); aiIds.clear(); prepIds.clear(); prepState.clear(); prepCurrent = null; }
 
 function stripPrefix(s: string) { return s.includes(':') ? s.split(':').pop()! : s; }
 
@@ -104,6 +109,13 @@ async function onDrawingEdited(e: any) {
   if (syncing) return;
   const ids: string[] = e?.ids ?? (e?.id ? [e.id] : []);
   for (const id of ids) {
+    const prepKind = prepKindOf(id);
+    if (prepKind) { // drag released: final price to the ticket
+      const d = (chart().drawings.all() as any[]).find((x) => x.id === id);
+      const price = d?.anchors?.[0]?.price;
+      if (typeof price === 'number' && price > 0) prepOnEdit?.(prepKind, price);
+      continue;
+    }
     const line = orderLines.get(id);
     if (!line || line.kind === 'entry') continue;
     const d = (chart().drawings.all() as any[]).find((x) => x.id === id);
@@ -124,6 +136,118 @@ async function onDrawingEdited(e: any) {
       syncOrderLines(); // snap back to the broker's truth
     }
   }
+}
+
+// ----- trade-preparation lines (Exness-style, Boss 2026-12-22) --------------------------------
+// While Boss prepares a trade the chart shows entry / SL / TP lines with lot + projected-$
+// chips. SL/TP (and a pending entry) drag live: drawing:dragging streams prices to the
+// ticket fields; typing in the ticket moves the lines via setPrepLines. A market entry
+// line follows ticks by updating the DRAWING only — no React state per tick, so the panel
+// never re-renders or blinks. Deleting a line on the chart (select + Delete) clears that
+// level in the ticket, same as the panel's x button.
+export type PrepKind = 'entry' | 'sl' | 'tp';
+export interface PrepLine { price: number; label: string }
+export interface PrepLines {
+  account: string; symbol: string; side: 'buy' | 'sell';
+  entry: PrepLine | null; sl: PrepLine | null; tp: PrepLine | null;
+  /** market entry: line follows the tick (locked); pending entry: draggable */
+  entryFollowsTick: boolean;
+}
+type PrepEdit = (kind: PrepKind, price: number | null) => void;
+const prepIds = new Map<PrepKind, string>();
+const prepState = new Map<string, { price: number; label: string }>();
+let prepCurrent: PrepLines | null = null;
+let prepOnEdit: PrepEdit | null = null;
+let prepSyncing = false;
+const PREP_COLORS: Record<PrepKind, string> = { entry: '#3d8bfd', sl: '#ef5350', tp: '#26a69a' };
+
+export function setPrepLines(lines: PrepLines | null, onEdit?: PrepEdit) {
+  prepCurrent = lines;
+  if (onEdit) prepOnEdit = onEdit;
+  syncPrepLines();
+}
+
+/** Draw prep lines only on their own symbol's chart (like syncOrderLines): on any other
+ *  symbol the drawings are removed but prepCurrent is kept, so market:changed back to
+ *  the prep symbol restores them. */
+function syncPrepLines() {
+  if (!ws) return;
+  const lines = prepCurrent && prepCurrent.symbol === getState().activeSymbol ? prepCurrent : null;
+  const c = chart();
+  prepSyncing = true;
+  try {
+    for (const kind of ['entry', 'sl', 'tp'] as PrepKind[]) {
+      const want = lines?.[kind] ?? null;
+      const id = prepIds.get(kind);
+      if (!want) {
+        if (id) { c.drawings.remove(id); prepIds.delete(kind); prepState.delete(kind); }
+        continue;
+      }
+      const color = kind === 'entry' && lines!.side === 'sell' ? '#f0a020' : PREP_COLORS[kind];
+      const text = { value: want.label, size: 'small', hAlign: 'right', vAlign: 'center', color };
+      if (id) {
+        const cur = prepState.get(kind);
+        if (!cur || cur.price !== want.price || cur.label !== want.label) {
+          c.drawings.update(id, { anchors: [{ time: lastTime(), price: want.price }], text });
+          prepState.set(kind, { price: want.price, label: want.label });
+        }
+        if (kind === 'entry') c.drawings.lock(id, !!lines!.entryFollowsTick);
+      } else {
+        const d = c.drawings.add('hline', {
+          anchors: [{ time: lastTime(), price: want.price }],
+          style: { lineColor: color, lineWidth: 1, lineStyle: kind === 'entry' ? 'solid' : 'dashed' },
+          text, props: { tt: PREP_MARK },
+        });
+        if (d) {
+          prepIds.set(kind, d.id);
+          prepState.set(kind, { price: want.price, label: want.label });
+          if (kind === 'entry' && lines!.entryFollowsTick) c.drawings.lock(d.id, true);
+        }
+      }
+    }
+  } catch { /* chart not ready; next input change re-syncs */ } finally {
+    prepSyncing = false;
+  }
+}
+
+function prepKindOf(id: string): PrepKind | null {
+  for (const [kind, pid] of prepIds) if (pid === id) return kind;
+  return null;
+}
+
+function onPrepDragging(e: any) {
+  if (prepSyncing || !prepOnEdit || !e?.docs) return;
+  for (const doc of e.docs) {
+    const kind = prepKindOf(doc.id);
+    const price = doc.anchors?.[0]?.price;
+    if (kind && typeof price === 'number' && price > 0) {
+      prepState.set(kind, { price, label: prepState.get(kind)?.label ?? '' });
+      prepOnEdit(kind, price);
+    }
+  }
+}
+
+function onPrepRemoved(e: any) {
+  if (prepSyncing || !e?.id) return;
+  const kind = prepKindOf(e.id);
+  if (!kind) return;
+  prepIds.delete(kind);
+  prepState.delete(kind);
+  if (kind !== 'entry') prepOnEdit?.(kind, null); // chart-side x/delete clears the level
+}
+
+/** Market entry line follows the tick (drawing update only, throttled by price change). */
+function followPrepTick(account: string, symbol: string, bid: number, ask: number) {
+  const p = prepCurrent;
+  if (!p || !p.entryFollowsTick || !p.entry || p.account !== account || p.symbol !== symbol || p.symbol !== getState().activeSymbol || !ws) return;
+  const price = p.side === 'buy' ? ask : bid;
+  const id = prepIds.get('entry');
+  if (!id || prepState.get('entry')?.price === price) return;
+  prepSyncing = true;
+  try {
+    chart().drawings.update(id, { anchors: [{ time: lastTime(), price }] });
+    prepState.set('entry', { price, label: p.entry.label });
+  } catch { /* chart gone */ } finally { prepSyncing = false; }
 }
 
 // ----- AI requests from the engine -------------------------------------------------------------
@@ -173,6 +297,7 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
 }
 
 onEvent(async (e) => {
+  if (e.type === 'tick') followPrepTick(e.account_id, e.symbol, e.bid, e.ask);
   if (e.type === 'account') queueMicrotask(syncOrderLines);
   if (e.type !== 'ui_request') return;
   if (!ws || localStorage.getItem('tt.focusWindow') !== WINDOW_ID) return;
