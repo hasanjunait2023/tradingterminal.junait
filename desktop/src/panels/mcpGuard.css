@@ -1,0 +1,8 @@
+.mcp-guard-banner {
+  margin: 0; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px;
+  font-size: 12px; color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--bad) 55%, var(--line));
+}
+.mcp-guard-banner b { font-size: 13px; }
+.mcp-guard-fix { color: var(--muted); }
