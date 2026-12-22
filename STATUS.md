@@ -1,8 +1,17 @@
 # STATUS: Trading Terminal
 
-Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 381 of 404 present, 13 partial, 4 still to build, 6 not possible free).
+Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 385 of 404 present, 13 partial, 0 still to build, 6 not possible free). Counts are generated from the PARITY rows by `scripts/parity_counts.py --check`, which also checks this header and README.md; ✅ means present in code or the Vela library, not GUI-verified on Junait's PC (evidence tiers in PARITY.md: gui-verified 0, browser-test 3, pending-boss 6, vela 194, code 195).
 
 PC setup/verify handover (what was installed on Junait's PC, problems, fixes, open items): `docs/PC_HANDOVER_2026-12-22.md`; evidence in `docs/VERIFY_LOG.md`.
+
+## Current state (the one current test count — A-12)
+
+Latest full-suite numbers recorded in this file: **engine 674 passed, desktop 128 passed**
+(2026-12-22 evening, AI-presets round below; on Junait's PC the same tree measured engine
+671 passed + 10 skipped, desktop 128 — see `docs/VERIFY_LOG.md`). Every other test count in the
+dated sections below (643/122, 606/117, 597/110, 524/102, …) is a **historical snapshot of that
+round, not the current count** — they are kept as the record of each round and must not be quoted
+as current. When a new full run lands, update this block (and only this block) with its date.
 
 ## 2026-12-22 evening: AI provider presets (any AI without getting stuck)
 
@@ -122,7 +131,7 @@ Added to VERIFY-ON-PC below as 27-38.
 | MT5 adapter | initialize (portable, login), symbols, ticks, positions, orders, deals, bars, filling-mode fallback, server-time offset | fake MetaTrader5 module tests |
 | Journal | deals -> trades, net, R multiple, MAE/MFE from M1 bars, notes/setup/rating, stats (win rate, PF, avg R, max DD) | pytest + UI |
 | AI | providers: OpenAI-compatible (OpenAI, OpenRouter, Ollama, Gemini, own proxy), Anthropic, CLI subscription (`claude -p`, sandboxed); tools: account, quotes, bars, analysis (structure/BOS/CHoCH, S/R, FVG, sessions, liquidity, ATR), chart draw/set/clear/screenshot, Pine indicator run, propose_trade, journal; audit log, monthly budget cap; no order tool; chat bound to one account | pytest + browser test with mock LLM |
-| UI | Vela workspace chart (70+ indicators, 79 drawing tools, replay, multi-chart), engine data provider with live candles, order ticket with live risk preview, positions (close/part/BE/cancel), SL/TP lines on chart (drag to move), journal, AI chat + proposal cards, watchlist, settings (MT5 accounts, AI keys -> Windows Credential Manager), 3 workspaces (Chart/Market/Quant) with saved layouts, Ctrl+K command bar, kill switch, new window per monitor, phone layout + PWA manifest | headless Chrome tests (`tests-ui/`) |
+| UI | Vela workspace chart (145 of 152 indicators, 84 drawing tools per PARITY.md, replay, multi-chart), engine data provider with live candles, order ticket with live risk preview, positions (close/part/BE/cancel), SL/TP lines on chart (drag to move), journal, AI chat + proposal cards, watchlist, settings (MT5 accounts, AI keys -> Windows Credential Manager), 3 workspaces (Chart/Market/Quant) with saved layouts, Ctrl+K command bar, kill switch, new window per monitor, phone layout + PWA manifest | headless Chrome tests (`tests-ui/`) |
 
 ## Phase 2: research, parity and order flow (done here)
 | Area | What works | Verified how |
@@ -200,6 +209,14 @@ Added to VERIFY-ON-PC below as 17-26.
 - Not yet measured: 100k-bar pan/zoom fps on his GPU, tick-to-paint on MT5, click-to-terminal on MT5.
 
 ## VERIFY-ON-PC (needs Windows, MT5 or Junait's accounts)
+
+**Status of this list (2026-12-22): every item 1-51 is PENDING BOSS unless `docs/VERIFY_LOG.md`
+records a PASS for it.** Automated PC passes so far cover only parts of some items (MT5 connect
+read-only, demo bench orders + latency, calendar/news feeds, packaging/launch smoke, engine +
+desktop suites on the PC); the GUI click-throughs (V-APP-*/V-DEMO-*), anything needing Junait's
+keys/logins/yes, and the live-account item 16 (his own choice and test only) have **not** been
+done. Do not mark an item done here from code or unit tests — only from a VERIFY_LOG PASS, and
+only then may the matching PARITY row gain the `seen-on-PC` (gui-verified) marker.
 1. MT5 connect with portable terminal, login, and the server-time offset (Exness UTC+0; prop firms often UTC+2/+3).
 2. Order send/modify/close on an Exness demo: filling modes, deviation, retcodes, comment = client id.
 3. 100 demo orders to measure real latency (UI -> engine -> terminal -> broker).
