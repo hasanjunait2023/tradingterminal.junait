@@ -78,6 +78,41 @@ export function autoLevels(p: {
   return out;
 }
 
+/** Prices the auto-setter itself filled (null = Boss typed/dragged it, or empty). */
+export interface AutoFilled { sl: number | null; tp: number | null }
+
+/**
+ * Re-run auto-set for a (possibly new) side/symbol: a level still holding the exact
+ * auto-filled price is treated as empty and recomputed for the new side — Buy auto
+ * SL below / TP above must flip to Sell SL above / TP below. A typed/dragged level
+ * (auto tracking cleared by the panel on any manual edit) is kept untouched, even
+ * on the "wrong" side: that is Boss's explicit choice.
+ */
+export function refreshAutoLevels(p: {
+  side: PrepSide; entry: number | null; sl: number | null; tp: number | null;
+  symbol: string; pipSize: number; digits: number;
+  atr?: number | null; slPipsPreset?: number | null; rr?: number | null;
+  auto: AutoFilled;
+}): { levels: AutoLevels; auto: AutoFilled; slWasAuto: boolean; tpWasAuto: boolean } {
+  const tol = 10 ** -p.digits / 2;
+  const slWasAuto = p.auto.sl != null && p.sl != null && Math.abs(p.sl - p.auto.sl) <= tol;
+  const tpWasAuto = p.auto.tp != null && p.tp != null && Math.abs(p.tp - p.auto.tp) <= tol;
+  if (p.entry == null || !(p.entry > 0)) { // cannot recompute yet: keep levels + tracking
+    return {
+      levels: { sl: p.sl, tp: p.tp, slSource: p.sl != null ? 'kept' : null, tpSource: p.tp != null ? 'kept' : null },
+      auto: p.auto, slWasAuto, tpWasAuto,
+    };
+  }
+  const levels = autoLevels({ ...p, sl: slWasAuto ? null : p.sl, tp: tpWasAuto ? null : p.tp });
+  return {
+    levels, slWasAuto, tpWasAuto,
+    auto: {
+      sl: levels.slSource === 'atr' || levels.slSource === 'preset' ? levels.sl : null,
+      tp: levels.tpSource === 'rr' ? levels.tp : null,
+    },
+  };
+}
+
 /** Pips between entry and a level (absolute). */
 export function pipsBetween(entry: number, level: number, pipSize: number): number {
   return pipSize > 0 ? round(Math.abs(level - entry) / pipSize, 1) : 0;

@@ -6,7 +6,7 @@ import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, quoteStaleness, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
-import { atr14, autoLevels, chipLabel, pipsBetween, projectedMoney } from './prepRules';
+import { atr14, chipLabel, pipsBetween, projectedMoney, refreshAutoLevels, type AutoFilled } from './prepRules';
 import { setPrepLines, type PrepKind } from '../lib/chartBridge';
 
 type Side = 'buy' | 'sell';
@@ -69,6 +69,9 @@ export function OrderTicket() {
   const [autoSlPips, setAutoSlPips] = useState(() => localStorage.getItem('tt.prep.slPips') || '');
   const [autoRr, setAutoRr] = useState(() => localStorage.getItem('tt.prep.rr') || '2');
   const autoKeyDone = useRef('');
+  // prices the auto-setter filled; any manual edit/drag clears that level's tracking,
+  // so a Buy<->Sell flip recomputes auto levels but never touches Boss's own levels
+  const autoFilled = useRef<AutoFilled>({ sl: null, tp: null });
   const atrCache = useRef<{ key: string; atr: number | null }>({ key: '', atr: null });
   const [decision, setDecision] = useState<Decision | null>(null);
   const [extra, setExtra] = useState<{ margin: number; pip_value: number; sl_pips: number } | null>(null);
@@ -90,7 +93,7 @@ export function OrderTicket() {
   useEffect(() => {
     if (!draft || draft.symbol !== symbol) return;
     setMode('regular'); setSide(draft.side); setType(draft.type); setPrice(draft.price != null ? String(draft.price) : '');
-    setSl(String(draft.sl)); setSlUnit('price'); setTp(draft.tp != null ? String(draft.tp) : ''); setTpUnit('price');
+    setSl(String(draft.sl)); setSlUnit('price'); setTp(draft.tp != null ? String(draft.tp) : ''); setTpUnit('price'); autoFilled.current = { sl: null, tp: null };
     if (draft.volume != null) { setSizeBy('lots'); setLots(String(draft.volume)); }
     setState({ ticketDraft: null });
     toast('Plan loaded into the order form', 'info');
@@ -142,12 +145,12 @@ export function OrderTicket() {
   });
 
   // Auto-set SL/TP on entering preparation (side/symbol/type change or re-selecting a side):
-  // fills EMPTY levels only, once per preparation — clearing a level with x never refills it.
+  // fills EMPTY levels and recomputes AUTO-filled ones on side/symbol flip (tracked in
+  // autoFilled); typed/dragged levels are never overwritten, clearing with x never refills.
   const prepKey = `${accountId}|${symbol}|${side}|${type}`;
   useEffect(() => {
     if (!preparing || mode !== 'regular' || !inst || snap.entry == null) return;
     if (autoKeyDone.current === prepKey) return;
-    if (sl.trim() !== '' && tp.trim() !== '') { autoKeyDone.current = prepKey; return; }
     let dead = false;
     (async () => {
       const tf = getState().activeTimeframe || '15';
@@ -159,14 +162,16 @@ export function OrderTicket() {
       if (dead || autoKeyDone.current === prepKey) return;
       autoKeyDone.current = prepKey;
       const cur = resolveLevels({ side, entry: snap.entry, sl, slUnit, tp, tpUnit, lots: Number(lots) || 0, equity: snap.equity ?? 0, specs, digits });
-      const auto = autoLevels({
+      const { levels: auto, auto: filled, slWasAuto, tpWasAuto } = refreshAutoLevels({
         side, entry: snap.entry, sl: sl.trim() === '' ? null : cur.sl, tp: tp.trim() === '' ? null : cur.tp,
         symbol, pipSize: inst.pip_size, digits, atr: atrCache.current.atr,
         slPipsPreset: Number(autoSlPips) > 0 ? Number(autoSlPips) : null,
         rr: Number(autoRr) > 0 ? Number(autoRr) : null,
+        auto: autoFilled.current,
       });
-      if (sl.trim() === '' && auto.sl != null) { setSl(auto.sl.toFixed(digits)); setSlUnit('price'); }
-      if (tp.trim() === '' && auto.tp != null) { setTp(auto.tp.toFixed(digits)); setTpUnit('price'); }
+      autoFilled.current = filled;
+      if ((sl.trim() === '' || slWasAuto) && auto.sl != null) { setSl(auto.sl.toFixed(digits)); setSlUnit('price'); }
+      if ((tp.trim() === '' || tpWasAuto) && auto.tp != null) { setTp(auto.tp.toFixed(digits)); setTpUnit('price'); }
     })();
     return () => { dead = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -189,6 +194,7 @@ export function OrderTicket() {
       entryFollowsTick: type === 'market',
     }, (kind: PrepKind, price: number | null) => {
       if (kind === 'entry') { if (price != null && type !== 'market') setPrice(price.toFixed(digits)); return; }
+      autoFilled.current = { ...autoFilled.current, [kind]: null }; // dragged/cleared = Boss's level now
       const set = kind === 'sl' ? setSl : setTp;
       const setUnit = kind === 'sl' ? setSlUnit : setTpUnit;
       if (price == null) set('');
@@ -313,14 +319,14 @@ export function OrderTicket() {
                   hint={`${effRiskPct.toFixed(2)} %`}
                   onStep={(d) => setRiskUsd(String(Math.max(1, Math.round(((Number(riskUsd) || 0) + d * 5) * 100) / 100)))} />)
             : <Field label="Lots" value={lots} onChange={setLots} onStep={(d) => setLots(Math.max(lotStep, Math.round(((Number(lots) || 0) + d * lotStep) / lotStep) * lotStep).toFixed(2))} />}
-          <Field label="Stop loss" value={sl} onChange={setSl} placeholder="required" unit={slUnit} units={units} onUnit={setSlUnit}
-            onClear={sl.trim() !== '' ? () => setSl('') : undefined}
+          <Field label="Stop loss" value={sl} onChange={(v) => { autoFilled.current = { ...autoFilled.current, sl: null }; setSl(v); }} placeholder="required" unit={slUnit} units={units} onUnit={(u) => { autoFilled.current = { ...autoFilled.current, sl: null }; setSlUnit(u); }}
+            onClear={sl.trim() !== '' ? () => { autoFilled.current = { ...autoFilled.current, sl: null }; setSl(''); } : undefined}
             hint={levels.sl && snap.entry && inst ? `${pipsBetween(snap.entry, levels.sl, inst.pip_size)} pips · ${levels.sl.toFixed(digits)}` : undefined}
-            onStep={(d) => step(setSl, sl, slUnit, d, snap.entry)} />
-          <Field label="Take profit" value={tp} onChange={setTp} unit={tpUnit} units={[...units, 'r']} onUnit={setTpUnit}
-            onClear={tp.trim() !== '' ? () => setTp('') : undefined}
+            onStep={(d) => { autoFilled.current = { ...autoFilled.current, sl: null }; step(setSl, sl, slUnit, d, snap.entry); }} />
+          <Field label="Take profit" value={tp} onChange={(v) => { autoFilled.current = { ...autoFilled.current, tp: null }; setTp(v); }} unit={tpUnit} units={[...units, 'r']} onUnit={(u) => { autoFilled.current = { ...autoFilled.current, tp: null }; setTpUnit(u); }}
+            onClear={tp.trim() !== '' ? () => { autoFilled.current = { ...autoFilled.current, tp: null }; setTp(''); } : undefined}
             hint={levels.tp && snap.entry && inst ? `${pipsBetween(snap.entry, levels.tp, inst.pip_size)} pips · ${levels.tp.toFixed(digits)}` : undefined}
-            onStep={(d) => step(setTp, tp, tpUnit, d, snap.entry)} />
+            onStep={(d) => { autoFilled.current = { ...autoFilled.current, tp: null }; step(setTp, tp, tpUnit, d, snap.entry); }} />
           <div className="prep-defaults muted">
             <span>Auto SL/TP:</span>
             <label>SL pips <input inputMode="decimal" placeholder="ATR" value={autoSlPips}

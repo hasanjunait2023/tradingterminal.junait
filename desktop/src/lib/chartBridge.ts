@@ -35,7 +35,9 @@ export function attachWorkspace(w: VelaWorkspace) {
   chart.on('market:changed', (e: any) => {
     setState({ activeSymbol: stripPrefix(e.symbol), activeTimeframe: e.timeframe });
     syncOrderLines();
+    syncPrepLines(); // prep lines belong to one symbol: hide on other charts, restore on return
   });
+  syncPrepLines(); // lines set before the chart attached (or symbol already matches)
 }
 
 export function detachWorkspace() { ws = null; orderLines.clear(); aiIds.clear(); prepIds.clear(); prepState.clear(); prepCurrent = null; }
@@ -162,7 +164,15 @@ const PREP_COLORS: Record<PrepKind, string> = { entry: '#3d8bfd', sl: '#ef5350',
 export function setPrepLines(lines: PrepLines | null, onEdit?: PrepEdit) {
   prepCurrent = lines;
   if (onEdit) prepOnEdit = onEdit;
+  syncPrepLines();
+}
+
+/** Draw prep lines only on their own symbol's chart (like syncOrderLines): on any other
+ *  symbol the drawings are removed but prepCurrent is kept, so market:changed back to
+ *  the prep symbol restores them. */
+function syncPrepLines() {
   if (!ws) return;
+  const lines = prepCurrent && prepCurrent.symbol === getState().activeSymbol ? prepCurrent : null;
   const c = chart();
   prepSyncing = true;
   try {
@@ -229,7 +239,7 @@ function onPrepRemoved(e: any) {
 /** Market entry line follows the tick (drawing update only, throttled by price change). */
 function followPrepTick(account: string, symbol: string, bid: number, ask: number) {
   const p = prepCurrent;
-  if (!p || !p.entryFollowsTick || !p.entry || p.account !== account || p.symbol !== symbol || !ws) return;
+  if (!p || !p.entryFollowsTick || !p.entry || p.account !== account || p.symbol !== symbol || p.symbol !== getState().activeSymbol || !ws) return;
   const price = p.side === 'buy' ? ask : bid;
   const id = prepIds.get('entry');
   if (!id || prepState.get('entry')?.price === price) return;

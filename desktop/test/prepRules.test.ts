@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { atr14, autoLevels, chipLabel, fieldFromDrag, pipsBetween, priceFromPips, projectedMoney, symbolClass } from '../src/panels/prepRules.ts';
+import { atr14, autoLevels, chipLabel, fieldFromDrag, pipsBetween, priceFromPips, projectedMoney, refreshAutoLevels, symbolClass } from '../src/panels/prepRules.ts';
 import type { PreviewSpecs } from '../src/panels/ticketPreview.ts';
 
 // XAUUSD-like specs: pip 0.1, tick 0.01 worth $1 per lot -> $100 per 1.0 move per lot
@@ -65,4 +65,31 @@ test('projected $ and Exness chip label', () => {
   assert.equal(chipLabel(0.01, 30.5), '0.01  +30.50 USD  ×');
   assert.equal(chipLabel(0.01, -9.95), '0.01  -9.95 USD  ×');
   assert.equal(chipLabel(null, null), '—  —  ×');
+});
+
+test('Buy->Sell flip recomputes AUTO levels; typed levels untouched (reviewer defect)', () => {
+  const base = { entry: 3580, symbol: 'XAUUSD', pipSize: 0.1, digits: 2 };
+  const buy = refreshAutoLevels({ ...base, side: 'buy', sl: null, tp: null, auto: { sl: null, tp: null } });
+  assert.deepEqual([buy.levels.sl, buy.levels.tp], [3550, 3640]); // SL below, TP above
+  assert.deepEqual(buy.auto, { sl: 3550, tp: 3640 });
+  // click Sell with the auto values still in the fields: must flip sides, not keep wrong-side
+  const sell = refreshAutoLevels({ ...base, side: 'sell', sl: buy.levels.sl, tp: buy.levels.tp, auto: buy.auto });
+  assert.deepEqual([sell.levels.sl, sell.levels.tp], [3610, 3520]); // SL above, TP below
+  assert.deepEqual([sell.slWasAuto, sell.tpWasAuto], [true, true]);
+  assert.deepEqual(sell.auto, { sl: 3610, tp: 3520 });
+  // and back to Buy flips again
+  const buy2 = refreshAutoLevels({ ...base, side: 'buy', sl: sell.levels.sl, tp: sell.levels.tp, auto: sell.auto });
+  assert.deepEqual([buy2.levels.sl, buy2.levels.tp], [3550, 3640]);
+  // typed/dragged (tracking cleared): kept exactly, even wrong-side for Sell
+  const typed = refreshAutoLevels({ ...base, side: 'sell', sl: 3550, tp: 3640, auto: { sl: null, tp: null } });
+  assert.deepEqual([typed.levels.sl, typed.levels.tp, typed.levels.slSource, typed.levels.tpSource], [3550, 3640, 'kept', 'kept']);
+  assert.deepEqual(typed.auto, { sl: null, tp: null });
+  // mixed: SL typed 3570, TP auto from it; flip keeps SL, recomputes TP from kept SL
+  const mixedBuy = refreshAutoLevels({ ...base, side: 'buy', sl: 3570, tp: null, auto: { sl: null, tp: null } });
+  assert.deepEqual([mixedBuy.levels.tp, mixedBuy.auto], [3600, { sl: null, tp: 3600 }]);
+  const mixedSell = refreshAutoLevels({ ...base, side: 'sell', sl: 3570, tp: 3600, auto: mixedBuy.auto });
+  assert.deepEqual([mixedSell.levels.sl, mixedSell.levels.tp], [3570, 3560]);
+  // no entry yet: levels + tracking preserved for the next attempt
+  const waiting = refreshAutoLevels({ ...base, entry: null, side: 'sell', sl: 3550, tp: 3640, auto: buy.auto });
+  assert.deepEqual([waiting.levels.sl, waiting.levels.tp, waiting.auto], [3550, 3640, buy.auto]);
 });
