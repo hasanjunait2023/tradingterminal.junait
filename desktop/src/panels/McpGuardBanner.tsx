@@ -1,14 +1,19 @@
-// SEC-01 red banner: shown while the engine's probe sees MT5's internal MCP/AI server ON.
-// Polls GET /mcp-guard and also reacts to the engine's mcp_guard transition event, so the banner
-// appears/clears without a reload. It can only report — turning the server off is Boss's clicks
-// inside MT5, and nothing here connects to it.
+// SEC-01 compact banner: ONE line while MT5's internal MCP/AI server looks ON.
+// Boss 2026-12-22: the old 3-line red block ate the screen. Now: single line,
+// details on expand (title tooltip too), dismissible for the session — but a
+// small red lock chip always remains so the locked state is never hidden.
+// Lock behaviour is engine-side and unchanged. Turning MCP off is Boss's clicks.
 import { useEffect, useState } from 'react';
 import { api, onEvent } from '../lib/api';
 import { mcpBanner, parseMcpGuard, type McpGuardStatus } from './mcpGuard';
 import './mcpGuard.css';
 
+const DISMISS_KEY = 'tt.mcpBannerDismissed';
+
 export function McpGuardBanner() {
   const [status, setStatus] = useState<McpGuardStatus | null>(null);
+  const [open, setOpen] = useState(false);
+  const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(DISMISS_KEY) === '1');
   useEffect(() => {
     let dead = false;
     const load = () => api('/mcp-guard')
@@ -21,11 +26,26 @@ export function McpGuardBanner() {
   }, []);
   const banner = mcpBanner(status);
   if (!banner) return null;
+  if (dismissed && !open) {
+    return (
+      <button type="button" className="mcp-guard-chip" role="alert"
+        title={`${banner.title}. ${banner.detail} ${banner.fix}`}
+        onClick={() => setOpen(true)}>
+        🔒 MT5 MCP ON — new orders locked
+      </button>
+    );
+  }
   return (
-    <div className="mcp-guard-banner" role="alert">
-      <b>{banner.title}</b>
-      <span>{banner.detail}</span>
-      <span className="mcp-guard-fix">{banner.fix}</span>
+    <div className="mcp-guard-banner" role="alert" title={`${banner.detail} ${banner.fix}`}>
+      <b>🔒 {banner.title}</b>
+      <button type="button" className="mcp-guard-btn" onClick={() => setOpen((v) => !v)}>
+        {open ? 'Hide' : 'Details'}
+      </button>
+      <button type="button" className="mcp-guard-btn" aria-label="Dismiss for this session"
+        onClick={() => { sessionStorage.setItem(DISMISS_KEY, '1'); setDismissed(true); setOpen(false); }}>
+        ✕
+      </button>
+      {open && <span className="mcp-guard-detail">{banner.detail} {banner.fix}</span>}
     </div>
   );
 }

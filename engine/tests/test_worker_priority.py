@@ -97,7 +97,8 @@ def test_trade_methods_outrank_poll_tick_and_history():
     assert method_priority("modify_position") < method_priority("tick")
     assert method_priority("close_position") < method_priority("bars")
     assert method_priority("cancel_order") < method_priority("positions")
-    assert method_priority("bars") > method_priority("account_info")  # history is bulk
+    assert method_priority("bars") == method_priority("account_info")  # chart history: normal lane (blank-chart fix)
+    assert method_priority("ticks") > method_priority("account_info")  # tick history stays bulk
 
 
 def test_order_jumps_queued_poll_tick_and_history():

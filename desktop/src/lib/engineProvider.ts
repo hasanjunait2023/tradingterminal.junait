@@ -3,6 +3,7 @@
 import type { DataProvider, OHLCV, SymbolDescriptor } from '@luxalgo/vela';
 import { api, contract, onEvent, watch } from './api';
 import { getState } from './store';
+import { isTransientBarsError } from './barsRetry';
 
 const MINUTES: Record<string, number> = { D: 1440, W: 10080, M: 43200 };
 
@@ -63,9 +64,23 @@ export function createEngineProvider(accountId: () => string): DataProvider {
       const params = new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: String(range.limit ?? 1500) });
       if (range.from != null) params.set('from', String(range.from));
       if (range.to != null) params.set('to', String(range.to));
-      const rows = await api<OHLCV[]>(`/bars?${params}`);
-      rows.sort((a, b) => a.time - b.time);
-      return rows.filter((b, i) => i === 0 || b.time !== rows[i - 1].time);
+      // A single failed history request must never leave a blank chart forever
+      // (2026-12-22: queue timeout behind watchlist polls, Vela dots, no candles).
+      // Retry transient engine/queue/worker failures with backoff; only give up
+      // after ~45s, and then throw so Vela shows its error instead of spinning.
+      let lastErr: unknown = null;
+      for (const waitMs of [0, 1000, 2000, 4000, 8000, 15000, 15000]) {
+        if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
+        try {
+          const rows = await api<OHLCV[]>(`/bars?${params}`);
+          rows.sort((a, b) => a.time - b.time);
+          return rows.filter((b, i) => i === 0 || b.time !== rows[i - 1].time);
+        } catch (e) {
+          lastErr = e;
+          if (!isTransientBarsError(e)) throw e;
+        }
+      }
+      throw lastErr;
     },
 
     async listSymbols(): Promise<SymbolDescriptor[]> {

@@ -1,8 +1,18 @@
 .mcp-guard-banner {
-  margin: 0; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px;
+  margin: 0; padding: 3px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   font-size: 12px; color: var(--bad);
-  background: color-mix(in srgb, var(--bad) 14%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--bad) 55%, var(--line));
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line));
 }
-.mcp-guard-banner b { font-size: 13px; }
-.mcp-guard-fix { color: var(--muted); }
+.mcp-guard-banner b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mcp-guard-btn {
+  background: transparent; color: var(--bad); border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent);
+  border-radius: 4px; padding: 0 6px; font-size: 11px; cursor: pointer; line-height: 18px;
+}
+.mcp-guard-detail { flex-basis: 100%; color: var(--muted); font-size: 11px; }
+.mcp-guard-chip {
+  margin: 2px 12px; padding: 1px 8px; align-self: flex-start;
+  background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad);
+  border: 1px solid color-mix(in srgb, var(--bad) 55%, var(--line)); border-radius: 999px;
+  font-size: 11px; cursor: pointer; white-space: nowrap;
+}

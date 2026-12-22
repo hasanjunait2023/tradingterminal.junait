@@ -46,6 +46,17 @@ export function resolveSymbol(sym: string, available: ReadonlySet<string> | null
   for (const alt of ALIASES[sym] || []) if (available.has(alt)) return alt;
   return sym;
 }
+/** Resolve + dedupe: OILUSD (alias) and USOIL (migrated list) are ONE row on
+ *  Exness — Boss screenshot 2026-12-22 showed USOIL twice. First occurrence wins. */
+export function resolveDeduped(symbols: string[], available: ReadonlySet<string> | null): string[] {
+  const seen = new Set<string>(); const out: string[] = [];
+  for (const s of symbols) {
+    const r = resolveSymbol(s, available);
+    if (seen.has(r)) continue;
+    seen.add(r); out.push(r);
+  }
+  return out;
+}
 
 const CCY = ['USD', 'EUR', 'GBP', 'AUD', 'NZD', 'CAD', 'CHF', 'JPY'];
 export function groupOf(sym: string): string {
