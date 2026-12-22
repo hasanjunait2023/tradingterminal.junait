@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import { TopBar } from './panels/TopBar';
+import { AccountsStrip } from './panels/AccountsStrip';
 import { ChartPanel } from './panels/ChartPanel';
 import { OrderTicket } from './panels/OrderTicket';
 import { Positions } from './panels/Positions';
@@ -146,6 +147,7 @@ export function App() {
   return (
     <div className={`app ${narrow ? 'narrow' : ''}`}>
       <TopBar workspace={workspace} onWorkspace={switchWs} onShortcuts={openShortcuts} />
+      <AccountsStrip />
       {narrow ? <MobileView /> : (
         <div className="dock">
           <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} />
