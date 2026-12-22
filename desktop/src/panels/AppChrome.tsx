@@ -215,7 +215,7 @@ async function importWorkspace(f: File) {
 
 // ----- keyboard shortcuts sheet ---------------------------------------------------------------
 export const SHORTCUTS: [string, [string, string][]][] = [
-  ['App', [['Command bar: symbol, timeframe, workspace, actions', 'Ctrl+K'], ['Keyboard shortcuts', 'Ctrl+/'], ['Switch theme', 'Alt+T'], ['Chart workspace', 'Alt+1'], ['Market workspace', 'Alt+2'], ['Quant workspace', 'Alt+3'], ['Order flow workspace', 'Alt+4'], ['Technicals workspace', 'Alt+5']]],
+  ['App', [['Command bar: symbol, timeframe, workspace, actions', 'Ctrl+K'], ['Keyboard shortcuts', 'Ctrl+/'], ['Switch theme', 'Alt+T'], ['Chart workspace', 'Alt+1'], ['Market workspace', 'Alt+2'], ['Quant workspace', 'Alt+3'], ['Order flow workspace', 'Alt+4'], ['Technicals workspace', 'Alt+5'], ['Minimize / expand Positions panel', 'Alt+B']]],
   ['Chart', [['Change symbol', 'type any letter'], ['Change timeframe', 'type a number'], ['Indicators', '/'], ['Undo / redo', 'Ctrl+Z / Ctrl+Y'], ['Zoom in / out', 'Ctrl+↑ / Ctrl+↓'], ['Step one candle', '← / →'], ['Back to the default view', 'Alt+R'], ['Log scale', 'Alt+L'], ['Set alert', 'Alt+A'], ['Jump to a date', 'Alt+G'], ['Full-size chart in a grid', 'Alt+Enter'], ['Save chart image', 'Alt+Ctrl+S']]],
   ['Trading', [['Drag a SL or TP line to move it', 'drag the line'], ['Close a position', '✕ in Positions'], ['Bulk close menu', '▾ beside Close all'], ['One-click Buy / Sell on the chart', 'turn on in Order → One-click'], ['Place a limit / stop order at a chart price (confirm first)', '⊕ Place order on the chart, or Alt+click'], ['Kill switch: block orders and close all', 'Kill (top bar)']]],
   ['Replay', [['Play or pause', 'Shift+↓'], ['One candle ahead', 'Shift+→']]],

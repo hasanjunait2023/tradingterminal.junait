@@ -24,6 +24,8 @@ import { PropTracker } from './panels/PropTracker';
 import { Copier } from './panels/Copier';
 import { DataManager } from './panels/DataManager';
 import { dismissToast, answerRemote, useApp } from './lib/store';
+import { BottomChevron, BottomPanelBar } from './panels/BottomPanelBar';
+import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
   chart: () => <ChartPanel />,
@@ -114,6 +116,11 @@ function preset(api: DockviewApi, ws: string) {
 
 export function App() {
   const [workspace, setWorkspace] = useState(() => new URLSearchParams(location.search).get('workspace') || localStorage.getItem('tt.ws') || 'chart');
+  // bottom panel (Positions/Journal/Strategy tester) minimize: Boss's order 2026-12-22
+  const [bottom, setBottom] = useState<BottomPanelState>(() => parseBottomPanel(localStorage.getItem('tt.bottomPanel')));
+  const bottomRef = useRef(bottom);
+  const [hasBottom, setHasBottom] = useState(false);
+  const animatingRef = useRef(false);
   const apiRef = useRef<DockviewApi | null>(null);
   const toasts = useApp((s) => s.toasts);
   const remotePending = useApp((s) => s.remotePending);
@@ -129,17 +136,98 @@ export function App() {
     } catch { preset(api, ws); }
   }, []);
 
+  const bottomGroup = useCallback(() => {
+    const api = apiRef.current;
+    const panel = api?.getPanel('positions') || api?.getPanel('journal') || api?.getPanel('backtest');
+    return panel ? { api: api!, panel, group: (panel as any).group } : null;
+  }, []);
+
+  const applyBottom = useCallback((st: BottomPanelState, animate: boolean) => {
+    const found = bottomGroup();
+    setHasBottom(!!found);
+    if (!found) return;
+    const target = bottomTargetHeight(st);
+    const gapi = found.group?.api;
+    if (!gapi?.setSize) return;
+    const from = gapi.boundingBox?.height ?? (found.panel.api as any).height ?? target;
+    if (!animate || Math.abs(from - target) < 2) { gapi.setSize({ height: target }); return; }
+    animatingRef.current = true;
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / 180);
+      const eased = 1 - Math.pow(1 - k, 3);
+      gapi.setSize({ height: Math.round(from + (target - from) * eased) });
+      if (k < 1) requestAnimationFrame(step); else animatingRef.current = false;
+    };
+    requestAnimationFrame(step);
+  }, [bottomGroup]);
+
+  const saveBottom = useCallback((st: BottomPanelState) => {
+    bottomRef.current = st;
+    setBottom(st);
+    localStorage.setItem('tt.bottomPanel', serializeBottomPanel(st));
+    window.dispatchEvent(new CustomEvent('tt:bottom-state', { detail: { collapsed: st.collapsed } }));
+  }, []);
+
+  const toggleBottom = useCallback(() => {
+    const found = bottomGroup();
+    const live = found?.group?.api?.boundingBox?.height ?? (found?.panel.api as any)?.height;
+    const next = toggleBottomPanel(bottomRef.current, live);
+    saveBottom(next);
+    applyBottom(next, true);
+  }, [applyBottom, bottomGroup, saveBottom]);
+
+  useEffect(() => {
+    const f = () => toggleBottom();
+    window.addEventListener('tt:toggle-bottom', f);
+    const k = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleBottom(); }
+    };
+    window.addEventListener('keydown', k);
+    return () => { window.removeEventListener('tt:toggle-bottom', f); window.removeEventListener('keydown', k); };
+  }, [toggleBottom]);
+
   const onReady = (e: DockviewReadyEvent) => {
     apiRef.current = e.api;
     // open a panel that a saved layout does not have yet (command bar: "Open …")
     window.addEventListener('tt:open-panel', (ev: any) => { const { id, title } = ev.detail || {}; if (!components[id]) return; const p = e.api.getPanel(id); if (p) p.api.setActive(); else e.api.addPanel({ id, component: id, title }); });
     load(workspace);
-    e.api.onDidLayoutChange(() => localStorage.setItem(`tt.layout.${workspaceRef.current}`, JSON.stringify(e.api.toJSON())));
+    requestAnimationFrame(() => {
+      const st = bottomRef.current;
+      e.api.getPanel(st.tab)?.api.setActive();
+      applyBottom(st, false);
+    });
+    let layoutTimer: ReturnType<typeof setTimeout> | undefined;
+    e.api.onDidLayoutChange(() => {
+      // Debounced: drag-resize fires per frame; persisting + setState each frame
+      // re-renders App and writes localStorage continuously (Boss no-lag rule).
+      clearTimeout(layoutTimer);
+      layoutTimer = setTimeout(() => {
+        localStorage.setItem(`tt.layout.${workspaceRef.current}`, JSON.stringify(e.api.toJSON()));
+        // drag-resize is dockview-native; remember the height (not while collapsing/animating)
+        if (!animatingRef.current && !bottomRef.current.collapsed) {
+          const found = bottomGroup();
+          const h = found?.group?.api?.boundingBox?.height;
+          if (h && h > BOTTOM_COLLAPSED_HEIGHT + 20 && clampBottomHeight(h) !== bottomRef.current.height) {
+            saveBottom({ ...bottomRef.current, height: clampBottomHeight(h) });
+          }
+          setHasBottom((prev) => (prev === !!found ? prev : !!found));
+        }
+      }, 250);
+    });
+    e.api.onDidActivePanelChange((ev: any) => {
+      const id = ev?.panel?.id;
+      if (id && ['positions', 'journal', 'backtest', 'prop', 'copier'].includes(id) && id !== bottomRef.current.tab) {
+        saveBottom({ ...bottomRef.current, tab: id });
+      }
+    });
   };
   const workspaceRef = useRef(workspace);
   useEffect(() => { workspaceRef.current = workspace; localStorage.setItem('tt.ws', workspace); }, [workspace]);
 
-  const switchWs = useCallback((w: string) => { if (w !== workspaceRef.current) { setWorkspace(w); queueMicrotask(() => load(w)); } }, [load]);
+  const switchWs = useCallback((w: string) => { if (w !== workspaceRef.current) { setWorkspace(w); queueMicrotask(() => { load(w); requestAnimationFrame(() => applyBottom(bottomRef.current, false)); }); } }, [load, applyBottom]);
   const [shortcuts, setShortcuts] = useState(false);
   const openShortcuts = useCallback(() => setShortcuts(true), []);
   useGlobalKeys(switchWs, openShortcuts);
@@ -152,9 +240,10 @@ export function App() {
       <AccountsStrip />
       {narrow ? <MobileView /> : (
         <div className="dock">
-          <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} />
+          <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} rightHeaderActionsComponent={BottomChevron} />
         </div>
       )}
+      {!narrow && hasBottom && bottom.collapsed && <BottomPanelBar onExpand={toggleBottom} />}
       {!narrow && <StatusBar />}
       <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
       <TradeHotkeysHost />
