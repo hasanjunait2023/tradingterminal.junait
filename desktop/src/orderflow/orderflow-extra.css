@@ -1,16 +1,14 @@
 /* recorder / replay bar, analytics menu and the multi-venue panel */
-.of-replay { display:flex; align-items:center; gap:6px; padding:4px 8px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; font-size:12px; min-height:30px; }
-.of-replay button { padding:2px 8px; font-size:12px; }
+.of-replay { display:flex; align-items:center; gap:8px; padding:4px 8px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; font-size:var(--fs-small); min-height:30px; }
+.of-replay button { padding:2px 8px; font-size:var(--fs-small); }
 .of-replay.replay-on { background:color-mix(in srgb, var(--warn) 7%, var(--panel)); box-shadow:inset 3px 0 0 var(--warn); }
-.rp-tag { color:var(--warn); font-size:12px; font-weight:500; margin-right:4px; }
+.rp-tag { color:var(--warn); font-size:var(--fs-small); font-weight:500; margin-right:4px; }
 .rp-play { min-width:34px; }
 .rp-seek { flex:1; min-width:140px; accent-color:var(--warn); }
 .rp-time { font-variant-numeric:tabular-nums; color:var(--text); min-width:150px; }
 .rp-name { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rec-dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--bad); margin-right:6px; vertical-align:middle; }
 button.rec-on { border-color:var(--bad); background:color-mix(in srgb, var(--bad) 12%, var(--raised)); }
-button.rec-on .rec-dot { animation: rec-blink 1s steps(2, start) infinite; }
-@keyframes rec-blink { to { visibility:hidden; } }
 .rec-info { color:var(--bad); font-variant-numeric:tabular-nums; }
 .rp-menu-wrap { position:relative; }
 .rp-menu { left:0; right:auto; width:min(560px, 80vw); max-height:360px; overflow:auto; }
@@ -18,44 +16,44 @@ button.rec-on .rec-dot { animation: rec-blink 1s steps(2, start) infinite; }
 .rp-row:last-child { border-bottom:0; }
 .rp-row-main { flex:1; display:flex; flex-direction:column; gap:2px; min-width:0; }
 .rp-row-main b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rp-row-main span { font-size:11px; }
+.rp-row-main span { font-size:var(--fs-label); }
 .rp-del { color:var(--muted); }
 .rp-empty { padding:10px; }
 .rp-bf { display:flex; flex-direction:column; gap:8px; padding:10px; width:340px; }
 .rp-bf-actions { display:flex; justify-content:space-between; align-items:center; }
-.rp-job { display:inline-flex; align-items:center; gap:6px; color:var(--muted); }
+.rp-job { display:inline-flex; align-items:center; gap:8px; color:var(--muted); }
 .rp-job progress { width:90px; }
-.fx-menu { left:0; right:auto; width:270px; padding:8px 10px; display:flex; flex-direction:column; gap:6px; }
+.fx-menu { left:0; right:auto; width:270px; padding:8px 10px; display:flex; flex-direction:column; gap:8px; }
 .fx-menu label.inline { color:var(--text); }
-.fx-menu .fx-sub { display:flex; gap:10px; padding-left:22px; flex-wrap:wrap; }
+.fx-menu .fx-sub { display:flex; gap:8px; padding-left:22px; flex-wrap:wrap; }
 .fx-menu .fx-sub input { width:56px; padding:2px 4px; }
 .fx-menu hr { border:0; border-top:1px solid var(--line); margin:2px 0; width:100%; }
 .mv-venues { display:flex; gap:4px; flex-wrap:wrap; }
-.mv-venue { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border:1px solid var(--line); border-radius:var(--r); cursor:pointer; font-size:12px; }
-.mv-venue i { width:8px; height:8px; border-radius:2px; display:inline-block; }
+.mv-venue { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border:1px solid var(--line); border-radius:var(--r); cursor:pointer; font-size:var(--fs-small); }
+.mv-venue i { width:8px; height:8px; border-radius:var(--r-xs); display:inline-block; }
 .mv-venue b { font-size:9px; }
 .mv-venue.off { opacity:.45; }
 .mv-venue input { margin:0; }
 .mv-sum { font-variant-numeric:tabular-nums; margin-left:auto; }
-.rp-caps { padding:4px 6px 6px; font-size:11px; border-bottom:1px solid var(--line); }
+.rp-caps { padding:4px 6px 6px; font-size:var(--fs-label); border-bottom:1px solid var(--line); }
 
 /* UX-04: follow-chart proxy banner + editable mapping table */
-.of-banner { padding:5px 8px; font-size:12px; border-bottom:1px solid var(--line); background:color-mix(in srgb, var(--warn) 10%, var(--panel)); color:var(--text); }
+.of-banner { padding:5px 8px; font-size:var(--fs-small); border-bottom:1px solid var(--line); background:color-mix(in srgb, var(--warn) 10%, var(--panel)); color:var(--text); }
 .of-banner-bad { background:color-mix(in srgb, var(--bad) 10%, var(--panel)); }
-.of-map { padding:8px; border-bottom:1px solid var(--line); background:var(--panel); max-height:45%; overflow:auto; font-size:12px; }
-.of-map-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
-.of-map-actions { margin-left:auto; display:inline-flex; gap:6px; }
+.of-map { padding:8px; border-bottom:1px solid var(--line); background:var(--panel); max-height:45%; overflow:auto; font-size:var(--fs-small); }
+.of-map-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px; }
+.of-map-actions { margin-left:auto; display:inline-flex; gap:8px; }
 .of-map table { border-collapse:collapse; }
 .of-map th { text-align:left; color:var(--muted); font-weight:500; padding:2px 6px 2px 0; }
 .of-map td { padding:2px 6px 2px 0; }
 
 /* Bookmap heatmap: book-kind badge (real venue book vs FX/gold proxy vs sim/replay) */
-.of-book-badge { padding:2px 7px; border-radius:var(--r); font-size:11px; font-weight:600; white-space:nowrap; }
+.of-book-badge { padding:2px 7px; border-radius:var(--r); font-size:var(--fs-label); font-weight:600; white-space:nowrap; }
 .of-book-real { background:color-mix(in srgb, var(--good) 18%, var(--panel)); color:var(--good); }
 .of-book-proxy, .of-book-sim, .of-book-replay, .of-book-unknown { background:color-mix(in srgb, var(--warn) 20%, var(--panel)); color:var(--warn); }
 
 /* Smart Tape filter bar (the tape itself is canvas, painted with the order-flow panel) */
-.of-tape-bar { display:flex; align-items:center; gap:10px; padding:4px 8px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; font-size:12px; }
+.of-tape-bar { display:flex; align-items:center; gap:8px; padding:4px 8px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; font-size:var(--fs-small); }
 .of-tape-bar label { display:inline-flex; align-items:center; gap:4px; color:var(--muted); }
 .of-tape-bar select { padding:2px 4px; }
 .of-tape-label { color:var(--warn); max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
