@@ -27,6 +27,7 @@ let info: EngineInfo | null = null;
 const listeners = new Set<(e: EngineEvent) => void>();
 let socket: WebSocket | null = null;
 let socketGen = 0; // bumped on supervisor restart so the old socket's close is ignored
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null; // pending retry to the (possibly dead) engine
 const watched = new Map<string, number>();
 const ofWatched = new Map<string, number>();
 
@@ -130,30 +131,45 @@ export function reconnectEngine(newInfo: EngineInfo) {
   const old = socket;
   socket = null;
   socketGen++;
+  // Cancel any pending retry to the dead engine: left running it would fire
+  // after we connect to the new engine and open a second live socket, so
+  // every event would be delivered twice.
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   try { old?.close(); } catch { /* already closed */ }
   openSocket();
 }
 
 function openSocket() {
   if (!info) return;
+  // Never open a second socket beside a live/connecting one (a stale retry
+  // timer racing a supervisor reconnect would duplicate every event).
+  if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
   const gen = ++socketGen;
-  socket = new WebSocket(isRemote() ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws` : `ws://127.0.0.1:${info.port}/ws?token=${encodeURIComponent(info.token)}`);
-  socket.onopen = () => {
+  const ws = new WebSocket(isRemote() ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws` : `ws://127.0.0.1:${info.port}/ws?token=${encodeURIComponent(info.token)}`);
+  socket = ws;
+  ws.onopen = () => {
+    if (gen !== socketGen) return; // superseded socket: stay silent
     for (const [key, n] of ofWatched) {
-      for (let i = 0; i < n; i++) socket?.send(JSON.stringify({ type: 'of_watch', key, on: true }));
+      for (let i = 0; i < n; i++) ws.send(JSON.stringify({ type: 'of_watch', key, on: true }));
     }
     for (const key of watched.keys()) {
       const [account_id, symbol] = key.split('|');
-      socket?.send(JSON.stringify({ type: 'watch', account_id, symbol, on: true }));
+      ws.send(JSON.stringify({ type: 'watch', account_id, symbol, on: true }));
     }
     emitLocal({ type: 'engine_connected' });
   };
-  socket.onmessage = (m) => emitLocal(JSON.parse(m.data));
-  socket.onclose = (ev) => {
+  ws.onmessage = (m) => { if (gen === socketGen) emitLocal(JSON.parse(m.data)); };
+  ws.onclose = (ev) => {
     if (gen !== socketGen) return; // replaced by a supervisor restart; not a disconnect
     if (isRemote() && (ev.code === 4401 || ev.code === 4403)) { location.href = '/login'; return; }
     emitLocal({ type: 'engine_disconnected' });
-    setTimeout(openSocket, 1000);
+    // Capture the generation: if a supervisor restart reconnects us to a new
+    // engine before this fires, the retry is stale and must not open another
+    // socket (reconnectEngine also clears the timer; this is belt and braces).
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (gen === socketGen) openSocket();
+    }, 1000);
   };
 }
 

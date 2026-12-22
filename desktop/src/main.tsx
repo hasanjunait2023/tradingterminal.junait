@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { connectEngine, isRemote, reconnectEngine } from './lib/api';
 import { getState } from './lib/store';
+import { positionsToReport } from './lib/positionsReport';
 import './plugins';
 import './lib/journalShots'; // entry and exit chart pictures for the journal
 
@@ -63,10 +64,13 @@ window.tt?.onEngineRestarted(({ info }) => {
 
 // Tell the supervisor how many positions are open, so its death banner/dialog can
 // warn that they are unmanaged. Cheap poll of the store, no React state per tick.
+// Only while connected: reporting the frozen store while the engine is down
+// would keep the supervisor's count looking fresh forever and defeat its
+// stale-count "check MT5" warning (positionsReport.ts).
 if (window.tt) {
   const report = () => {
-    const n = Object.values(getState().positions).reduce((sum, list) => sum + list.length, 0);
-    window.tt?.reportPositions(n);
+    const n = positionsToReport(getState());
+    if (n !== null) window.tt?.reportPositions(n);
   };
   report();
   setInterval(report, 5000);
