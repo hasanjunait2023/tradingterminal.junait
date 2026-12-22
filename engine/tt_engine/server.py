@@ -302,6 +302,12 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     async def accounts():
         return [engine.account_view(rt) for rt in engine.accounts.values()]
 
+    @app.get("/mcp-guard", dependencies=A)
+    async def mcp_guard_status():
+        # SEC-01: MT5 internal MCP/AI server probe state; the desktop shows a red banner and new
+        # MT5 orders are locked while detected. Status only — nothing here can unlock or connect.
+        return engine.mcp_guard.status()
+
     @app.get("/accounts/{account_id}/positions", dependencies=A)
     async def positions(account_id: str):
         rt = await engine.refresh(account_id)

@@ -22,7 +22,7 @@ from typing import Any, Callable, Optional
 from . import backtest as bt, journal, market, optimize, planner, risk, technicals
 from .brokers.base import bars_from_ticks, sub_minute
 from .crypto import CryptoDerivs
-from . import keepawake
+from . import keepawake, mcp_guard
 from . import news_lock
 from .orderflow import OrderFlowService
 from .orderflow.sources import make_source
@@ -163,9 +163,14 @@ class Engine:
         self.market = market.MarketData()
         self.crypto = CryptoDerivs()
         self.orderflow = OrderFlowService(self.emit, lambda kind, sym: make_source(kind, sym, self.settings))
+        # SEC-01: MT5's internal MCP/AI server can trade around the risk engine; probe at start-up
+        # and periodically, lock new MT5 orders while it looks ON (tt_engine/mcp_guard.py).
+        self.mcp_guard = mcp_guard.McpGuard(
+            terminal_paths=lambda: [c.terminal_path for c in self.settings.accounts if c.platform == "mt5"])
 
     # ----- lifecycle -------------------------------------------------------------
     async def start(self, poll: bool = True) -> None:
+        await asyncio.to_thread(self.mcp_guard.check)
         for cfg in self.settings.accounts:
             if not cfg.enabled:
                 continue
@@ -182,6 +187,7 @@ class Engine:
             self._tasks.append(asyncio.create_task(self._journal_loop()))
             self._tasks.append(asyncio.create_task(self._alert_loop()))
             self._tasks.append(asyncio.create_task(self._calendar_loop()))
+            self._tasks.append(asyncio.create_task(self.mcp_guard.run(self.emit)))
 
     async def stop(self) -> None:
         for t in self._tasks:
@@ -769,6 +775,8 @@ class Engine:
 
     async def preview(self, req: OrderRequest) -> RiskDecision:
         rt = self.rt(req.account_id)
+        if rt.cfg.platform == "mt5" and self.mcp_guard.detected:
+            return RiskDecision(allowed=False, reasons=[self.mcp_guard.lock_reason()])
         if rt.status != "connected":
             return RiskDecision(allowed=False, reasons=[f"account is not connected: {rt.error or rt.status}"])
         await self.refresh(rt.cfg.id)
