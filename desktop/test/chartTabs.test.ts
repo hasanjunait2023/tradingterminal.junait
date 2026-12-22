@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALL_PRESETS, CUSTOM_LAYOUTS, LAYOUT_ROWS, activeTab, addTab, activateTab, closeTab,
-  initialTabs, linkSyncKinds, moveTab, newTab, parseLinks, parseTabs, patchTab,
-  presetCells, serializeTabs,
+  initialTabs, linkSyncKinds, moveTab, newTab, parseLinks, parseTabs, parseTabsOrNull,
+  patchTab, presetCells, seedTabsFromWorkspace, serializeTabs, serializeTabsWithReport,
+  tabsEnabledForLayout, workspaceBootPlan,
 } from '../src/panels/chartTabs.ts';
 
 test('add tab activates it; each tab keeps own symbol/timeframe/layout', () => {
@@ -90,4 +91,63 @@ test('link toggles map to Vela sync kinds; date range drives viewport', () => {
     { symbol: true, timeframe: false, crosshair: false, dateRange: true });
   assert.deepEqual(parseLinks('junk'),
     { symbol: false, timeframe: false, crosshair: false, dateRange: false });
+});
+
+test('tabs only on main panel; grid4 layout prop disables tabs (no clobber)', () => {
+  assert.equal(tabsEnabledForLayout(false), true);
+  assert.equal(tabsEnabledForLayout(undefined), true);
+  assert.equal(tabsEnabledForLayout('4'), false);
+  assert.equal(tabsEnabledForLayout('1'), false);
+});
+
+test('boot plan: grid4 ignores saved tabs, keeps its 4-grid + store market', () => {
+  const saved = initialTabs('EURUSD', '60', '1');
+  const plan = workspaceBootPlan({ layout: '4', savedTabs: saved, storeSymbol: 'XAUUSD', storeTimeframe: '15' });
+  assert.deepEqual(plan, { layout: '4', symbol: 'XAUUSD', timeframe: '15', useSavedTab: false, seedFromRestored: false });
+});
+
+test('boot plan: main panel first boot constructs pre-tabs (layout false) and seeds', () => {
+  const plan = workspaceBootPlan({ layout: false, savedTabs: null, storeSymbol: 'XAUUSD', storeTimeframe: '15' });
+  assert.deepEqual(plan, { layout: false, symbol: 'XAUUSD', timeframe: '15', useSavedTab: false, seedFromRestored: true });
+});
+
+test('boot plan: main panel with saved tabs uses active tab', () => {
+  let saved = initialTabs('XAUUSD', '15', '1');
+  saved = addTab(saved, newTab('EURUSD', '60', 'g2x3'));
+  const plan = workspaceBootPlan({ layout: false, savedTabs: saved, storeSymbol: 'GBPUSD', storeTimeframe: '5' });
+  assert.deepEqual(plan, { layout: 'g2x3', symbol: 'EURUSD', timeframe: '60', useSavedTab: true, seedFromRestored: false });
+});
+
+test('seed tab comes from restored workspace, store only fills gaps', () => {
+  const s = seedTabsFromWorkspace({ layoutId: '4', symbol: 'mt5:XAUUSD', timeframe: '60' }, 'EURUSD', '15');
+  assert.equal(s.tabs.length, 1);
+  assert.deepEqual(
+    { symbol: activeTab(s).symbol, timeframe: activeTab(s).timeframe, layoutId: activeTab(s).layoutId },
+    { symbol: 'XAUUSD', timeframe: '60', layoutId: '4' });
+  const bare = seedTabsFromWorkspace(null, 'EURUSD', '15');
+  assert.deepEqual(
+    { symbol: activeTab(bare).symbol, timeframe: activeTab(bare).timeframe, layoutId: activeTab(bare).layoutId },
+    { symbol: 'EURUSD', timeframe: '15', layoutId: '1' });
+  const partial = seedTabsFromWorkspace({ layoutId: null, symbol: '', timeframe: null }, 'EURUSD', '15');
+  assert.equal(activeTab(partial).symbol, 'EURUSD');
+});
+
+test('parseTabsOrNull: null is the first-boot signal', () => {
+  assert.equal(parseTabsOrNull(null), null);
+  assert.equal(parseTabsOrNull('junk'), null);
+  assert.equal(parseTabsOrNull('{"tabs":[]}'), null);
+  const s = initialTabs('XAUUSD', '15');
+  assert.equal(parseTabsOrNull(serializeTabs(s))?.tabs[0].symbol, 'XAUUSD');
+});
+
+test('serialize report names tabs whose oversized doc was dropped', () => {
+  let s = initialTabs('XAUUSD', '15');
+  s = addTab(s, newTab('EURUSD', '15'));
+  s = patchTab(s, s.tabs[0].id, { doc: { blob: 'x'.repeat(2_000_000) } });
+  s = patchTab(s, s.tabs[1].id, { doc: { layout: '1' } });
+  const { json, droppedDocTabIds } = serializeTabsWithReport(s);
+  assert.deepEqual(droppedDocTabIds, [s.tabs[0].id]);
+  const back = parseTabsOrNull(json)!;
+  assert.equal(back.tabs[0].doc, undefined);
+  assert.deepEqual(back.tabs[1].doc, { layout: '1' });
 });

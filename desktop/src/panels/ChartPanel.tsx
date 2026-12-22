@@ -8,8 +8,9 @@ import { ClickPlace } from './ClickPlace';
 import { gridTradeTarget, overlayRect, type RectLike } from './gridTrade';
 import { ChartTabsBar } from './ChartTabsBar';
 import {
-  CUSTOM_LAYOUTS, activeTab, addTab, activateTab, closeTab, initialTabs, linkSyncKinds,
-  moveTab, newTab, parseLinks, parseTabs, patchTab, presetCells, serializeTabs,
+  CUSTOM_LAYOUTS, DEFAULT_LINKS, activeTab, addTab, activateTab, closeTab, initialTabs,
+  linkSyncKinds, moveTab, newTab, parseLinks, parseTabsOrNull, patchTab, presetCells,
+  seedTabsFromWorkspace, serializeTabsWithReport, tabsEnabledForLayout, workspaceBootPlan,
   type ChartTab, type LinkState, type TabsState,
 } from './chartTabs';
 
@@ -55,16 +56,24 @@ export function ChartPanel({ layout = false as false | string }) {
   const overlay = useRef<HTMLDivElement>(null);
   const wsRef = useRef<any>(null);
   const [wsObj, setWsObj] = useState<any>(null);
-  // Symbol tabs (Boss 2026-12-22): each tab is its own view — symbol, timeframe,
-  // layout and (captured) Vela state document. Layout picker + link toggles drive
-  // Vela's grid/sync engine; nothing here re-renders on ticks.
-  const [tabs, setTabs] = useState<TabsState>(() => parseTabs(
-    localStorage.getItem(TABS_KEY),
-    initialTabs(getState().activeSymbol, getState().activeTimeframe, layout || '1')));
-  const [links, setLinks] = useState<LinkState>(() => parseLinks(localStorage.getItem(LINKS_KEY)));
+  // Symbol tabs (Boss 2026-12-22) live ONLY on the main chart panel. The Charts
+  // workspace mounts <ChartPanel layout="4"/> beside it: that instance keeps its
+  // pre-tabs behaviour exactly and never reads/writes tab or link state, so the
+  // two instances cannot clobber each other.
+  const tabsEnabled = tabsEnabledForLayout(layout);
+  // Saved tabs at mount (main panel only); null = first boot with tabs, where the
+  // workspace must be built exactly as before and tab 1 seeded from what Vela
+  // restores — forcing layout/symbol could wipe Boss's saved chart document.
+  const [boot] = useState(() => ({
+    savedTabs: tabsEnabled ? parseTabsOrNull(localStorage.getItem(TABS_KEY)) : null,
+  }));
+  const [tabs, setTabs] = useState<TabsState>(() => boot.savedTabs
+    ?? initialTabs(getState().activeSymbol, getState().activeTimeframe, layout || '1'));
+  const [links, setLinks] = useState<LinkState>(() => (tabsEnabled
+    ? parseLinks(localStorage.getItem(LINKS_KEY)) : { ...DEFAULT_LINKS }));
   const tabsRef = useRef(tabs); tabsRef.current = tabs;
-  const layoutId = activeTab(tabs).layoutId;
-  const multi = presetCells(layoutId) > 1;
+  const layoutId = tabsEnabled ? activeTab(tabs).layoutId : (layout || '1');
+  const multi = tabsEnabled ? presetCells(layoutId) > 1 : !!layout;
   const multiRef = useRef(multi); multiRef.current = multi;
   // Grid mode (UX-05): the one-click strip + click-to-place sit on the ACTIVE cell only and
   // trade that cell's symbol, under the same arming rules as the single chart. Unfocused cells
@@ -72,11 +81,26 @@ export function ChartPanel({ layout = false as false | string }) {
   const [grid, setGrid] = useState<GridTrade | null>(null);
   const readGridRef = useRef<() => void>(() => {});
 
-  useEffect(() => { localStorage.setItem(TABS_KEY, serializeTabs(tabs)); }, [tabs]);
-  useEffect(() => { localStorage.setItem(LINKS_KEY, JSON.stringify(links)); }, [links]);
+  const droppedToasted = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!tabsEnabled) return;
+    const { json, droppedDocTabIds } = serializeTabsWithReport(tabs);
+    localStorage.setItem(TABS_KEY, json);
+    for (const id of droppedDocTabIds) {
+      if (droppedToasted.current.has(id)) continue;
+      droppedToasted.current.add(id);
+      const t = tabs.tabs.find((x) => x.id === id);
+      toast(`Chart tab ${t?.symbol ?? ''} is too large to save fully — its drawings/layout will not restore after a restart. The tab itself is kept.`, 'bad');
+    }
+  }, [tabs, tabsEnabled]);
+  useEffect(() => {
+    if (tabsEnabled) localStorage.setItem(LINKS_KEY, JSON.stringify(links));
+  }, [links, tabsEnabled]);
 
-  /** Reflect the active cell into the store (order ticket/watchlist follow) + active tab. */
+  /** Reflect the active cell into the store (order ticket/watchlist follow) + active tab.
+   *  Main panel only: the grid4 panel never drove the store before tabs. */
   const reflectActive = useCallback((symbol?: string, timeframe?: string) => {
+    if (!tabsEnabled) return;
     const ws = wsRef.current;
     const sym = stripPrefix(symbol || ws?.active?.symbol || '');
     const tf = timeframe || ws?.active?.timeframe || '';
@@ -89,7 +113,7 @@ export function ChartPanel({ layout = false as false | string }) {
       if (t.symbol === sym && (!tf || t.timeframe === tf)) return s;
       return patchTab(s, t.id, { symbol: sym, ...(tf ? { timeframe: tf } : {}) });
     });
-  }, []);
+  }, [tabsEnabled]);
 
   /** Capture the live workspace into the active tab before leaving it. */
   const captureActive = useCallback((s: TabsState): TabsState => {
@@ -172,26 +196,52 @@ export function ChartPanel({ layout = false as false | string }) {
     if (!host.current) return;
     checkPineWorker();
     registerCustomLayouts();
-    const start = activeTab(tabsRef.current);
-    const sync = Object.fromEntries(
-      Object.entries(linkSyncKinds(parseLinks(localStorage.getItem(LINKS_KEY))))
-        .map(([k, on]) => [k, on ? true : false]));
+    // Boot plan: saved tabs (main panel) are authoritative; otherwise construct
+    // EXACTLY as before tabs (layout prop or false + store symbol/timeframe,
+    // persist restores Boss's document) and seed tab 1 from the restored
+    // workspace. The grid4 panel always takes the pre-tabs path.
+    const plan = workspaceBootPlan({
+      layout, savedTabs: boot.savedTabs,
+      storeSymbol: getState().activeSymbol, storeTimeframe: getState().activeTimeframe,
+    });
     const ws = new VelaWorkspace(host.current, {
-      layout: start.layoutId,
-      symbol: start.symbol,
-      timeframe: start.timeframe,
+      layout: plan.layout,
+      symbol: plan.symbol,
+      timeframe: plan.timeframe,
       live: true,
       theme: getState().theme,
       providers: { mt5: () => createEngineProvider(() => getState().activeAccount) },
       engines: { pine: pineEngine } as any,
       persist: true,
-      sync,
+      // Link sync only when saved tabs drive this panel; on the pre-tabs path
+      // omit it so construction cannot override the persisted document.
+      ...(plan.useSavedTab ? {
+        sync: Object.fromEntries(
+          Object.entries(linkSyncKinds(parseLinks(localStorage.getItem(LINKS_KEY))))
+            .map(([k, on]) => [k, on ? true : false])),
+      } : {}),
     } as any);
     wsRef.current = ws;
     attachWorkspace(ws);
     setWsObj(ws);
-    if (start.doc) { try { (ws as any).applyState(start.doc); } catch { /* keep seeded chart */ } }
-    reflectActive(start.symbol, start.timeframe);
+    if (plan.useSavedTab) {
+      const start = activeTab(tabsRef.current);
+      if (start.doc) { try { (ws as any).applyState(start.doc); } catch { /* keep seeded chart */ } }
+      reflectActive(start.symbol, start.timeframe);
+    } else if (plan.seedFromRestored) {
+      const seeded = seedTabsFromWorkspace(
+        { layoutId: (ws as any).layout?.id, symbol: (ws as any).active?.symbol,
+          timeframe: (ws as any).active?.timeframe },
+        plan.symbol, plan.timeframe);
+      setTabs(seeded);
+      tabsRef.current = seeded;
+      // Apply any saved link toggles now that the restored doc is untouched.
+      const savedLinks = parseLinks(localStorage.getItem(LINKS_KEY));
+      for (const [kind, on] of Object.entries(linkSyncKinds(savedLinks))) {
+        try { (ws as any).sync?.set(kind, on ? true : false); } catch { /* older Vela */ }
+      }
+      reflectActive(activeTab(seeded).symbol, activeTab(seeded).timeframe);
+    }
     (ws as any).chart?.ready?.().then(() => syncOrderLines()).catch(() => {});
     const ro = new ResizeObserver(() => (ws as any).chart?.resize?.());
     ro.observe(host.current);
@@ -234,7 +284,7 @@ export function ChartPanel({ layout = false as false | string }) {
         offs.push((ws as any).on(ev, () => {
           readGrid();
           if (ev === 'cell:active') reflectActive();
-          if (ev === 'layout:changed') {
+          if (ev === 'layout:changed' && tabsEnabled) {
             const id = (ws as any).layout?.id;
             if (id) setTabs((s) => (activeTab(s).layoutId === id ? s : patchTab(s, s.activeId, { layoutId: id })));
           }
@@ -259,23 +309,28 @@ export function ChartPanel({ layout = false as false | string }) {
   // layout switched 1 <-> grid: overlay geometry must be re-read
   useEffect(() => { readGridRef.current(); }, [multi]);
 
+  const chart = (
+    <div className="chart-wrap" ref={wrap}>
+      <div ref={host} className="chart-host" />
+      {!multi && <OneClickStrip />}
+      {!multi && <ClickPlace ws={wsObj} wrap={wrap} />}
+      {multi && grid && (
+        <div className="grid-trade-overlay" ref={overlay}
+          style={{ left: grid.rect.left, top: grid.rect.top, width: grid.rect.width, height: grid.rect.height }}>
+          <OneClickStrip symbol={grid.symbol} />
+          <ClickPlace ws={wsObj} wrap={overlay} symbol={grid.symbol} cellId={grid.cellId} />
+        </div>
+      )}
+    </div>
+  );
+  // grid4 (Charts workspace): pre-tabs shape exactly — no tab bar, no wrapper.
+  if (!tabsEnabled) return chart;
   return (
     <div className="chart-col">
       <ChartTabsBar tabs={tabs} layoutId={layoutId} links={links}
         onActivate={onActivate} onClose={onClose} onAdd={onAdd} onMove={onMove}
         onLayout={onLayout} onLinks={onLinks} />
-      <div className="chart-wrap" ref={wrap}>
-        <div ref={host} className="chart-host" />
-        {!multi && <OneClickStrip />}
-        {!multi && <ClickPlace ws={wsObj} wrap={wrap} />}
-        {multi && grid && (
-          <div className="grid-trade-overlay" ref={overlay}
-            style={{ left: grid.rect.left, top: grid.rect.top, width: grid.rect.width, height: grid.rect.height }}>
-            <OneClickStrip symbol={grid.symbol} />
-            <ClickPlace ws={wsObj} wrap={overlay} symbol={grid.symbol} cellId={grid.cellId} />
-          </div>
-        )}
-      </div>
+      {chart}
     </div>
   );
 }

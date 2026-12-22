@@ -61,24 +61,82 @@ export function activeTab(s: TabsState): ChartTab {
   return s.tabs.find((t) => t.id === s.activeId) ?? s.tabs[0];
 }
 
+// ----- panel scoping + first-boot seeding -------------------------------------
+// Tabs live ONLY on the main chart panel (no layout prop). The Charts workspace
+// mounts a second ChartPanel with layout="4"; it must behave exactly as it did
+// before tabs existed and must never read/write the main panel's tab state.
+export function tabsEnabledForLayout(layout: false | string | undefined): boolean {
+  return !layout;
+}
+
+export interface WorkspaceBootPlan {
+  /** Layout passed to the VelaWorkspace constructor (false = let Vela restore). */
+  layout: false | string;
+  symbol: string;
+  timeframe: string;
+  /** Saved tabs exist: the active tab (and its doc) is authoritative. */
+  useSavedTab: boolean;
+  /** No saved tabs: construct exactly as pre-tabs, then seed tab 1 from the
+   *  restored workspace — never force layout/symbol over Boss's saved doc. */
+  seedFromRestored: boolean;
+}
+
+export function workspaceBootPlan(args: {
+  layout: false | string | undefined;
+  savedTabs: TabsState | null;
+  storeSymbol: string;
+  storeTimeframe: string;
+}): WorkspaceBootPlan {
+  const { layout, savedTabs, storeSymbol, storeTimeframe } = args;
+  if (tabsEnabledForLayout(layout) && savedTabs) {
+    const t = activeTab(savedTabs);
+    return { layout: t.layoutId, symbol: t.symbol, timeframe: t.timeframe,
+      useSavedTab: true, seedFromRestored: false };
+  }
+  return { layout: layout || false, symbol: storeSymbol, timeframe: storeTimeframe,
+    useSavedTab: false, seedFromRestored: tabsEnabledForLayout(layout) };
+}
+
+const stripPrefix = (s: string) => (s.includes(':') ? s.split(':').pop()! : s);
+
+/** First tab seeded FROM the restored Vela workspace (its layout + active cell),
+ *  falling back to the store symbol/timeframe only for fields Vela didn't give. */
+export function seedTabsFromWorkspace(
+  restored: { layoutId?: string | null; symbol?: string | null; timeframe?: string | null } | null | undefined,
+  fallbackSymbol: string,
+  fallbackTimeframe: string,
+): TabsState {
+  const symbol = restored?.symbol ? stripPrefix(restored.symbol) : fallbackSymbol;
+  const timeframe = restored?.timeframe || fallbackTimeframe;
+  const layoutId = restored?.layoutId || '1';
+  return initialTabs(symbol, timeframe, layoutId);
+}
+
 // ----- persistence (localStorage shape, sanitized on load) --------------------
 const MAX_DOC_BYTES = 1_500_000;
 
-export function serializeTabs(s: TabsState): string {
+/** Serialize, reporting tabs whose captured doc was too large to keep. */
+export function serializeTabsWithReport(s: TabsState): { json: string; droppedDocTabIds: string[] } {
+  const droppedDocTabIds: string[] = [];
   const tabs = s.tabs.map((t) => {
     if (t.doc === undefined) return t;
     try {
-      if (JSON.stringify(t.doc).length > MAX_DOC_BYTES) return { ...t, doc: undefined };
-    } catch { return { ...t, doc: undefined }; }
+      if (JSON.stringify(t.doc).length > MAX_DOC_BYTES) { droppedDocTabIds.push(t.id); return { ...t, doc: undefined }; }
+    } catch { droppedDocTabIds.push(t.id); return { ...t, doc: undefined }; }
     return t;
   });
-  return JSON.stringify({ tabs, activeId: s.activeId });
+  return { json: JSON.stringify({ tabs, activeId: s.activeId }), droppedDocTabIds };
 }
 
-export function parseTabs(raw: string | null, fallback: TabsState): TabsState {
+export function serializeTabs(s: TabsState): string {
+  return serializeTabsWithReport(s).json;
+}
+
+/** Saved tabs, or null when none/corrupt — the first-boot signal. */
+export function parseTabsOrNull(raw: string | null): TabsState | null {
   try {
     const v = JSON.parse(raw || '');
-    if (!v || !Array.isArray(v.tabs) || !v.tabs.length) return fallback;
+    if (!v || !Array.isArray(v.tabs) || !v.tabs.length) return null;
     const tabs: ChartTab[] = v.tabs
       .filter((t: any) => t && typeof t.id === 'string' && typeof t.symbol === 'string' && t.symbol)
       .slice(0, 40)
@@ -88,10 +146,14 @@ export function parseTabs(raw: string | null, fallback: TabsState): TabsState {
         layoutId: typeof t.layoutId === 'string' && t.layoutId ? t.layoutId : '1',
         ...(t.doc && typeof t.doc === 'object' ? { doc: t.doc } : {}),
       }));
-    if (!tabs.length) return fallback;
+    if (!tabs.length) return null;
     const activeId = tabs.some((t) => t.id === v.activeId) ? v.activeId : tabs[0].id;
     return { tabs, activeId };
-  } catch { return fallback; }
+  } catch { return null; }
+}
+
+export function parseTabs(raw: string | null, fallback: TabsState): TabsState {
+  return parseTabsOrNull(raw) ?? fallback;
 }
 
 // ----- layout presets (TradingView rows) ---------------------------------------
