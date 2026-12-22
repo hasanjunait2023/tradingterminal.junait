@@ -29,6 +29,23 @@ speed 0.25x-60x and a seek slider. Seeking rebuilds the footprint from the trade
 (up to 300 bars or 4 hours), the book as of that point and the heatmap of the 10 minutes before it.
 Time axes show session time. **Exit replay** goes back to the live source.
 
+## Footprint (cluster) display
+
+Footprint mode is ATAS-style clusters on canvas (no React state per tick; per-bar maths is cached
+on the bar object, so unchanged bars cost nothing per frame):
+
+- **Cluster modes** (toolbar, footprint mode): **Bid × Ask**, **Delta** (signed ask−bid per row),
+  **Volume** (row total), **Profile** (volume bars coloured by delta sign).
+- Each bar shows its **POC** (gold frame, heaviest row) and **value area** (rows holding 70% of the
+  bar's volume around the POC read brighter, VAH/VAL ticks on the left edge). Diagonal imbalances
+  (Analytics `ratio`, with a noise floor of 5% of the bar's heaviest row) tint the heavy half-cell.
+- Under each bar: **Δ and Δ%** (delta as a share of volume, with a one-sidedness bar), volume and
+  trade count, and intrabar **Δ max/min**. Hovering a cell reads out `bid x ask · Δ · POC/in VA`.
+- **Honest source label** (always in the toolbar): crypto venues are a real exchange tick tape
+  (`● Real tick · Binance Futures BTCUSDT`); spot FX/gold has no central tape, so a Rithmic futures
+  stream is labelled `⚠ Proxy flow · GC …` (basis vs the broker price moves — flow, never order
+  prices). Simulator and replay are named as such.
+
 ## Footprint analytics
 
 Order flow > **Analytics ▾** (computed by the engine, `GET /orderflow/analytics`):
