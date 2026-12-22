@@ -31,7 +31,9 @@ if ($LASTEXITCODE) { Fail 'engine tests failed (see output above)' }
 
 Step 'Desktop: packages and build'
 Set-Location "$root\desktop"
-& npm ci --no-audit --no-fund
+# Pin the registry: the lockfile's tarballs live on npmjs; a PC-wide npm mirror
+# config (e.g. npmmirror) rewrites the hosts and can 404 on a missing tarball.
+& npm ci --no-audit --no-fund --registry=https://registry.npmjs.org/
 if ($LASTEXITCODE) { Fail 'npm ci failed' }
 & npm run test --silent
 if ($LASTEXITCODE) { Fail 'desktop unit tests failed' }

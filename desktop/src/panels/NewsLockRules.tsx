@@ -1,4 +1,4 @@
-import { newsLockProblem } from './newsLockRules';
+import { newsLockProblem } from './newsLock';
 
 /** Own news lock settings inside the per-account risk rules (saved with them). Off while both windows are 0. */
 export function NewsLockRules({ r, setR }: { r: any; setR: (x: any) => void }) {

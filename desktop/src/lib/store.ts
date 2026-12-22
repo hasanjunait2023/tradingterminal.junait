@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { api, isRemote, onEvent, type EngineEvent } from './api';
 import { noticeDedupeKey, notifyTone, riskEventPairsWith, riskEventText, riskEventTone, type GuardLevel } from '../panels/manageRules';
-import type { NewsLockView } from '../panels/newsLockRules';
+import type { NewsLockView } from '../panels/newsLock';
 
 export interface AccountView {
   id: string; name: string; color: string; kind: 'live' | 'demo' | 'prop'; platform: string; broker: string;

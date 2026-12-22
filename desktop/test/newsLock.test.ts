@@ -1,7 +1,7 @@
 // Own news lock: form checks and the top-bar chip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newsLockChip, newsLockProblem, type NewsLockView } from '../src/panels/newsLockRules.ts';
+import { newsLockChip, newsLockProblem, type NewsLockView } from '../src/panels/newsLock.ts';
 import { riskEventPairsWith, riskEventText } from '../src/panels/manageRules.ts';
 
 const view = (p: Partial<NewsLockView>): NewsLockView => ({

@@ -3,7 +3,7 @@ import { api, isRemote } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { NOTIFY_LABEL, buildNotify, fmtBytes, notifyToForm, restoreConfirmed, type NotifyForm } from './manageRules';
 import { NewsLockRules } from './NewsLockRules';
-import { newsLockProblem } from './newsLockRules';
+import { newsLockProblem } from './newsLock';
 import { riskFormToLoad } from './riskForm';
 
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through

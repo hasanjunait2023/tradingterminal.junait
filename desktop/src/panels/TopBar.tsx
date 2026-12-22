@@ -4,7 +4,7 @@ import { Settings } from './Settings';
 import { AppMenu, Bell } from './AppChrome';
 import { setState, toast, useApp, type AccountView } from '../lib/store';
 import { fmtMoney, guardMeters } from './manageRules';
-import { newsLockChip } from './newsLockRules';
+import { newsLockChip } from './newsLock';
 import { Icon } from './Icon';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
