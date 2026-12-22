@@ -101,11 +101,15 @@ function NumBox({ value, onValue, label }: { value: number; onValue: (n: number)
   return <input aria-label={label} inputMode="decimal" value={text} onChange={(e) => { setText(e.target.value); onValue(parseDecimal(e.target.value) ?? 0); }} />;
 }
 
-export function OneClickStrip() {
+/** The strip trades `symbol` when given (the active grid cell's), else the store's active symbol
+ *  (single chart). Arming, the LIVE/PROP typed switch and the lot cap are per account and apply
+ *  identically either way; with no quote for that symbol the buttons stay disabled. */
+export function OneClickStrip({ symbol: symbolProp }: { symbol?: string } = {}) {
   const acc = useApp((s) => s.activeAccount);
   const account = useApp((s) => s.accounts[s.activeAccount]);
-  const symbol = useApp((s) => s.activeSymbol);
-  const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
+  const storeSymbol = useApp((s) => s.activeSymbol);
+  const symbol = symbolProp || storeSymbol;
+  const quote = useApp((s) => s.quotes[`${s.activeAccount}|${symbol}`]);
   const cfg = useOneClick(acc);
   const [busy, setBusy] = useState(false);
   if (!acc || !cfg.on) return null;
@@ -117,7 +121,8 @@ export function OneClickStrip() {
     try { await oneClickOrder(acc, symbol, side, quote, cfg, account?.kind); } catch (e: any) { toast(`One-click: ${e.message}`, 'bad'); } finally { setBusy(false); }
   };
   return (
-    <div className={`oneclick ${account?.kind || ''}`} title={blocked || `One click sends a market order: ${cfg.lots} lot, SL ${cfg.slPips || '–'} pips, TP ${cfg.tpPips || '–'} pips`}>
+    <div className={`oneclick ${account?.kind || ''}`} title={blocked || `One click sends a market order on ${symbol}: ${cfg.lots} lot, SL ${cfg.slPips || '–'} pips, TP ${cfg.tpPips || '–'} pips`}>
+      <span className="oc-sym" aria-label={`One-click symbol ${symbol}`}>{symbol}</span>
       <button className="oc-sell" disabled={!quote || busy || !!blocked} onClick={() => go('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
       <NumBox key={acc} label="lots" value={cfg.lots} onValue={(n) => setOneClick(acc, { lots: n })} />
       <button className="oc-buy" disabled={!quote || busy || !!blocked} onClick={() => go('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
