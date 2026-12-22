@@ -53,7 +53,7 @@ def source_key(cfg: Any) -> str:
 class DataSettings(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     ticks_days: int = Field(30, ge=1, le=3650, description="ticks older than this are deleted")
-    m1_days: int = Field(730, ge=0, le=36500, description="one-minute bars older than this are deleted; 0 keeps them for ever (explicit choice)")
+    m1_days: int = Field(0, ge=0, le=36500, description="0 keeps one-minute bars for ever; a finite retention deletes history, so it is only ever Junait's explicit setting, never a default")
     use_for_backtests: bool = True
     record_live_quotes: bool = True
 

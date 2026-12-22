@@ -2,8 +2,11 @@
 
 Thresholds: warn below 5 GiB free, critical below 2 GiB. Critical blocks only bulk writers
 (order-flow recording, history backfill downloads, live-quote recording) — orders, journal and
-risk paths are never blocked by this guard. The recorder's total cap is also tied to free space:
-min(configured cap, 25% of free), so a 10 GB cap can never promise more than the disk has.
+risk paths are never blocked by this guard. Free space also limits the allowance for NEW
+recording only (see new_recording_allowance): it must never shrink the cap prune() enforces,
+or a healthy-but-small disk would retroactively delete existing recordings Junait never chose
+to delete. Deleting his data is his explicit choice (configured cap / retention), never a
+silent side effect of free space.
 """
 from __future__ import annotations
 
@@ -56,10 +59,15 @@ def recording_allowed(free: int) -> bool:
     return free < 0 or free >= BLOCK_BYTES
 
 
-def effective_total_cap(configured: int, free: int) -> int:
+def new_recording_allowance(configured_total: int, existing_bytes: int, free: int) -> int:
+    """Bytes a NEW recording session may still write. Bounded by the headroom under Junait's
+    configured total cap and by 25% of free space, so new recording can never promise more
+    than the disk has. Existing recordings are untouched whatever this returns: a small
+    allowance only shrinks or refuses the new session, it deletes nothing."""
+    headroom = max(0, configured_total - max(0, existing_bytes))
     if free < 0:
-        return configured
-    return min(configured, free // 4)
+        return headroom
+    return min(headroom, free // 4)
 
 
 def gib(n: int) -> str:
