@@ -8,6 +8,7 @@ import { newsLockChip } from './newsLock';
 import { Icon } from './Icon';
 import { copierChip } from './copierRules';
 import { SignalsStrip } from './SignalsStrip';
+import { AccountsMenu } from './AccountsStrip';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -108,6 +109,7 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
           <option key={x.id} value={x.id}>{x.name} · {x.kind}{x.status !== 'connected' ? ' (offline)' : ''}</option>
         ))}
       </select>
+      <AccountsMenu />
       {a && a.equity != null && (
         <>
           <div className="kv"><span>Equity</span><b>{a.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {a.currency}</b></div>
