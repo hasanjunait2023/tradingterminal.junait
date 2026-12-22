@@ -190,15 +190,19 @@ const RISK_TEXT: Record<string, string> = {
   warn: 'warning, close to the limit', guard_flatten: 'guard closed every position and locked the account',
   close_all: 'all positions closed', guard_retry: 'guard is retrying to close what is still open',
   guard_gave_up: 'guard could not close everything; check the broker now', lock: 'account locked', blocked: 'order blocked', alert: 'alert',
+  news_warn: 'positions open into the news', news_flatten: 'closing positions before the news', news_flatten_retry: 'retrying the pre-news close',
+  news_flatten_gave_up: 'pre-news close did not finish; close by hand', close_symbols: 'positions closed / orders cancelled',
+  calendar_unavailable: 'news calendar unavailable, news lock not active',
 };
 export function riskEventText(rule: string, action: string): string {
   return `${rule}: ${RISK_TEXT[action] ?? action}`;
 }
 export function riskEventTone(action: string): 'info' | 'good' | 'bad' {
-  return ['blocked', 'lock', 'close_all', 'guard_flatten', 'guard_gave_up', 'warn'].includes(action) ? 'bad' : 'info';
+  return ['blocked', 'lock', 'close_all', 'guard_flatten', 'guard_gave_up', 'warn', 'news_flatten', 'news_flatten_gave_up', 'calendar_unavailable'].includes(action) ? 'bad' : 'info';
 }
 /** The notify kind that repeats a risk event with more detail (the app then shows only the notify). */
 export function riskEventPairsWith(action: string): string | null {
+  if (['news_warn', 'news_flatten', 'news_flatten_gave_up', 'calendar_unavailable'].includes(action)) return 'news';
   return action === 'warn' ? 'drawdown' : action === 'guard_flatten' || action === 'guard_gave_up' ? 'guard' : action === 'lock' ? 'lock' : null;
 }
 export function notifyTone(severity: string | undefined): 'info' | 'good' | 'bad' {
@@ -206,7 +210,7 @@ export function notifyTone(severity: string | undefined): 'info' | 'good' | 'bad
 }
 export const NOTIFY_LABEL: Record<string, string> = {
   margin: 'Margin level', drawdown: 'Drawdown warning', lock: 'Account locked', disconnect: 'Broker connection',
-  no_sl: 'Position without stop loss', guard: 'Equity guard', manage: 'Trade management and OCO',
+  no_sl: 'Position without stop loss', guard: 'Equity guard', manage: 'Trade management and OCO', news: 'News lock and pre-news close',
 };
 /** Same condition reported by two channels within seconds shows once. */
 export function noticeDedupeKey(account: string, text: string): string {

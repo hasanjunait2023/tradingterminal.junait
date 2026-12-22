@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, isRemote } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { NOTIFY_LABEL, buildNotify, fmtBytes, notifyToForm, restoreConfirmed, type NotifyForm } from './manageRules';
+import { NewsLockRules } from './NewsLockRules';
+import { newsLockProblem } from './newsLockRules';
 
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
 // the engine (/secrets is write-only); they are never stored in settings.json or shown again.
@@ -126,6 +128,8 @@ function RiskRules({ accounts }: { accounts: any[] }) {
     <label>{label}<input type="number" step={step} min={0} value={r[k] ?? 0} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} />{hint ? <small className="muted">{hint}</small> : null}</label>
   );
   const save = async () => {
+    const nl = newsLockProblem(r);
+    if (nl) { toast(nl, 'bad'); return; }
     try { await api(`/settings/accounts/${encodeURIComponent(id)}/risk`, { method: 'PUT', json: r }); toast('Risk rules saved and active now', 'good'); }
     catch (e: any) { toast(e.message, 'bad'); }
   };
@@ -143,6 +147,7 @@ function RiskRules({ accounts }: { accounts: any[] }) {
         {num('symbol_cooldown_minutes', 'Same-symbol cooldown after a loss, min', 5, '0 = off')}
       </div>
       <ExposureCaps key={id} r={r} setR={setR} />
+      <NewsLockRules r={r} setR={setR} />
       <div className="modal-actions"><button className="primary" onClick={save}>Save risk rules</button></div>
     </>
   );

@@ -23,12 +23,12 @@ protection, broker connections, the AI assistant, operations and the journal. Th
 | Platform features | 34 | 28 | 3 | 0 | 3 |
 | Reference terminals (Pravex, Exness Web Terminal, Junait's TradingView chart) | 28 | 28 | 0 | 0 | 0 |
 | Open-source survey ideas | 18 | 18 | 0 | 0 | 0 |
-| Trade management and account protection | 19 | 18 | 0 | 1 | 0 |
+| Trade management and account protection | 19 | 19 | 0 | 0 | 0 |
 | Brokers | 3 | 2 | 1 | 0 | 0 |
-| AI assistant | 25 | 23 | 0 | 2 | 0 |
-| Operations and reliability | 10 | 6 | 3 | 1 | 0 |
+| AI assistant | 25 | 25 | 0 | 0 | 0 |
+| Operations and reliability | 10 | 7 | 3 | 0 | 0 |
 | Journal | 5 | 5 | 0 | 0 | 0 |
-| **Total** | 404 | 381 | 13 | 4 | 6 |
+| **Total** | 404 | 385 | 13 | 0 | 6 |
 
 TradingView parity alone (first five areas): 296 items, 281 ✅, 9 🟡, 6 ❌.
 
@@ -437,7 +437,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Trade copier (master to followers) | ✅ present | `copier.py`: off by default, via Engine.place and each follower's risk rules, idempotent ids, restart-safe links, proportional partials, tighten-only stops unless the master widened; /copier (PC-only config) |
 | Armed hotkeys and click-to-place orders on the chart | ✅ present | `TradeHotkeys.tsx` + `hotkeyRules.ts`: buy, sell, flatten, BE, cancel pendings, reverse; unbound until set, armed per account per window (session only), LIVE/PROP typed word; `ClickPlace.tsx`: limit/stop at the clicked price (⊕ Place order or Alt+click) with the engine's risk preview and a confirm. Dragging a pending line to change its entry is not offered (the adapters modify SL/TP only) |
 | Orders with an unknown result resolved by hand | ✅ present | `order_resolve.py`: `GET /orders/unknown`, `POST /orders/{account}/{cid}/resolve` (PC only; "not executed" refused while the engine sees the order's tag); `UnknownOrders.tsx` banner |
-| News lock and pre-news flatten for own accounts | 🔧 to build | gap list P1 #9 (prop accounts already have the news lock) |
+| News lock and pre-news flatten for own accounts | ✅ present | `news_lock.py` + `RiskProfile.news_lock_*` (off by default): no new orders on a symbol whose own currencies (broker suffixes like EURUSDm ignored) or every symbol have high (or medium+high) news in [event − before, event + after); tightening modifies and closes always work; one alert per event; optional flatten N min before the release (cancels pendings, closes positions with idempotency keys, risk event + notification, recorded per event in the risk state so a restart never repeats it, bounded retries). Calendar down: fails open with a warning in the risk check, account view and top bar, once-a-day notice. Ceiling: off/shorter/narrower counts as looser |
 
 ## Brokers (2026-12-21 night)
 
@@ -474,8 +474,8 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Per-figure source marks and a hash-chained audit log | ✅ present | `ai/audit.py`: `prev_hash`/`row_hash`, head in kv, `GET /ai/audit/verify` and a Verify button |
 | Proposal-to-trade linkage and shadow tracking of rejected proposals | ✅ present | `ai/outcomes.py`: accepted proposals linked to the journal trade, rejected/expired ones scored from bars; hit rate and filter edge by model |
 | Bangla, Banglish and English search | ✅ present | `ai/translit.py` glossary and suffix stemming, FTS5 trigram index |
-| Per-route models and a sqlite-vec vector index | 🔧 to build | AI_RESEARCH build list #9 and #16 |
-| AI journal tool reads the weekly reviews | 🔧 to build | `query_journal` does not read `weekly_reviews` yet |
+| Per-route models and a sqlite-vec vector index | ✅ present | `ai/model_routes.py`: chat, deep analysis, news reader, compaction, morning brief and evals each pick a provider and optionally another model of it (with its own prices), "same as chat" by default (news: the free rule parser); a provider that is missing or has no key falls back to the chat model (news reader: the rule parser) with a note in the answer's cost line; spend and an optional daily cap per route; AI settings > Instructions > Model routing (PC only). `ai/knowledge.py`: optional `sqlite-vec` vec0 index (cosine) for knowledge embeddings, same hits and order as the scan (exact re-scoring), rebuilt on a model/dimension change, rows deleted with their document; falls back to the scan when the extension can't load, with the reason shown in AI settings > Knowledge |
+| AI journal tool reads the weekly reviews | ✅ present | `query_journal` mode `weeks` (the list) and `weekly_review` (one ISO week, PC time zone): numbers as fields, notes in a DATA block, his typed tags neutralised; read only; eval cases `off-weekly-review` and `live-weekly-review`; journal-review skill v2 |
 
 ## Operations and reliability (2026-12-21 night)
 
@@ -490,7 +490,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | CI on Windows and Linux | 🟡 partial | `.github/workflows/ci.yml` written; not run on GitHub yet; branch protection is his setting |
 | Update script with backup and rollback | 🟡 partial | `scripts/update.ps1`, `update.sh`, `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows |
 | Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs`; to run on his GPU; 8-hour soak, startup and tick-to-paint open |
-| BitLocker check in doctor | 🔧 to build | gap list P1 #17 |
+| BitLocker check in doctor | ✅ present | `doctor.bitlocker_check`: read-only `Get-BitLockerVolume` JSON, `manage-bde -status` fallback, on the data folder's drive; WARN only when Windows says it is not encrypted (or protection is suspended), INFO when it can't tell (no admin, localized output, tools missing), SKIP off Windows; not yet run on his PC |
 
 ## Journal (2026-12-22)
 
@@ -510,7 +510,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 - ❌ Paid or closed data (analyst forecasts, dividends, ETF flows, invite-only scripts, TradingView social).
 - ✅ Survey ideas: all built (the look-ahead checker and prop cost ledger landed 2026-12-22).
 - 🟡 Exness Trader API, CI, update script (.ps1) and chart bench: built, not yet run against the real API, on GitHub or on his PC.
-- 🔧 Trade side: news lock and pre-news flatten for own accounts. Dragging a pending order's line is not offered (adapters cannot change the entry price).
-- 🔧 AI: per-route models, sqlite-vec, `query_journal` reading the weekly reviews.
-- 🔧 Operations: BitLocker check in doctor, 8-hour soak.
+- ✅ Trade side: news lock and pre-news flatten for own accounts (2026-12-22). Dragging a pending order's line is not offered (adapters cannot change the entry price).
+- ✅ AI: per-route models, sqlite-vec index, `query_journal` reading the weekly reviews (2026-12-22).
+- 🟡 Operations: BitLocker check in doctor built (2026-12-22, to run on his PC); 8-hour soak open.
 - Order flow (recorder, backfill, replay, analytics, Bybit/OKX) is built but not yet checked against the live feeds (blocked in the build sandbox).

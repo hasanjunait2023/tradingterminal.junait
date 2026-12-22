@@ -77,8 +77,12 @@ def estimate(store: Any, ai_cfg: AIConfig, pcfg: AIProviderConfig, question: str
 class DeepAnalysis:
     def __init__(self, engine: Any, ai_cfg: AIConfig, pcfg: AIProviderConfig, account_id: str = "",
                  chart: Optional[dict[str, Any]] = None, provider: Optional[Provider] = None,
-                 provider_factory: Optional[Callable[[AIProviderConfig], Provider]] = None, dry_run: bool = False):
+                 provider_factory: Optional[Callable[[AIProviderConfig], Provider]] = None, dry_run: bool = False,
+                 route_note: str = ""):
+        """pcfg: the deep route's model (model_routes.resolve(..., "deep")). route_note: why the route's own provider
+        was not used; shown once in the usage event."""
         self.engine, self.ai_cfg, self.pcfg = engine, ai_cfg, pcfg
+        self.route_note = route_note
         self.account_id, self.chart = account_id, dict(chart or {})
         self.provider, self.factory, self.dry_run = provider, provider_factory, dry_run
         self.session_id = ""
@@ -86,14 +90,16 @@ class DeepAnalysis:
     def _agent(self, role: str, tools: frozenset[str], rounds: int) -> Agent:
         a = Agent(self.engine, self.ai_cfg, self.pcfg, provider=self.provider, account_id=self.account_id,
                   chart=dict(self.chart), max_rounds=rounds, session_prefix="deep", provider_factory=self.factory,
-                  allowed_tools=tools, role_prompt=role, dry_run=self.dry_run)
+                  allowed_tools=tools, role_prompt=role, dry_run=self.dry_run, route="deep",
+                  route_note=self.route_note)
+        self.route_note = ""  # once
         if self.provider is None:
             self.provider = a.provider  # one provider object for all passes
         return a
 
     async def run(self, question: str) -> AsyncIterator[dict[str, Any]]:
-        total = {"type": "usage", "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "model_calls": 0, "providers": [],
-                 "priced": False, "deep": True}
+        total: dict[str, Any] = {"type": "usage", "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "model_calls": 0,
+                                 "providers": [], "priced": False, "deep": True, "route": "deep", "routes": {}}
         reports: list[str] = []
         sources: list[Any] = []
 
@@ -104,6 +110,15 @@ class DeepAnalysis:
             for p in u.get("providers", []):
                 if p not in total["providers"]:
                     total["providers"].append(p)
+            for rname, rv in (u.get("routes") or {}).items():
+                cur = total["routes"].setdefault(rname, {"cost_usd": 0.0, "model_calls": 0, "tokens_in": 0, "tokens_out": 0})
+                for k in ("cost_usd", "model_calls", "tokens_in", "tokens_out"):
+                    cur[k] += rv.get(k, 0) or 0
+                cur["provider"], cur["model"] = rv.get("provider"), rv.get("model")
+            for n in u.get("route_notes") or []:
+                total.setdefault("route_notes", [])
+                if n not in total["route_notes"]:
+                    total["route_notes"].append(n)
             for k in ("day_spend_usd", "month_spend_usd", "provider", "model"):
                 if k in u:
                     total[k] = u[k]
@@ -139,5 +154,7 @@ class DeepAnalysis:
             else:
                 yield {**ev, "stage": "judge"} if t in ("tool", "tool_result") else ev
         total["cost_usd"] = round(total["cost_usd"], 6)
+        for rv in total["routes"].values():
+            rv["cost_usd"] = round(rv["cost_usd"], 6)
         yield total
         yield {"type": "done", "session_id": judge.session_id}

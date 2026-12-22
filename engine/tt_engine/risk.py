@@ -10,6 +10,8 @@ Rules (defaults are Junait's: 1% per trade, 5% daily loss, 20% max drawdown):
 - Total open risk (open positions + pending orders + this one) <= max_open_risk_pct.
 - Prop firm rules (daily / max loss, static or trailing) at buffer_fraction of the firm limit.
 - News lock window for prop accounts that ban trading around events.
+- Own news lock (RiskProfile.news_lock_*, tt_engine/news_lock.py): no new orders on a symbol whose currency has
+  qualifying news within the window; fails open with a warning when the calendar is unavailable.
 The engine is pure: it reads state and returns a decision; it never sends anything.
 """
 from __future__ import annotations
@@ -65,12 +67,18 @@ class RiskState(BaseModel):
     guard_tries: dict[str, int] = Field(default_factory=dict)
     guard_last_try_ms: dict[str, int] = Field(default_factory=dict)
     guard_warned: dict[str, int] = Field(default_factory=dict)
+    # own news lock (news_lock.plan), keyed by event: alert sent, pre-news flatten attempts and the last one
+    news_warned: dict[str, int] = Field(default_factory=dict)
+    news_tries: dict[str, int] = Field(default_factory=dict)
+    news_last_try_ms: dict[str, int] = Field(default_factory=dict)
 
 
 class NewsEvent(BaseModel):
     time_ms: int
     title: str
     symbols: list[str] = Field(default_factory=list)  # canonical symbols affected
+    currency: str = ""  # the calendar's currency (USD, EUR, ...; ALL = every symbol); empty on older events
+    impact: str = "high"  # high | medium | low
 
 
 class MarketContext(BaseModel):
@@ -191,6 +199,7 @@ def check_order(
     now_ms: int,
     news: Optional[list[NewsEvent]] = None,
     trade_counts: Any = None,  # exposure.TradeCounts for new entries (None: per-day caps not checked, e.g. a modify)
+    news_exempt: bool = False,  # a modify that does not add risk: news locks (own and prop) don't apply
 ) -> RiskDecision:
     rp = account.risk
     inst = ctx.instrument
@@ -342,12 +351,21 @@ def check_order(
                     f"{pr.firm or 'prop'} max loss rule: worst case equity would fall below the buffered floor {buffered_floor:.2f}"
                 )
             limits["prop_max_room"] = max(0.0, equity - existing_risk - buffered_floor)
-        if pr.news_lock_minutes and news:
+        if pr.news_lock_minutes and news is None and not news_exempt:
+            warnings.append(f"news calendar unavailable, {pr.firm or 'prop'} news lock not active: check the firm's news rule yourself")
+        if pr.news_lock_minutes and news and not news_exempt:
+            from . import news_lock  # local import: news_lock imports nothing from here
             window = pr.news_lock_minutes * 60_000
             for ev in news:
-                if abs(ev.time_ms - now_ms) <= window and (not ev.symbols or inst.canonical in ev.symbols):
+                if (abs(ev.time_ms - now_ms) <= window and str(ev.impact).lower() == "high"
+                        and news_lock.affects(ev, [inst.canonical, inst.broker_symbol, req.symbol])):
                     reasons.append(f"news lock: '{ev.title}' is within {pr.news_lock_minutes} minutes")
                     break
+
+    # own news lock: no new orders on a symbol inside its news window (None news = calendar unavailable: warning)
+    if not news_exempt:
+        from . import news_lock
+        news_lock.apply_check(rp, news, [inst.canonical, inst.broker_symbol, req.symbol], now_ms, reasons, warnings)
 
     # exposure guard: per-currency / asset-class / correlated-group caps, trades per day, prop max lots
     from . import exposure  # local import: exposure imports models only, never this module

@@ -107,3 +107,5 @@ must be running); step 16 (V-UPDATE, 🛑 his yes, clean checkout, nothing open)
 - Every fix gets a test. Keep the engine read-only where it says so (order flow, verify, doctor).
 - UI changes must stay smooth: no React state per tick; canvas/raf redraws only when data changed.
 - Commit on a branch (`pc-fixes`) unless Junait says to push to main.
+
+- Never switch on the news lock's pre-news flatten, change per-route AI models or caps, or start a live (paid) eval run without Junait's yes.

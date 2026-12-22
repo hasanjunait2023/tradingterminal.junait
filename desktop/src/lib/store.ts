@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { api, isRemote, onEvent, type EngineEvent } from './api';
 import { noticeDedupeKey, notifyTone, riskEventPairsWith, riskEventText, riskEventTone, type GuardLevel } from '../panels/manageRules';
+import type { NewsLockView } from '../panels/newsLockRules';
 
 export interface AccountView {
   id: string; name: string; color: string; kind: 'live' | 'demo' | 'prop'; platform: string; broker: string;
@@ -13,6 +14,8 @@ export interface AccountView {
   loss_streak?: number; paused_until_ms?: number; cooldowns?: Record<string, number>;
   /** live equity guard: own daily / max drawdown and the prop firm's limits */
   guard?: GuardLevel[]; clock_ok?: boolean | null; day_start_provisional?: boolean; managed?: number;
+  /** own news lock: on/off, calendar loaded, events locking now and next (tt_engine/news_lock.py) */
+  news_lock?: NewsLockView;
   prop?: { firm?: string; [k: string]: any } | null;
   risk: { risk_per_trade_pct: number; daily_loss_pct: number; max_dd_pct: number; max_open_risk_pct: number; require_sl: boolean;
     max_losses_in_row?: number; pause_minutes?: number; symbol_cooldown_minutes?: number; [k: string]: any };

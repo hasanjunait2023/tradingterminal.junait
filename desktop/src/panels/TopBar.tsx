@@ -4,6 +4,7 @@ import { Settings } from './Settings';
 import { AppMenu, Bell } from './AppChrome';
 import { setState, toast, useApp, type AccountView } from '../lib/store';
 import { fmtMoney, guardMeters } from './manageRules';
+import { newsLockChip } from './newsLockRules';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -20,10 +21,13 @@ function Meter({ used, limit, label }: { used: number; limit: number; label: str
 /** Live equity guard: room left before each own / prop limit acts, coloured at the warning and the buffer. */
 function GuardBar({ a }: { a: AccountView }) {
   const meters = guardMeters(a.guard, a.currency);
+  const nl = newsLockChip(a.news_lock);
+  const newsChip = nl && <span className={`chip ${nl.tone}`} title={nl.title}>{nl.text}</span>;
   if (!meters.length) return (
     <>
       <Meter label="Daily" used={a.daily_loss_used_pct ?? 0} limit={a.daily_loss_limit_pct ?? 5} />
       <Meter label="Max DD" used={a.drawdown_pct ?? 0} limit={a.max_dd_pct ?? 20} />
+      {newsChip}
     </>
   );
   return (
@@ -42,6 +46,7 @@ function GuardBar({ a }: { a: AccountView }) {
       ))}
       {a.day_start_provisional && <span className="chip warn" title="The engine started during the trading day before the broker clock was confirmed (market closed or no fresh tick yet). Today's loss reference may still change once it is.">Day start provisional</span>}
       {a.clock_ok === false && !a.day_start_provisional && <span className="chip warn" title="No fresh tick confirms the broker clock yet, so the trading-day window can't be trusted. Usually the market is closed.">Clock not confirmed</span>}
+      {newsChip}
     </div>
   );
 }

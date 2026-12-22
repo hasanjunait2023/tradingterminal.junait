@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
 import { toast } from '../lib/store';
+import { ROUTE_HELP, ROUTE_IDS, SAME_AS_CHAT, resolvedLine, routeErrors, routesDirty, routesFormFrom, routesPayload, spendLine,
+  type RouteId, type RoutesForm } from './aiRoutes.ts';
 import './ai.css';
 
 // AI settings: everything the assistant knows and keeps is visible and editable here: the knowledge base,
@@ -19,6 +21,13 @@ const fmtTime = (ms?: number | null) => (ms ? new Date(ms).toLocaleString(undefi
 const pct = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(0)}%`);
 const num = (x?: number | null, d = 3) => (x == null ? '—' : x.toFixed(d));
 const err = (e: any) => toast(e?.message || String(e), 'bad');
+/** The knowledge base's vector index: sqlite-vec when it loads, else a scan of every vector (same results, slower). */
+const vecLabel = (v: any) => (!v ? '' : v.engine === 'sqlite-vec' ? ', sqlite-vec index' : ', vector scan');
+function vecStatus(v: any): string {
+  if (!v) return '';
+  if (v.engine === 'sqlite-vec') return `Vector index: sqlite-vec ${v.version}${v.rows ? ` · ${v.rows.toLocaleString()} vectors${v.dim ? ` × ${v.dim}` : ''}` : ''}.`;
+  return `Vector index: scanning every vector (same results, slower on a large knowledge base)${v.reason ? `: ${v.reason}` : ''}.`;
+}
 
 /** Two-step delete: the first click arms it, the second (within 4 s) confirms. No browser dialog. */
 function ConfirmButton({ label, onConfirm, disabled, small }: { label: string; onConfirm: () => void; disabled?: boolean; small?: boolean }) {
@@ -191,7 +200,7 @@ function KnowledgeTab() {
           {!list.length && <li className="muted ais-empty">{hits ? 'Nothing found.' : 'No documents yet.'}</li>}
         </ul>
         <div className="ais-foot muted">
-          Search: {info?.fts ? 'SQLite FTS5 (BM25)' : 'keyword scan (FTS5 not available)'}{emb.enabled ? ` + semantic (${emb.model})` : ''}
+          Search: {info?.fts ? 'SQLite FTS5 (BM25)' : 'keyword scan (FTS5 not available)'}{emb.enabled ? ` + semantic (${emb.model}${vecLabel(info?.embeddings?.vector_index)})` : ''}
           {' · '}<button type="button" className="ais-link" aria-expanded={showEmb} onClick={() => setShowEmb(!showEmb)}>Semantic search…</button>
         </div>
         {showEmb && (
@@ -202,6 +211,7 @@ function KnowledgeTab() {
             <label className="ais-inline"><input type="checkbox" checked={!!emb.remote} onChange={(e) => setEmb({ ...emb, remote: e.target.checked })} /> Use a remote embeddings server (not on this PC)</label>
             {emb.remote && <div className="warn ais-note" role="alert">! Every knowledge document and note (and each search) is sent as text to {emb.base_url || 'that server'}: it leaves this PC. Use only a server you run and trust, over https or a private network.</div>}
             <div className="muted ais-note">Free and local: <code>ollama pull nomic-embed-text</code>. Without it, search still works (BM25).</div>
+            <div className="muted ais-note" aria-label="Vector index">{vecStatus(info?.embeddings?.vector_index)}</div>
             <div className="ais-actions"><button type="button" className="primary" onClick={saveEmb}>Save</button></div>
           </div>
         )}
@@ -579,14 +589,16 @@ function InstructionsTab({ providers }: { providers: any[] }) {
   );
 }
 
-/** Fallback chain, local-model fallback and the daily budget cap, with today's and this month's spend. */
+/** Fallback chain, local-model fallback and the daily budget cap, with today's and this month's spend, and the
+ * per-route models (which provider and model each kind of work uses, its spend and an optional daily cap). */
 function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefault?: string }) {
   const [r, setR] = useState<any>(null);
-  const [form, setForm] = useState({ fallback: [] as string[], auto_ollama: true, daily_budget_usd: '0', context_budget_tokens: '24000', news_reader: '' });
+  const [form, setForm] = useState({ fallback: [] as string[], auto_ollama: true, daily_budget_usd: '0', context_budget_tokens: '24000' });
+  const [routes, setRoutes] = useState<RoutesForm>(routesFormFrom({}));
   const [add, setAdd] = useState('');
   const toForm = (x: any) => ({ fallback: x.fallback, auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0),
-    context_budget_tokens: String(x.context_budget_tokens || 24000), news_reader: x.news_reader || '' });
-  const load = () => api('/ai/routing').then((x) => { setR(x); setForm(toForm(x)); }).catch(err);
+    context_budget_tokens: String(x.context_budget_tokens || 24000) });
+  const load = () => api('/ai/routing').then((x) => { setR(x); setForm(toForm(x)); setRoutes(routesFormFrom(x.routes)); }).catch(err);
   useEffect(() => { load(); }, [savedDefault]);
   if (!r) return <div className="ais-box"><h4>Model routing and budget</h4><div className="muted">Loading…</div></div>;
   const label = (id: string) => providers.find((p) => p.id === id)?.label || r.providers.find((p: any) => p.id === id)?.label || id;
@@ -601,16 +613,20 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
   const budgetOk = Number.isFinite(budget) && budget >= 0 && budget <= 1000;
   const ctx = Number(form.context_budget_tokens);
   const ctxOk = Number.isInteger(ctx) && ctx >= 4000 && ctx <= 400000;
+  const rErrs = routeErrors(routes);
+  const routesOk = Object.keys(rErrs).length === 0;
   const dirty = JSON.stringify(form.fallback) !== JSON.stringify(r.fallback) || form.auto_ollama !== r.auto_ollama || budget !== r.daily_budget_usd
-    || ctx !== r.context_budget_tokens || form.news_reader !== (r.news_reader || '');
+    || ctx !== r.context_budget_tokens || routesDirty(routes, r.routes);
   async function save() {
     try {
       const x = await api('/ai/routing', { method: 'PUT', json: { fallback: form.fallback, auto_ollama: form.auto_ollama, daily_budget_usd: budget,
-        context_budget_tokens: ctx, news_reader: form.news_reader } });
-      setR(x); setForm(toForm(x));
+        context_budget_tokens: ctx, routes: routesPayload(routes) } });
+      setR(x); setForm(toForm(x)); setRoutes(routesFormFrom(x.routes));
       toast('Routing and budget saved', 'good');
     } catch (e) { err(e); }
   }
+  const setRoute = (id: RouteId, patch: Partial<RoutesForm[RouteId]>) => setRoutes({ ...routes, [id]: { ...routes[id], ...patch } });
+  const provOf = (id: string) => r.providers.find((p: any) => p.id === id);
   const sp = r.spend;
   return (
     <section className="ais-box" aria-label="Model routing and budget">
@@ -653,15 +669,47 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
             title="Older turns of a long chat are summarised (exact tool values kept) so it stays fast and cheap"
             onChange={(e) => setForm({ ...form, context_budget_tokens: e.target.value })} />
         </label>
-        <label>News reader
-          <select aria-label="News reader" value={form.news_reader} onChange={(e) => setForm({ ...form, news_reader: e.target.value })}
-            title="Headlines are read by a separate call with no tools; the chat model gets only checked fields (currency, event, direction, impact)">
-            <option value="">Rules (no model, free)</option>
-            {r.providers.map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.free ? ' (free)' : ''}</option>)}
-          </select>
-        </label>
         <span className="ais-grow" />
-        <button type="button" className="primary ais-end" disabled={!dirty || !budgetOk || !ctxOk} onClick={save}>Save routing</button>
+      </div>
+      <h4>Model per kind of work</h4>
+      <div className="muted ais-note">Each kind of work can use its own provider and model (for example a cheap or local model for summaries and news, a strong one for deep analysis). A model name other than the provider's own uses the same API, URL and key; give its prices so the budget counts it right. A route whose provider can't be used (missing, or no key saved) falls back to the chat model, and the answer's cost line says so.</div>
+      <table className="ais-table ais-routes" aria-label="Model per kind of work"><thead><tr><th>Work</th><th>Provider</th><th>Model (optional)</th><th>Price in / out per 1M, USD</th><th>Daily cap, USD</th></tr></thead><tbody>
+        {ROUTE_IDS.map((id) => {
+          const f = routes[id];
+          const p = f.provider_id && f.provider_id !== SAME_AS_CHAT ? provOf(f.provider_id) : null;
+          const label = r.route_names?.find((x: any) => x.id === id)?.label || id;
+          const res = r.resolved?.[id];
+          return (
+            <tr key={id}>
+              <td><b>{label}</b><div className="muted ais-note">{ROUTE_HELP[id]}</div>
+                <div className={`ais-note ${res?.note ? 'warn' : 'muted'}`} aria-label={`${label}: what answers now`}>{resolvedLine(res)}</div>
+                <div className="muted ais-note" aria-label={`${label}: spend`}>{spendLine(r.route_spend?.[id])}</div></td>
+              <td>
+                <select aria-label={`${label} provider`} value={f.provider_id} onChange={(e) => setRoute(id, { provider_id: e.target.value, ...(e.target.value === '' || e.target.value === SAME_AS_CHAT ? { model: '' } : {}) })}>
+                  {id === 'news' ? <><option value="">Rules (no model, free)</option><option value={SAME_AS_CHAT}>Same as chat</option></>
+                    : <option value="">{id === 'chat' ? 'Default provider (Instructions / settings.json)' : 'Same as chat'}</option>}
+                  {r.providers.map((x: any) => <option key={x.id} value={x.id}>{x.label}{x.model ? ` · ${x.model}` : ''}{x.free ? ' (free)' : ''}{x.problem ? ' (not usable)' : ''}</option>)}
+                </select>
+                {p?.problem && <div className="warn ais-note">{p.problem}</div>}
+              </td>
+              <td><input aria-label={`${label} model`} value={f.model} disabled={!p || p.kind === 'cli'} placeholder={p ? (p.model || '') : ''}
+                aria-invalid={!!rErrs[id]} onChange={(e) => setRoute(id, { model: e.target.value })} />
+                {rErrs[id] && <div className="bad ais-note" role="alert">{rErrs[id]}</div>}</td>
+              <td><span className="ais-row">
+                <input aria-label={`${label} input price`} type="number" min={0} max={1000} step={0.01} value={f.price_in} disabled={!f.model.trim()}
+                  placeholder={p ? String(p.price_in_per_mtok ?? 0) : ''} onChange={(e) => setRoute(id, { price_in: e.target.value })} />
+                <input aria-label={`${label} output price`} type="number" min={0} max={1000} step={0.01} value={f.price_out} disabled={!f.model.trim()}
+                  placeholder={p ? String(p.price_out_per_mtok ?? 0) : ''} onChange={(e) => setRoute(id, { price_out: e.target.value })} />
+              </span></td>
+              <td><input aria-label={`${label} daily cap`} type="number" min={0} max={1000} step={0.5} value={f.daily_budget}
+                title="0 = no cap for this kind of work (the overall daily and monthly caps still apply)" onChange={(e) => setRoute(id, { daily_budget: e.target.value })} /></td>
+            </tr>
+          );
+        })}
+      </tbody></table>
+      <div className="ais-row">
+        <span className="muted ais-note ais-grow">Routing is a PC-only setting: it can't be changed through remote access.</span>
+        <button type="button" className="primary ais-end" disabled={!dirty || !budgetOk || !ctxOk || !routesOk} onClick={save}>Save routing</button>
       </div>
       <div className="muted ais-note" aria-label="AI spend">
         Today ${sp.today_usd.toFixed(3)}{sp.daily_budget_usd ? ` of $${sp.daily_budget_usd}` : ''} · this month ${sp.month_usd.toFixed(2)}
@@ -805,6 +853,7 @@ function EvalsTab({ providers }: { providers: any[] }) {
         <label>Provider
           <select value={pid} onChange={(e) => { setPid(e.target.value); setRun(null); }} aria-label="Eval provider">
             <option value="offline">Offline (scripted model, tests the guards)</option>
+            <option value="@route">Evals route (Instructions &gt; Model routing)</option>
             {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}{p.key_ref && p.has_key === false ? ' (no key)' : ''}</option>)}
           </select>
         </label>

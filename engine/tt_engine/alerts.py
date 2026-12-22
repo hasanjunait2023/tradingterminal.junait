@@ -222,7 +222,7 @@ class AlertService:
 # ----- account notifications (away from the desk) -------------------------------------------------------
 NOTIFY_KEY = "notify.settings"
 NOTIFY_SENT_KEY = "notify.sent"
-NOTIFY_KINDS = ("margin", "drawdown", "lock", "disconnect", "no_sl", "guard", "manage")
+NOTIFY_KINDS = ("margin", "drawdown", "lock", "disconnect", "no_sl", "guard", "manage", "news")
 
 
 class NotifySettings(BaseModel):

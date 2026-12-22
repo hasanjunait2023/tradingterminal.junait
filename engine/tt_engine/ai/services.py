@@ -73,15 +73,24 @@ def get_routing(store: Store) -> dict[str, Any]:
         ctx = int(v.get("context_budget_tokens") or CONTEXT_DEFAULT)
     except (TypeError, ValueError):
         ctx = CONTEXT_DEFAULT
-    reader = v.get("news_reader") if isinstance(v.get("news_reader"), str) else ""
+    from .model_routes import clean_routes
+
+    legacy_reader = v.get("news_reader") if isinstance(v.get("news_reader"), str) else ""
+    routes = clean_routes(v.get("routes"), legacy_reader)
+    reader = routes["news"]["provider_id"]  # the news route; news_reader is kept as its old name
     return {"fallback": fb, "auto_ollama": bool(v.get("auto_ollama", True)), "daily_budget_usd": daily,
             "context_budget_tokens": min(CONTEXT_MAX, max(CONTEXT_MIN, ctx)), "news_reader": reader,
-            "updated_ms": v.get("updated_ms")}
+            "routes": routes, "updated_ms": v.get("updated_ms")}
 
 
 def set_routing(store: Store, fallback: list[str], auto_ollama: bool = True, daily_budget_usd: float = 0.0,
-                context_budget_tokens: Optional[int] = None, news_reader: Optional[str] = None) -> dict[str, Any]:
-    """context_budget_tokens / news_reader None keep the stored value. news_reader "" = the rule parser."""
+                context_budget_tokens: Optional[int] = None, news_reader: Optional[str] = None,
+                routes: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """context_budget_tokens / news_reader / routes None keep the stored value. news_reader "" = the rule parser,
+    "@chat" = the chat model. routes: per-route models (model_routes.py), already checked against the providers;
+    a routes object that names the news route wins over news_reader."""
+    from .model_routes import PID_RE, SAME_AS_CHAT, validate_routes
+
     seen: list[str] = []
     for p in fallback or []:
         if not re.match(r"^[\w.-]{1,64}$", p or ""):
@@ -96,12 +105,16 @@ def set_routing(store: Store, fallback: list[str], auto_ollama: bool = True, dai
     ctx = cur["context_budget_tokens"] if context_budget_tokens is None else int(context_budget_tokens)
     if not (CONTEXT_MIN <= ctx <= CONTEXT_MAX):
         raise ValueError(f"the context budget must be {CONTEXT_MIN:,}-{CONTEXT_MAX:,} tokens")
-    reader = cur["news_reader"] if news_reader is None else news_reader
-    if reader and not re.match(r"^[\w.-]{1,64}$", reader):
-        raise ValueError("bad provider id")
+    new_routes = cur["routes"] if routes is None else validate_routes({**cur["routes"], **routes})
+    if news_reader is not None and not (routes and "news" in routes):
+        if news_reader and news_reader != SAME_AS_CHAT and not PID_RE.match(news_reader):
+            raise ValueError("bad provider id")
+        new_routes = {**new_routes, "news": {**new_routes["news"], "provider_id": news_reader, "model": "",
+                                             "price_in_per_mtok": None, "price_out_per_mtok": None}}
+    reader = new_routes["news"]["provider_id"]
     store.kv_set(ROUTING_KEY, {"fallback": seen, "auto_ollama": bool(auto_ollama),
                                "daily_budget_usd": round(float(daily_budget_usd), 4), "context_budget_tokens": ctx,
-                               "news_reader": reader, "updated_ms": now_ms()})
+                               "news_reader": reader, "routes": new_routes, "updated_ms": now_ms()})
     return get_routing(store)
 
 

@@ -153,6 +153,24 @@ class RiskProfile(BaseModel):
     correlation_groups: dict[str, list[str]] = Field(default_factory=dict)
     max_trades_per_day: int = Field(0, ge=0, le=1_000)
     max_trades_per_symbol_per_day: int = Field(0, ge=0, le=1_000)
+    # Own news lock (tt_engine/news_lock.py), off while both windows are 0. Inside [event - before, event + after)
+    # no new order on a symbol whose own currencies (or every symbol, "all") have news of news_lock_impact or
+    # higher ("medium" = medium and high); closes always work, modifies only when they don't add risk. With
+    # news_flatten (off by default), from news_flatten_minutes_before until the event the engine cancels pending
+    # orders and closes positions on those symbols. Calendar unavailable: no lock, a warning (fail open).
+    news_lock_minutes_before: int = Field(0, ge=0, le=240)
+    news_lock_minutes_after: int = Field(0, ge=0, le=240)
+    news_lock_impact: Literal["high", "medium"] = "high"
+    news_lock_currencies: Literal["symbol", "all"] = "symbol"
+    news_flatten: bool = False
+    news_flatten_minutes_before: int = Field(2, ge=1, le=240)
+
+    @model_validator(mode="after")
+    def _news(self) -> "RiskProfile":
+        if self.news_flatten and self.news_flatten_minutes_before > self.news_lock_minutes_before:
+            raise ValueError("pre-news flatten needs the news lock on at least as many minutes before the event "
+                             "(news_lock_minutes_before >= news_flatten_minutes_before), so nothing reopens in between")
+        return self
 
     @field_validator("asset_class_risk_pct")
     @classmethod
@@ -195,7 +213,23 @@ class RiskProfile(BaseModel):
             and (self.close_positions_on_daily_limit or not ceiling.close_positions_on_daily_limit)
             and self.warn_at_fraction <= ceiling.warn_at_fraction
             and self._exposure_not_looser_than(ceiling)
+            and self._news_not_looser_than(ceiling)
         )
+
+    def _news_not_looser_than(self, ceiling: "RiskProfile") -> bool:
+        """A news lock the ceiling sets can't be switched off, shortened, narrowed to fewer events or symbols;
+        a pre-news flatten it sets can't be switched off or moved closer to the event."""
+        c = ceiling
+        if c.news_lock_minutes_before or c.news_lock_minutes_after:
+            if self.news_lock_minutes_before < c.news_lock_minutes_before or self.news_lock_minutes_after < c.news_lock_minutes_after:
+                return False
+            if c.news_lock_impact == "medium" and self.news_lock_impact != "medium":
+                return False
+            if c.news_lock_currencies == "all" and self.news_lock_currencies != "all":
+                return False
+        if c.news_flatten and not (self.news_flatten and self.news_flatten_minutes_before >= c.news_flatten_minutes_before):
+            return False
+        return True
 
     def _exposure_not_looser_than(self, ceiling: "RiskProfile") -> bool:
         """A cap the ceiling sets (above 0) must be set here too, at or below it; 0 here would switch it off."""

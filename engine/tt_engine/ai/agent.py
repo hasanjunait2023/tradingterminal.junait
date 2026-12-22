@@ -12,8 +12,13 @@ Events yielded by ask():
   news           {"items": [...]}                          headlines for his eyes only (never fed back to the model)
   compaction     {"removed_messages", "tokens_before", "tokens_after", ...}  older turns were summarised
   fallback       {"from", "to", "reason"}                 the chosen provider failed or is over budget
-  usage          {"tokens_in", "tokens_out", "cost_usd", "cache_read", "cache_write", "cache_saved_usd", ...}
+  usage          {"tokens_in", "tokens_out", "cost_usd", "cache_read", "cache_write", "cache_saved_usd", "route",
+                  "routes": {route: {"cost_usd", "model_calls", "provider", "model"}}, "route_notes", ...}
   done           {"session_id"}
+
+Per-route models (model_routes.py): the agent answers on its route's model (chat, deep, brief, evals); its side calls
+use their own routes (news reader, compaction). A route whose provider can't be used falls back to the chat model
+and the usage event's route_notes say so. A route can have its own daily cap.
 
 Every model and tool call is written to the hash-chained audit log (audit.py). The answer's numbers carry source
 marks: which tool call (and audit row) each one was matched to.
@@ -31,6 +36,7 @@ from ..db import Store
 from . import audit
 from . import compaction as cmp
 from . import grounding as gr
+from . import model_routes as mr
 from .prompt import BASE_PROMPT, build_system_prompt_ex
 from .providers import CACHE_PRICE, ChatResult, Provider, ProviderError, ToolCall, make_provider
 from .services import get_routing
@@ -115,14 +121,32 @@ def is_free(p: AIProviderConfig) -> bool:
     return not p.price_in_per_mtok and not p.price_out_per_mtok
 
 
-def spend_since(store: Store, cfg: AIConfig, start_ms: int) -> float:
+def _spend_rows(store: Store, start_ms: int, by_route: bool = False) -> list[dict[str, Any]]:
     audit.ensure_columns(store)
-    rows = store.query("SELECT provider, SUM(tokens_in) AS ti, SUM(tokens_out) AS tout, SUM(cache_read) AS cr, "
-                       "SUM(cache_write) AS cw FROM ai_calls WHERE kind='model' AND time_ms>=? GROUP BY provider",
-                       (int(start_ms),))
-    prices = {p.id: p for p in cfg.providers}
-    return round(sum(provider_cost(prices.get(r["provider"]), r["ti"] or 0, r["tout"] or 0, r["cr"] or 0, r["cw"] or 0)
-                     for r in rows), 4)
+    route = f", {mr.ROUTE_SQL} AS route" if by_route else ""
+    return store.query(f"SELECT provider, model{route}, SUM(tokens_in) AS ti, SUM(tokens_out) AS tout, SUM(cache_read) AS cr, "
+                       "SUM(cache_write) AS cw FROM ai_calls WHERE kind='model' AND time_ms>=? GROUP BY provider, model"
+                       + (", route" if by_route else ""), (int(start_ms),))
+
+
+def _row_cost(r: dict[str, Any], prices: dict[tuple[str, str], AIProviderConfig], by_id: dict[str, AIProviderConfig]) -> float:
+    """A route's model override is priced at its own prices (when he gave them), the rest at the provider entry's."""
+    p = mr.price_for(prices, by_id, r["provider"], r["model"])
+    return provider_cost(p, r["ti"] or 0, r["tout"] or 0, r["cr"] or 0, r["cw"] or 0)
+
+
+def spend_since(store: Store, cfg: AIConfig, start_ms: int) -> float:
+    prices, by_id = mr.price_map(store, cfg), {p.id: p for p in cfg.providers}
+    return round(sum(_row_cost(r, prices, by_id) for r in _spend_rows(store, start_ms)), 4)
+
+
+def route_spend_since(store: Store, cfg: AIConfig, start_ms: int) -> dict[str, float]:
+    """USD per route since start_ms (every route present)."""
+    prices, by_id = mr.price_map(store, cfg), {p.id: p for p in cfg.providers}
+    out = {r: 0.0 for r in mr.ROUTES}
+    for r in _spend_rows(store, start_ms, by_route=True):
+        out[r["route"]] = out.get(r["route"], 0.0) + _row_cost(r, prices, by_id)
+    return {k: round(v, 4) for k, v in out.items()}
 
 
 def cache_saved_since(store: Store, cfg: AIConfig, start_ms: int) -> dict[str, Any]:
@@ -187,7 +211,12 @@ class Agent:
                  provider_factory: Optional[Callable[[AIProviderConfig], Provider]] = None,
                  allowed_tools: Optional[frozenset[str]] = None, role_prompt: str = "", grounding: bool = True,
                  fallback: bool = True, fallback_providers: Optional[list[AIProviderConfig]] = None,
-                 context_budget: Optional[int] = None, keep_turns: Optional[int] = None):
+                 context_budget: Optional[int] = None, keep_turns: Optional[int] = None, route: str = "chat",
+                 route_note: str = "", side_routes: bool = True):
+        """route: the kind of work this agent does (chat, deep, brief, evals): its daily cap and spend line.
+        route_note: why the route's own provider was not used (shown once in the usage event).
+        side_routes: the news reader and compaction use their own routes (False: offline evals, which must never
+        reach a real provider: compaction on this agent's model, the news reader is the rule parser)."""
         self.engine = engine
         self.store: Store = engine.store
         self.ai_cfg = ai_cfg
@@ -195,7 +224,12 @@ class Agent:
         self.pcfg = provider_cfg
         self.factory = provider_factory or make_provider
         self.provider = provider or self.factory(provider_cfg)
-        self._providers: dict[str, Provider] = {provider_cfg.id: self.provider}
+        # keyed by provider id; "id::model" when a route uses another model of the same provider entry
+        self._providers: dict[str, Provider] = {}
+        self._providers[self._pkey(provider_cfg)] = self.provider
+        self.route = route if route in mr.ROUTES else "chat"
+        self.side_routes = side_routes
+        self._route_notes: list[str] = [route_note] if route_note else []
         self.max_rounds = max_rounds
         self.allowed_tools = allowed_tools
         self.role_prompt = role_prompt
@@ -216,7 +250,7 @@ class Agent:
         self.compactions = 0
         self.context_budget = context_budget  # None: AI settings > Routing (evals pass a small one)
         self.keep_turns = keep_turns or cmp.KEEP_TURNS
-        self._side_usage: list[tuple[AIProviderConfig, ChatResult]] = []
+        self._side_usage: list[tuple[AIProviderConfig, ChatResult, str]] = []
         self._tool_results: dict[str, Any] = {}  # tool_call_id -> full result (compaction copies exact values)
         self.tools.news_reader = self._news_reader_call()
         self.messages: list[dict[str, Any]] = [self._system_message("")]
@@ -259,30 +293,54 @@ class Agent:
                             cache_read, cache_write)
 
     # ----- no-tools side calls: the news reader and the compaction summary ---------------------------
+    def _pkey(self, p: AIProviderConfig) -> str:
+        entry = next((x for x in self.ai_cfg.providers if x.id == p.id), None)
+        return p.id if entry is None or entry.model == p.model else f"{p.id}::{p.model}"
+
+    def _prov(self, p: AIProviderConfig) -> Provider:
+        key = self._pkey(p)
+        if key not in self._providers:
+            self._providers[key] = self.factory(p)
+        return self._providers[key]
+
+    def _note(self, text: str) -> None:
+        if text and text not in self._route_notes:
+            self._route_notes.append(text)
+
     async def _side_call(self, p: AIProviderConfig, prov: Provider, messages: list[dict[str, Any]], name: str) -> str:
-        """One call with NO tools (budget-checked and audited); its text is the only output."""
-        self._check_budget(p)
+        """One call with NO tools (budget-checked and audited); its text is the only output. name is the route's
+        audit name (news_reader, compaction), which is how spend per route is counted."""
+        self._check_budget(p, mr.SIDE_NAMES.get(name, self.route))
         res = await prov.chat(messages, [])
         self._audit("model", name, None, {"text": res.text[:500], "calls": []}, res.tokens_in, res.tokens_out,
                     res.cache_read, res.cache_write, provider=p)
-        self._side_usage.append((p, res))
+        self._side_usage.append((p, res, mr.SIDE_NAMES.get(name, self.route)))
         return res.text or ""
 
-    def _news_reader_call(self):
-        """The quarantined news reader: a separate provider named in AI settings, or None (the rule parser)."""
+    def _side_route(self, route: str) -> mr.Resolved:
+        """The provider for a side call: its route, "same as chat" = the model answering now."""
+        if not self.side_routes:
+            return mr.Resolved(route, None if route == "news" else self.pcfg, "rules" if route == "news" else "chat")
         try:
-            rid = get_routing(self.store).get("news_reader") or ""
-        except Exception:  # noqa: BLE001
-            rid = ""
-        p = next((x for x in self.ai_cfg.providers if x.id == rid), None) if rid else None
-        if p is None:
+            return mr.resolve(self.store, self.ai_cfg, route, chat=self.pcfg)
+        except Exception as e:  # noqa: BLE001 - a broken routing row must not stop the chat
+            return mr.Resolved(route, None if route == "news" else self.pcfg, "chat",
+                               f"{mr.ROUTE_LABELS[route]}: routing unreadable ({type(e).__name__})")
+
+    def _news_reader_call(self):
+        """The quarantined news reader: the news route's provider (no tools), or None (the rule parser, when the
+        route is the rule parser as this chat starts). The provider itself is resolved at each call."""
+        if self.side_routes and not get_routing(self.store)["routes"]["news"]["provider_id"]:
             return None
 
         async def call(messages: list[dict[str, Any]]) -> str:
-            if p.id not in self._providers:
-                self._providers[p.id] = self.factory(p)
-            return await self._side_call(p, self._providers[p.id], messages, "news_reader")
-        return call
+            r = self._side_route("news")
+            self._note(r.note)
+            if r.cfg is None:
+                raise ProviderError(r.note or "the news reader is the rule parser")  # newsreader falls back to rules
+            prov = self.provider if (r.cfg.id, r.cfg.model) == (self.pcfg.id, self.pcfg.model) else self._prov(r.cfg)
+            return await self._side_call(r.cfg, prov, messages, "news_reader")
+        return call if self.side_routes else None
 
     async def _maybe_compact(self) -> Optional[dict[str, Any]]:
         try:
@@ -293,7 +351,11 @@ class Agent:
             return None
 
         async def summarize(msgs: list[dict[str, Any]]) -> str:
-            return await self._side_call(self.pcfg, self.provider, msgs, "compaction")
+            r = self._side_route("compaction")
+            self._note(r.note)
+            p = r.cfg or self.pcfg
+            prov = self.provider if (p.id, p.model) == (self.pcfg.id, self.pcfg.model) else self._prov(p)
+            return await self._side_call(p, prov, msgs, "compaction")
         out = await cmp.compact(self.messages, self._turn_starts, budget, summarize, self.keep_turns, self._tool_results)
         if out is None:
             return None
@@ -305,21 +367,25 @@ class Agent:
         return out["event"]
 
     # ----- budget and fallback ---------------------------------------------------------------------
-    def _check_budget(self, p: Optional[AIProviderConfig] = None) -> None:
+    def _check_budget(self, p: Optional[AIProviderConfig] = None, route: Optional[str] = None) -> None:
         p = p or self.pcfg
         if is_free(p):
             return
         cap = self.ai_cfg.monthly_budget_usd
         if cap and month_spend(self.store, self.ai_cfg) >= cap:
             raise BudgetExceeded(f"monthly AI budget ${cap:g} is used up")
-        daily = get_routing(self.store)["daily_budget_usd"]
+        routing = get_routing(self.store)
+        daily = routing["daily_budget_usd"]
         if daily and day_spend(self.store, self.ai_cfg) >= daily:
             raise BudgetExceeded(f"daily AI budget ${daily:g} is used up (resets at local midnight)")
+        route = route or self.route
+        rcap = routing["routes"].get(route, {}).get("daily_budget_usd") or 0
+        if rcap and route_spend_since(self.store, self.ai_cfg, day_start_ms()).get(route, 0.0) >= rcap:
+            raise BudgetExceeded(f"the daily budget for {mr.ROUTE_LABELS.get(route, route)} (${rcap:g}) is used up "
+                                 "(resets at local midnight)")
 
     def _use(self, p: AIProviderConfig) -> None:
-        if p.id not in self._providers:
-            self._providers[p.id] = self.factory(p)
-        self.pcfg, self.provider = p, self._providers[p.id]
+        self.pcfg, self.provider = p, self._prov(p)
         self.messages[0] = self._system_message(self._turn_text)
 
     def chain(self) -> list[AIProviderConfig]:
@@ -408,14 +474,19 @@ class Agent:
         self.messages.append({"role": "user", "content": content})
         usage: dict[str, Any] = {"type": "usage", "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "model_calls": 0,
                                  "providers": [], "priced": False, "cache_read": 0, "cache_write": 0,
-                                 "cache_saved_usd": 0.0}
+                                 "cache_saved_usd": 0.0, "route": self.route, "routes": {}}
         draft: Optional[str] = None
         draft_check: Optional[gr.GroundingResult] = None
 
         def finish_usage() -> dict[str, Any]:
-            for sp, sr in self._side_usage:  # news reader and compaction calls of this turn
-                add_usage(sp, sr)
+            for sp, sr, sroute in self._side_usage:  # news reader and compaction calls of this turn
+                add_usage(sp, sr, sroute)
             self._side_usage = []
+            for v in usage["routes"].values():
+                v["cost_usd"] = round(v["cost_usd"], 6)
+            if self._route_notes:
+                usage["route_notes"] = list(self._route_notes)
+                self._route_notes = []  # each note is shown once
             usage["cost_usd"] = round(usage["cost_usd"], 6)
             usage["cache_saved_usd"] = round(usage["cache_saved_usd"], 6)
             usage["provider"], usage["model"] = self.pcfg.id, self.pcfg.model
@@ -427,7 +498,14 @@ class Agent:
             self.last_usage = dict(usage)
             return usage
 
-        def add_usage(p: AIProviderConfig, res: ChatResult) -> None:
+        def add_usage(p: AIProviderConfig, res: ChatResult, route: Optional[str] = None) -> None:
+            r = usage["routes"].setdefault(route or self.route, {"cost_usd": 0.0, "model_calls": 0, "tokens_in": 0,
+                                                                  "tokens_out": 0, "provider": p.id, "model": p.model})
+            r["cost_usd"] += provider_cost(p, res.tokens_in, res.tokens_out, res.cache_read, res.cache_write)
+            r["model_calls"] += 1
+            r["tokens_in"] += res.tokens_in
+            r["tokens_out"] += res.tokens_out
+            r["provider"], r["model"] = p.id, p.model
             usage["tokens_in"] += res.tokens_in
             usage["tokens_out"] += res.tokens_out
             usage["cache_read"] += res.cache_read

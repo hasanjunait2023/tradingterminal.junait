@@ -76,6 +76,10 @@ powershell -File scripts\doctor.ps1 --json
 PASS: no `FAIL`. `WARN` lines about missing keys/passwords are expected until Junait enters them.
 The `mt5-ai-trading` WARN (manual check) is expected until step 10b. A `mt5-mcp-server` FAIL means MT5's
 internal MCP server is on: do step 10b first.
+`bitlocker`: INFO in a normal (non-admin) prompt is expected ("run as admin to see"); to see the real state run
+`powershell -File scripts\doctor.ps1` once from an elevated PowerShell (read-only, it changes nothing). A
+`bitlocker` WARN means the data drive is not encrypted: tell Junait (turning on BitLocker / Device Encryption is
+his step; never do it for him).
 
 ## 5. Credential store (V-KEYRING)
 ```powershell

@@ -183,3 +183,10 @@ body:has(.ais-modal) .toasts { z-index:70; }
 section[aria-label="Morning brief"] { min-width: 0; }
 section[aria-label="Morning brief"] .ais-table td, section[aria-label="Morning brief"] .ais-table th { white-space: nowrap; }
 .ais-brief-text { border-top: 1px solid var(--line); padding-top: 8px; line-height: 1.45; }
+/* per-route models (Model routing and budget) */
+section[aria-label="Model routing and budget"] { grid-column: 1 / -1; min-width: 0; }
+.ais-routes td { white-space: normal; }
+.ais-routes td:first-child { min-width: 200px; max-width: 360px; }
+.ais-routes select, .ais-routes input { width: 100%; min-width: 80px; }
+.ais-routes .ais-row { flex-wrap: nowrap; gap: 4px; }
+.ais-note.warn { color: var(--warn); }

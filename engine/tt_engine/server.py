@@ -413,11 +413,17 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         cfg = engine.settings.ai
         agent = agents.get(body.session_id or "")
         if agent is None:
-            pid = body.provider_id or cfg.default_provider
-            pcfg = next((p for p in cfg.providers if p.id == pid), None)
+            note = ""
+            if body.provider_id:  # the provider he picked in the chat; none: the chat route (ai/model_routes.py)
+                pcfg = next((p for p in cfg.providers if p.id == body.provider_id), None)
+            else:
+                from .ai.model_routes import resolve_chat
+                r = resolve_chat(engine.store, cfg)
+                pcfg, note = r.cfg, r.note
             if pcfg is None:
-                raise HTTPException(400, f"no AI provider {pid}")
-            agent = Agent(engine, cfg, pcfg, ui_call=ui_call, account_id=body.account_id or "", chart=body.chart)
+                raise HTTPException(400, f"no AI provider {body.provider_id or note or '(chat route)'}")
+            agent = Agent(engine, cfg, pcfg, ui_call=ui_call, account_id=body.account_id or "", chart=body.chart,
+                          route_note=note)
             agents[agent.session_id] = agent
         else:
             agent.tools.chart.update(body.chart)

@@ -5,7 +5,8 @@ import { AISettings } from './AISettings';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import './ai.css';
 
-interface Usage { tokens_in: number; tokens_out: number; cost_usd: number; priced: boolean; model_calls: number; providers: string[]; day_spend_usd?: number; month_spend_usd?: number; deep?: boolean; cache_read?: number; cache_write?: number; cache_saved_usd?: number }
+interface RouteUse { cost_usd: number; model_calls: number; provider?: string; model?: string }
+interface Usage { tokens_in: number; tokens_out: number; cost_usd: number; priced: boolean; model_calls: number; providers: string[]; day_spend_usd?: number; month_spend_usd?: number; deep?: boolean; cache_read?: number; cache_write?: number; cache_saved_usd?: number; route?: string; routes?: Record<string, RouteUse>; route_notes?: string[] }
 /** Where a number in an answer came from (the grounding check's match): a tool call and its audit row, his message, or his knowledge. */
 export interface SourceMark { raw: string; value: number; source: { kind: string; name?: string; call?: number; audit_id?: number } }
 interface NewsItem { title: string; source: string; time: string; currency: string; event: string; direction: string; impact: string }
@@ -36,6 +37,11 @@ export function fmtCost(u: Usage) {
   if (!u.priced) return `${tok} · no cost (local/subscription or no price set)`;
   const saved = u.cache_saved_usd && u.cache_saved_usd > 0 ? ` · cache saved $${u.cache_saved_usd < 0.01 ? u.cache_saved_usd.toFixed(4) : u.cache_saved_usd.toFixed(3)}` : '';
   return `${tok} · $${u.cost_usd < 0.01 ? u.cost_usd.toFixed(4) : u.cost_usd.toFixed(3)}${saved}`;
+}
+/** Hover text of the cost line: the model of each kind of work in this answer (chat, news reader, summary, ...). */
+export function routesTitle(u: Usage) {
+  const r = u.routes || {};
+  return Object.entries(r).map(([k, v]) => `${k}: ${v.provider || ''}${v.model ? ` · ${v.model}` : ''} (${v.model_calls} call${v.model_calls === 1 ? '' : 's'}${v.cost_usd ? `, $${v.cost_usd.toFixed(4)}` : ''})`).join(' · ');
 }
 /** Hover text of a number's source mark. */
 export function sourceLabel(m: SourceMark) {
@@ -196,7 +202,8 @@ export function AIChat() {
       setProviders(s.ai.providers);
       setFallback(s.ai.default_provider);
       setRouting(r || {});
-      if (!localStorage.getItem('tt.ai')) setProvider(r?.analysis_provider ? 'auto' : (r?.default_provider || s.ai.default_provider));
+      // no choice saved yet: the chat route (AI settings > Model routing), or Auto when an analysis provider is set
+      if (!localStorage.getItem('tt.ai')) setProvider(r?.analysis_provider ? 'auto' : '');
     }).catch(() => {});
   }
   useEffect(() => { loadProviders(); }, []);
@@ -238,7 +245,10 @@ export function AIChat() {
     else if (ev.type === 'grounding' && ev.stage === 'final') patchLastAi({ unverified: ev.unverified?.length ? ev.unverified : undefined, marks: ev.marks || [] });
     else if (ev.type === 'news' && ev.items?.length) push({ role: 'news', text: '', news: ev.items });
     else if (ev.type === 'compaction') push({ role: 'note', text: `The earlier part of this chat was summarised to keep it fast (${ev.removed_messages} messages, about ${Math.round(ev.tokens_before / 1000)}k → ${Math.round(ev.tokens_after / 1000)}k tokens; ${ev.facts} exact tool values kept).` });
-    else if (ev.type === 'usage') patchLastAi({ usage: ev });
+    else if (ev.type === 'usage') {
+      patchLastAi({ usage: ev });
+      for (const n of ev.route_notes || []) push({ role: 'note', text: `Model routing: ${String(n).slice(0, 240)}` });
+    }
     else if (ev.type === 'fallback') push({ role: 'note', text: `${ev.from} did not answer (${String(ev.reason || '').slice(0, 120)}). Using ${ev.label || ev.to} instead.` });
     else if (ev.type === 'analysis') push({ role: 'analysis', text: '', analysis: ev.analysis });
     else if (ev.type === 'pending_action') push({ role: 'pending', text: ev.action.summary, action: ev.action, status: 'pending' });
@@ -255,9 +265,10 @@ export function AIChat() {
     const q = text.trim();
     if (!q || busy) return;
     if (deep) {
-      const pid = provider === 'auto' ? (routing.analysis_provider || routing.default_provider || fallback) : provider;
+      // the engine picks the deep route's model; "same as chat" there means the provider picked in this chat
+      const pid = provider === 'auto' || provider === '' ? '' : provider;
       try {
-        const est = await api(`/ai/deep/estimate?provider_id=${encodeURIComponent(pid)}&q=${encodeURIComponent(q)}&symbol=${encodeURIComponent(getState().activeSymbol || '')}`);
+        const est = await api(`/ai/deep/estimate?chat_provider_id=${encodeURIComponent(pid)}&q=${encodeURIComponent(q)}&symbol=${encodeURIComponent(getState().activeSymbol || '')}`);
         setDeepAsk({ q, pid, est });
       } catch (e: any) { toast(e.message, 'bad'); }
       return;
@@ -291,7 +302,7 @@ export function AIChat() {
     const st = getState();
     try {
       for await (const ev of apiStream('/ai/deep', {
-        text: q, provider_id: pid, account_id: st.activeAccount, chart: { symbol: st.activeSymbol, timeframe: st.activeTimeframe },
+        text: q, chat_provider_id: pid || undefined, account_id: st.activeAccount, chart: { symbol: st.activeSymbol, timeframe: st.activeTimeframe },
       })) onEvent(ev);
     } catch (e: any) {
       push({ role: 'error', text: e.message });
@@ -331,6 +342,7 @@ export function AIChat() {
     <div className="ai">
       <div className="panel-bar">
         <select aria-label="AI provider" value={provider} onChange={(e) => { setProvider(e.target.value); localStorage.setItem('tt.ai', e.target.value); setSession(null); }}>
+          <option value="">Chat route (AI settings)</option>
           {routing.analysis_provider && <option value="auto">Auto (analysis → {providers.find((p) => p.id === routing.analysis_provider)?.label || routing.analysis_provider})</option>}
           {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}{p.key_ref && !p.has_key ? ' (no key)' : ''}</option>)}
         </select>
@@ -393,7 +405,7 @@ export function AIChat() {
                 <div className="ai-unverified" role="note">⚠ These numbers were not found in tool results, knowledge or your message: {m.unverified.join(', ')}. Treat them as unverified.</div>
               ) : null}
               {m.role === 'ai' && m.usage ? (
-                <div className="ai-usage" title={`${m.usage.model_calls} model call(s) · ${m.usage.providers.join(', ')}${m.usage.day_spend_usd != null ? ` · today $${m.usage.day_spend_usd.toFixed(3)}` : ''}${m.usage.month_spend_usd != null ? ` · this month $${m.usage.month_spend_usd.toFixed(2)}` : ''}`}>
+                <div className="ai-usage" title={`${m.usage.model_calls} model call(s) · ${m.usage.providers.join(', ')}${m.usage.routes ? ` · ${routesTitle(m.usage)}` : ''}${m.usage.day_spend_usd != null ? ` · today $${m.usage.day_spend_usd.toFixed(3)}` : ''}${m.usage.month_spend_usd != null ? ` · this month $${m.usage.month_spend_usd.toFixed(2)}` : ''}`}>
                   {m.usage.deep ? 'Deep analysis · ' : ''}{fmtCost(m.usage)}
                 </div>
               ) : null}
@@ -415,7 +427,8 @@ export function AIChat() {
         {srcView && <SourceView view={srcView} onClose={() => setSrcView(null)} />}
         {deepAsk && (
           <div className="ai-card ai-deep-confirm" role="group" aria-label="Deep analysis cost">
-            <div className="ai-card-head"><b>Run deep analysis?</b><span className="ai-grow" /><span className="muted">{est.label}</span></div>
+            <div className="ai-card-head"><b>Run deep analysis?</b><span className="ai-grow" /><span className="muted">{est.label}{est.model ? ` · ${est.model}` : ''}</span></div>
+            {est.route_note && <div className="ai-card-foot warn" role="note">Model routing: {est.route_note}</div>}
             <div className="ai-card-sum">Bull, bear and risk passes, then a judge writes the plan (read-only tools; it cannot propose or draw).
               {' '}About {est.model_calls_est} model calls, ≈ {Math.max(1, Math.round(est.tokens_in_est / 1000)).toLocaleString()}k tokens in and {Math.max(1, Math.round(est.tokens_out_est / 1000)).toLocaleString()}k out
               {est.priced ? <> · estimated <b>${est.cost_usd_est.toFixed(3)}</b></> : <> · no cost on this provider</>}.</div>

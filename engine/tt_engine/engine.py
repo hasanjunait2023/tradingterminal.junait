@@ -23,6 +23,7 @@ from . import backtest as bt, journal, market, optimize, planner, risk, technica
 from .brokers.base import bars_from_ticks, sub_minute
 from .crypto import CryptoDerivs
 from . import keepawake
+from . import news_lock
 from .orderflow import OrderFlowService
 from .orderflow.sources import make_source
 from .alerts import AccountNotifier, AlertService
@@ -143,7 +144,9 @@ class Engine:
         # backtests and optimizations run here, never in the default pool that broker calls share
         self._heavy_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="tt-research")
         self._deal_locks: collections.defaultdict[str, asyncio.Lock] = collections.defaultdict(asyncio.Lock)
-        self.news: list[risk.NewsEvent] = []
+        # calendar events for the news locks; None = calendar not available (yet): the own news lock fails open
+        # with a warning (tt_engine/news_lock.py), the prop lock has nothing to lock on
+        self.news: Optional[list[risk.NewsEvent]] = None
         self.alerts = AlertService(store, self._alert_bars, self.emit)
         self.notifier = AccountNotifier(store, self.emit, self.alerts._post)
         from .trade_manager import TradeManager
@@ -272,6 +275,10 @@ class Engine:
                 self._risk_event(account_id, rt.state.lock_reason, a)
         for g in guard_actions:
             await self._guard_action(rt, g)
+        try:  # own news lock: alert, and the pre-news flatten when it is switched on
+            await news_lock.on_refresh(self, rt)
+        except Exception as e:  # noqa: BLE001 - never break the refresh (and the guard above) over it
+            log.warning("news lock on %s: %s", account_id, e)
         if rt.state.locked and not was_locked and not any(g["kind"] == "breach" for g in guard_actions):
             self.notifier.notify("lock", f"{account_id}:lock:{rt.state.lock_reason}",
                                  f"account locked: {rt.state.lock_reason}", account_id, "critical")
@@ -609,7 +616,7 @@ class Engine:
             "cooldowns": {k: v for k, v in st.cooldown_until_ms.items() if v > now_ms()},
             "risk": rp.model_dump(), "prop": rt.cfg.prop.model_dump() if rt.cfg.prop else None,
             "latency_ms_p50": _pct(rt.latency_ms, 0.5), "latency_ms_p95": _pct(rt.latency_ms, 0.95),
-            "guard": rt.guard, "clock_ok": rt.clock_ok, "day_start_provisional": bool(rt.provisional),
+            "guard": rt.guard, "news_lock": news_lock.status(rp, self.news, now_ms()), "clock_ok": rt.clock_ok, "day_start_provisional": bool(rt.provisional),
             "managed": self.store.one("SELECT COUNT(*) AS n FROM managed_positions WHERE account_id=? AND active=1",
                                       (rt.cfg.id,))["n"],
         }
@@ -789,7 +796,11 @@ class Engine:
                                  symbol=rt.canonical(pend.symbol), side=pend.side, type=pend.type, volume=pend.volume,
                                  price=pend.price, stop_limit_price=pend.stop_limit_price, sl=new_sl, tp=new_tp)
             others = [o for o in rt.pendings if o.ticket != ticket]
-            d = risk.check_order(probe, rt.cfg, rt.info, rt.state, ctx, rt.positions, others, now_ms(), self.news)
+            old_r = risk.sizing.pending_risk(ctx.instrument, pend)
+            new_r = risk.sizing.pending_risk(ctx.instrument, pend.model_copy(update={"sl": new_sl, "tp": new_tp}))
+            no_more_risk = old_r is not None and new_r is not None and new_r <= old_r + 1e-9  # news locks let it through
+            d = risk.check_order(probe, rt.cfg, rt.info, rt.state, ctx, rt.positions, others, now_ms(), self.news,
+                                 news_exempt=no_more_risk)
             if not d.allowed:
                 return {"ok": False, "message": "; ".join(d.reasons)}
         res: OrderResult = await self._call(rt, "modify_position", ticket, new_sl, new_tp)
@@ -1040,7 +1051,8 @@ class Engine:
             try:
                 cal = await self.market.calendar()
                 syms = sorted({rt.canonical(s) for rt in self.accounts.values() for s in rt.instruments} | {s for (_, s) in self._tick_subs})
-                self.news = market.news_events(cal, syms or ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY"])
+                ok = self.market.calendar_ok()
+                self.news = market.lock_events(cal, syms or ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY"]) if ok else None
             except Exception as e:  # noqa: BLE001
                 log.warning("calendar loop: %s", e)
             await asyncio.sleep(600)

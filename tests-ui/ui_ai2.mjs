@@ -140,11 +140,11 @@ const memCount = (await (await fetch(`${API}/ai/memory`, { headers: H })).json()
 check('brief_read_only', memCount === 0, String(memCount));
 
 await page.fill('section[aria-label="Model routing and budget"] input[type=number] >> nth=1', '30000');
-await page.selectOption('select[aria-label="News reader"]', 'ollama-mock');
+await page.selectOption('select[aria-label="News reader provider"]', 'ollama-mock');
 await page.click('section[aria-label="Model routing and budget"] button:has-text("Save routing")');
 await page.waitForTimeout(400);
 const rt = await (await fetch(`${API}/ai/routing`, { headers: H })).json();
-check('routing_saved', rt.context_budget_tokens === 30000 && rt.news_reader === 'ollama-mock', JSON.stringify(rt));
+check('routing_saved', rt.context_budget_tokens === 30000 && (rt.routes?.news?.provider_id === 'ollama-mock' || rt.news_reader === 'ollama-mock'), JSON.stringify(rt));
 check('cache_month', /Prompt cache this month: [\d,]+ tokens/.test(await page.textContent('[aria-label="Prompt cache"]')));
 await page.click('section[aria-label="Audit log"] button:has-text("Verify chain")');
 await page.waitForSelector('section[aria-label="Audit log"] [role=status]');

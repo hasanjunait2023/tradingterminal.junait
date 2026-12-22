@@ -205,7 +205,7 @@ the broker clock is confirmed.
 - **Copier** panel: one master, followers by their own risk % or a lot multiplier, a symbol map per follower. Off by
   default; only positions opened after you turn it on are copied; each copy goes through the follower's own risk
   rules; a prop account copies only with `allow_copy_trading`. Settings change on the PC only.
-- Not built yet: a news lock and pre-news flatten for your own accounts (prop accounts already have the news lock).
+- News lock for your own accounts (⚙ Settings > Risk rules, off by default): no new orders on the affected currencies around high-impact news; tightening a stop and closing always work. The optional pre-news flatten (also off) closes those positions and cancels their pending orders a few minutes before the release. If the news calendar can't be read, the lock is off and the top bar says so.
 
 ## 13. Notifications when you are away
 ⚙ Settings > Notifications: alerts in the app and on Telegram for margin level (below 150% by default), drawdown and

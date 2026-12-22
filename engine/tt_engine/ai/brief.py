@@ -136,26 +136,28 @@ async def run_brief(engine: Any, trigger: str = "scheduled", provider=None, prov
     """Runs one brief now and records it. provider/provider_factory: tests and evals (a scripted model)."""
     from .agent import Agent, BudgetExceeded
     from .evals import pick_account
+    from .model_routes import resolve
     from .providers import ProviderError
-    from .services import get_instructions
     from .tools import READ_ONLY_TOOLS
 
     store = engine.store
     ensure(store)
     s = get_settings(store)
     cfg = engine.settings.ai
-    pid = s["provider_id"] or get_instructions(store)["default_provider"] or cfg.default_provider
-    pcfg = next((p for p in cfg.providers if p.id == pid), None)
+    # the brief route (AI settings > Model routing), else the brief's own provider, else the chat model
+    r = resolve(store, cfg, "brief", legacy=s["provider_id"])
+    pcfg = r.cfg
     wl = list(s["watchlist"])
     if pcfg is None:
-        rid = _record(store, trigger, "error", wl, error=f"no AI provider {pid}")
-        return {"id": rid, "status": "error", "error": f"no AI provider {pid}"}
+        why = r.note or "no AI provider is set up"
+        rid = _record(store, trigger, "error", wl, error=why)
+        return {"id": rid, "status": "error", "error": why}
     kw: dict[str, Any] = {}
     if provider_factory is not None:
         kw["provider_factory"] = provider_factory
     try:
         agent = Agent(engine, cfg, pcfg, provider=provider, account_id=pick_account(engine), session_prefix="brief",
-                      allowed_tools=READ_ONLY_TOOLS, max_rounds=14, **kw)
+                      allowed_tools=READ_ONLY_TOOLS, max_rounds=14, route="brief", route_note=r.note, **kw)
         agent._check_budget()  # noqa: SLF001 - skip before any model call when the cap is used up
     except BudgetExceeded as e:
         rid = _record(store, trigger, "skipped", wl, error=str(e)[:300], provider=pcfg.id, model=pcfg.model)

@@ -24,7 +24,7 @@ from .config import data_dir, load_settings, settings_path
 @dataclass
 class Check:
     name: str
-    status: str  # OK | WARN | FAIL
+    status: str  # OK | WARN | FAIL | INFO (could not be checked, nothing wrong found) | SKIP (not on this OS)
     detail: str
     fix: str = ""
 
@@ -308,6 +308,127 @@ def _mt5_ai() -> list[Check]:
     return mt5_ai_checks(terms, base, mt5_config_dirs(terms, os.environ.get("APPDATA")))
 
 
+# ----- disk encryption of the data folder (docs/PRODUCT_GAP_RESEARCH.md gap 17) -----------------------------
+# terminal.db (journal, AI audit, risk state) is plain SQLite; instead of SQLCipher the drive should be
+# encrypted. Read-only: Get-BitLockerVolume (locale-neutral JSON numbers) first, manage-bde -status as fallback.
+# Both usually need an elevated prompt; doctor never asks for elevation. Anything it can't read for sure (no
+# admin, localized text, unknown answer, tool missing, timeout) is INFO, never WARN; WARN only when Windows
+# says plainly that the drive is not encrypted. Nothing here changes BitLocker.
+BITLOCKER_FIX = ("Encrypt the drive that holds the data folder: Windows Pro: Settings > Privacy & security > Device "
+                 "encryption, or Control Panel > BitLocker Drive Encryption > Turn on BitLocker (save the recovery key "
+                 "outside this PC). Windows Home has no BitLocker: turn on Device Encryption there (Settings > Privacy & "
+                 "security > Device encryption; needs a Microsoft account and a supported PC)")
+BITLOCKER_ADMIN = ("couldn't check (needs an administrator prompt): run as admin to see, e.g. an elevated PowerShell: "
+                   "manage-bde -status {drive}")
+_DRIVE_RX = re.compile(r"^[A-Z]:$")
+# Win32_EncryptableVolume / BitLockerVolume enums
+_PS_VOLUME = {0: "FullyDecrypted", 1: "FullyEncrypted", 2: "EncryptionInProgress", 3: "DecryptionInProgress",
+              4: "EncryptionPaused", 5: "DecryptionPaused"}
+_PS_PROTECTION = {0: "Off", 1: "On", 2: "Unknown"}
+_DENIED_RX = re.compile(r"access is denied|was denied|administrative rights|0x80070005|requires elevation", re.I)
+
+
+def data_drive(path: str) -> str:
+    """The drive letter ("C:") of a Windows path, or "" for UNC shares and paths without a drive."""
+    from pathlib import PureWindowsPath
+
+    p = PureWindowsPath(str(path))
+    d = p.drive.upper()
+    return d if _DRIVE_RX.match(d) else ""
+
+
+def _bitlocker_state(volume: str, protection: str, pct: float | None, drive: str) -> Check:
+    v, pr = volume.replace(" ", "").lower(), protection.replace(" ", "").lower()
+    if v == "fullyencrypted":
+        if pr in ("on", "protectionon"):
+            return Check("bitlocker", "OK", f"data drive {drive} is encrypted (BitLocker / Device Encryption on)")
+        return Check("bitlocker", "WARN", f"data drive {drive} is encrypted but protection is suspended (Protection Off): "
+                     "the key is readable, so the data is not protected", f"Resume it: elevated PowerShell "
+                     f"Resume-BitLocker -MountPoint {drive}, or Control Panel > BitLocker > Resume protection")
+    if v == "fullydecrypted":
+        return Check("bitlocker", "WARN", f"data drive {drive} is not encrypted: journal, AI audit and settings sit on "
+                     "it in plain files", BITLOCKER_FIX)
+    if v in ("encryptioninprogress", "encryptionpaused"):
+        done = f" ({pct:.0f}% done)" if pct is not None else ""
+        return Check("bitlocker", "INFO", f"data drive {drive}: encryption {'paused' if 'paused' in v else 'in progress'}{done}")
+    if v in ("decryptioninprogress", "decryptionpaused"):
+        return Check("bitlocker", "WARN", f"data drive {drive} is being decrypted", BITLOCKER_FIX)
+    return Check("bitlocker", "INFO", f"data drive {drive}: couldn't read the encryption state ({volume or 'no answer'})")
+
+
+def _parse_ps(out: str, drive: str) -> Check | None:
+    try:
+        d = json.loads(out.strip() or "null")
+    except ValueError:
+        return None
+    if isinstance(d, list):
+        d = d[0] if d else None
+    if not isinstance(d, dict) or "VolumeStatus" not in d:
+        return None
+    vol, prot, pct = d.get("VolumeStatus"), d.get("ProtectionStatus"), d.get("EncryptionPercentage")
+    vol = _PS_VOLUME.get(vol, str(vol)) if isinstance(vol, int) else str(vol or "")
+    prot = _PS_PROTECTION.get(prot, str(prot)) if isinstance(prot, int) else str(prot or "")
+    return _bitlocker_state(vol, prot, float(pct) if isinstance(pct, (int, float)) else None, drive)
+
+
+def _parse_bde(out: str, drive: str) -> Check | None:
+    """English manage-bde -status output only; other languages return None (INFO upstream)."""
+    conv = re.search(r"^\s*Conversion Status:\s*(.+?)\s*$", out, re.M)
+    prot = re.search(r"^\s*Protection Status:\s*(.+?)\s*$", out, re.M)
+    if not conv:
+        return None
+    pct_m = re.search(r"^\s*Percentage Encrypted:\s*([\d.]+)\s*%", out, re.M)
+    vol = {"fully encrypted": "FullyEncrypted", "fully decrypted": "FullyDecrypted",
+           "encryption in progress": "EncryptionInProgress", "decryption in progress": "DecryptionInProgress",
+           "encryption paused": "EncryptionPaused", "decryption paused": "DecryptionPaused"}.get(conv.group(1).lower(),
+                                                                                                    conv.group(1))
+    p = (prot.group(1) if prot else "").lower()
+    p = "On" if "protection on" in p else "Off" if "protection off" in p else p
+    return _bitlocker_state(vol, p, float(pct_m.group(1)) if pct_m else None, drive)
+
+
+def bitlocker_check(path: str, run: Callable[..., "object"] | None = None, platform: str | None = None) -> Check:
+    platform = platform or sys.platform
+    if platform != "win32":
+        return Check("bitlocker", "SKIP", "not Windows: the disk encryption check runs on the PC")
+    drive = data_drive(path)
+    if not drive:
+        return Check("bitlocker", "INFO", f"data folder {path} is not on a local drive letter; encryption not checked")
+    import subprocess
+
+    run = run or subprocess.run
+    kw: dict = {"capture_output": True, "text": True, "timeout": 20, "check": False}
+    if platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+    denied = False
+    ps = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+          f"Get-BitLockerVolume -MountPoint '{drive}' -ErrorAction Stop | "
+          "Select-Object ProtectionStatus,VolumeStatus,EncryptionPercentage | ConvertTo-Json -Compress"]
+    for args, parse in ((ps, _parse_ps), (["manage-bde", "-status", drive], _parse_bde)):
+        try:
+            r = run(args, **kw)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        out, err = str(getattr(r, "stdout", "") or ""), str(getattr(r, "stderr", "") or "")
+        if _DENIED_RX.search(out + "\n" + err):
+            denied = True
+            continue
+        got = parse(out, drive)
+        if got is not None:
+            return got
+    if denied:
+        return Check("bitlocker", "INFO", f"data drive {drive}: " + BITLOCKER_ADMIN.format(drive=drive))
+    return Check("bitlocker", "INFO", f"data drive {drive}: couldn't check the encryption state (no admin rights, a "
+                 "localized Windows or no BitLocker tools); run as admin to see: manage-bde -status " + drive)
+
+
+def _bitlocker() -> Check:
+    try:
+        return bitlocker_check(str(data_dir()))
+    except Exception as e:  # noqa: BLE001 - a health check must never crash doctor
+        return Check("bitlocker", "INFO", f"couldn't check disk encryption: {e}")
+
+
 def run() -> list[Check]:
     checks: list[Check] = [_py()]
     checks += _packages()
@@ -320,6 +441,7 @@ def run() -> list[Check]:
         pass
     checks += _tools()
     checks += _mt5_ai()
+    checks.append(_bitlocker())
     return checks
 
 

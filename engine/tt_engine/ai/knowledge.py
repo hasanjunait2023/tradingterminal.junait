@@ -5,6 +5,14 @@ SQLite FTS5 BM25 (title words weigh more), falling back to a LIKE scan when FTS5
 Ollama embeddings model is configured (kv "ai.embeddings"), chunks also get vectors and search becomes
 hybrid (reciprocal rank fusion of BM25 and cosine similarity). Everything works offline without it.
 
+Vector index: when the sqlite-vec extension loads (the `sqlite-vec` package, and a Python whose sqlite3 can load
+extensions: python.org builds can, some conda/macOS builds can't), the chunk vectors are also kept in a vec0 table
+(ai_kb_vec, cosine distance) and the nearest chunks come from it instead of a scan of every vector. Its candidates are
+re-scored with the same exact cosine as the scan and cut at a boundary the index can't get wrong, so both give the same
+hits in the same order. The index is rebuilt when the embedding model or its dimension changes, rows go with their
+document, and it is checked against the chunks before use (it may have missed edits made while it could not load).
+Without the extension the scan answers, and AI settings shows why (embedding_config()["vector_index"]).
+
 Bangla: the word index keeps Bangla vowel signs inside words, a trigram index finds Bangla text by any three-letter
 piece, and queries are expanded with the other spellings of common trading words (gold / গোল্ড / সোনা, translit.py).
 """
@@ -37,6 +45,46 @@ TOMBSTONES = "ai.kb.deleted_builtins"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 FTS_VERSION_KEY = "ai.kb.fts_version"
 FTS_VERSION = 2  # 2: Bangla vowel signs are token characters; trigram index added
+VEC_TABLE = "ai_kb_vec"
+VEC_META_KEY = "ai.kb.vec_meta"
+VEC_K_MAX = 4096  # sqlite-vec's largest k; a bigger candidate set is scanned instead
+VEC_EPS = 1e-6  # float32 distance in the index vs the exact cosine: the boundary must clear this
+
+
+def load_vec(store: Store) -> dict[str, Any]:
+    """Loads sqlite-vec into the store's connection once per connection (a restore opens a new one). Extension
+    loading is switched on only for the load and off again, so SQL can never load another extension."""
+    conn = getattr(store, "_conn", None)
+    cached = getattr(store, "_tt_vec", None)
+    if cached is not None and cached[0] is conn:
+        return cached[1]
+    st: dict[str, Any] = {"available": False, "version": "", "reason": ""}
+    try:
+        import sqlite_vec  # type: ignore[import-not-found]
+    except ImportError:
+        st["reason"] = "the sqlite-vec package is not installed (pip install -r requirements.txt)"
+    else:
+        with store._lock:  # noqa: SLF001
+            try:
+                conn.enable_load_extension(True)  # type: ignore[union-attr]
+            except AttributeError:
+                st["reason"] = "this Python's sqlite3 can't load extensions (python.org builds can)"
+            except sqlite3.Error as e:
+                st["reason"] = f"extension loading is off in this SQLite ({e})"
+            else:
+                try:
+                    sqlite_vec.load(conn)
+                    st["version"] = conn.execute("SELECT vec_version()").fetchone()[0]  # type: ignore[union-attr]
+                    st["available"] = True
+                except Exception as e:  # noqa: BLE001 - a broken or foreign binary: the scan answers
+                    st["reason"] = f"sqlite-vec did not load ({type(e).__name__}: {str(e)[:120]})"
+                finally:
+                    try:
+                        conn.enable_load_extension(False)  # type: ignore[union-attr]
+                    except sqlite3.Error:
+                        pass
+    store._tt_vec = (conn, st)  # type: ignore[attr-defined]
+    return st
 
 
 def check_no_secret(title: str, body: str, tags: Optional[list[str]] = None) -> None:
@@ -116,9 +164,12 @@ def _cos(a: list[float], b: list[float]) -> float:
 
 
 class KnowledgeBase:
-    def __init__(self, store: Store, use_fts: Optional[bool] = None, http: Optional[httpx.AsyncClient] = None):
+    def __init__(self, store: Store, use_fts: Optional[bool] = None, http: Optional[httpx.AsyncClient] = None,
+                 use_vec: Optional[bool] = None):
+        """use_vec False: never use the sqlite-vec index (the scan answers); None: use it when it loads."""
         ensure_schema(store)
         self.store = store
+        self.use_vec = use_vec
         self.fts = fts5_available(store) if use_fts is None else use_fts
         self.http = http
         self.tri = False
@@ -225,6 +276,9 @@ class KnowledgeBase:
         return doc_id
 
     def _drop_chunks(self, doc_id: str) -> None:
+        if self._vec_table_ready():  # the document's vectors leave the index with its chunks
+            self.store.execute(f"DELETE FROM {VEC_TABLE} WHERE rowid IN (SELECT id FROM ai_kb_chunks WHERE doc_id=?)",
+                               (doc_id,))
         if self.fts:
             self.store.execute("DELETE FROM ai_kb_fts WHERE doc_id=?", (doc_id,))
         if self.tri:
@@ -391,7 +445,8 @@ class KnowledgeBase:
     def embedding_config(self) -> dict[str, Any]:
         cfg = self.store.kv_get(EMB_KEY, None) or {}
         return {"enabled": bool(cfg.get("enabled")), "base_url": cfg.get("base_url") or "http://127.0.0.1:11434",
-                "model": cfg.get("model") or "nomic-embed-text", "remote": bool(cfg.get("remote"))}
+                "model": cfg.get("model") or "nomic-embed-text", "remote": bool(cfg.get("remote")),
+                "vector_index": self.vec_status()}
 
     def set_embedding_config(self, enabled: bool, base_url: str, model: str, allow_remote: bool = False) -> dict[str, Any]:
         """Every knowledge chunk is sent to this URL, so it must be this PC (127.0.0.1, ::1, localhost) unless the
@@ -446,7 +501,141 @@ class KnowledgeBase:
             for r, v in zip(part, vecs):
                 self.store.execute("UPDATE ai_kb_chunks SET vec=?, vec_model=? WHERE id=?", (_pack(v), cfg["model"], r["id"]))
                 done += 1
+        if done:
+            self.vec_sync(cfg["model"])  # new vectors join the index (or a new model/dimension rebuilds it)
         return done
+
+    # ----- sqlite-vec index -------------------------------------------------------------------
+    def _vec_loaded(self) -> bool:
+        return self.use_vec is not False and load_vec(self.store)["available"]
+
+    def _vec_table_ready(self) -> bool:
+        return self._vec_loaded() and self.store.one(
+            "SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?", (VEC_TABLE,)) is not None
+
+    _NONZERO = "vec != zeroblob(length(vec))"  # a zero vector has no direction: it stays out of the index
+
+    def _vec_counts(self, model: str, dim: int) -> dict[str, Any]:
+        el = self.store.one(f"SELECT COUNT(*) AS n, TOTAL(id) AS s FROM ai_kb_chunks WHERE vec_model=? AND length(vec)=? "
+                            f"AND {self._NONZERO}", (model, dim * 4))
+        zeros = self.store.one(f"SELECT COUNT(*) AS n FROM ai_kb_chunks WHERE vec_model=? AND length(vec)=? "
+                               f"AND NOT ({self._NONZERO})", (model, dim * 4))
+        allm = self.store.one("SELECT COUNT(*) AS n FROM ai_kb_chunks WHERE vec_model=? AND vec IS NOT NULL", (model,))
+        return {"n": int(el["n"]), "s": float(el["s"] or 0), "zeros": int(zeros["n"]),
+                "mixed": int(allm["n"]) != int(el["n"]) + int(zeros["n"])}
+
+    def vec_sync(self, model: str) -> dict[str, Any]:
+        """Makes the index hold exactly the chunks embedded with `model` (one dimension, zero vectors left out).
+        Rebuilds the table when the model or the dimension changed; otherwise adds missing rows and drops stale ones
+        (a cheap count/sum check first, so a search in step does no work). Returns the status."""
+        if not self._vec_loaded():
+            return self.vec_status()
+        row = self.store.one("SELECT length(vec) AS n FROM ai_kb_chunks WHERE vec_model=? AND vec IS NOT NULL "
+                             "ORDER BY id LIMIT 1", (model,))
+        if row is None or not row["n"] or row["n"] % 4:
+            return self.vec_status()
+        dim = int(row["n"]) // 4
+        meta = self.store.kv_get(VEC_META_KEY, None) or {}
+        exists = self.store.one("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?", (VEC_TABLE,)) is not None
+        want = self._vec_counts(model, dim)
+        with tx(self.store):
+            rebuild = not exists or meta.get("model") != model or meta.get("dim") != dim
+            if rebuild:
+                self.store.execute(f"DROP TABLE IF EXISTS {VEC_TABLE}")
+                self.store.execute(f"CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(embedding float[{dim}] "
+                                   "distance_metric=cosine)")
+                have: set[int] = set()
+            else:
+                got = self.store.one(f"SELECT COUNT(*) AS n, TOTAL(rowid) AS s FROM {VEC_TABLE}")
+                in_step = int(got["n"]) == want["n"] and float(got["s"] or 0) == want["s"]
+                have = set() if in_step else {r["rowid"] for r in self.store.query(f"SELECT rowid FROM {VEC_TABLE}")}
+            if rebuild or not in_step:
+                rows = self.store.query(f"SELECT id, vec FROM ai_kb_chunks WHERE vec_model=? AND length(vec)=? "
+                                        f"AND {self._NONZERO}", (model, dim * 4))
+                ids = {r["id"] for r in rows}
+                for stale in have - ids:
+                    self.store.execute(f"DELETE FROM {VEC_TABLE} WHERE rowid=?", (stale,))
+                for r in rows:
+                    if r["id"] not in have:
+                        self.store.execute(f"INSERT INTO {VEC_TABLE}(rowid, embedding) VALUES(?, ?)", (r["id"], r["vec"]))
+            new_meta = {"model": model, "dim": dim, "zeros": want["zeros"], "mixed": want["mixed"]}
+            if new_meta != meta:
+                self.store.kv_set(VEC_META_KEY, new_meta)
+        return self.vec_status()
+
+    def vec_status(self) -> dict[str, Any]:
+        """What AI settings shows: whether sqlite-vec answers semantic search, and why not."""
+        if self.use_vec is False:
+            return {"engine": "scan", "available": False, "version": "", "reason": "turned off", "rows": 0}
+        st = load_vec(self.store)
+        out: dict[str, Any] = {"engine": "sqlite-vec" if st["available"] else "scan", "available": st["available"],
+                               "version": st["version"], "reason": st["reason"], "rows": 0}
+        if st["available"] and self._vec_table_ready():
+            meta = self.store.kv_get(VEC_META_KEY, None) or {}
+            out.update(rows=int(self.store.one(f"SELECT COUNT(*) AS n FROM {VEC_TABLE}")["n"]), model=meta.get("model"),
+                       dim=meta.get("dim"))
+            if meta.get("mixed"):
+                out.update(engine="scan", reason="vectors of more than one dimension for this model: re-embed to use the index")
+        return out
+
+    def _semantic(self, qv: list[float], model: str, kind: Optional[str], n: int) -> tuple[list[tuple[float, dict[str, Any]]], str]:
+        """The n chunks nearest to qv, best first, ties by chunk id: (hits, "sqlite-vec" or "scan"). Both engines give
+        the same list; the index only narrows down which vectors are scored."""
+        if self._vec_loaded():
+            try:
+                got = self._vec_knn(qv, model, kind, n)
+            except sqlite3.Error:
+                got = None  # a damaged or foreign index: the scan answers
+            if got is not None:
+                return got, "sqlite-vec"
+        sql = ("SELECT c.id, c.doc_id, c.text, c.vec FROM ai_kb_chunks c JOIN ai_kb_docs d ON d.id=c.doc_id "
+               "WHERE c.vec IS NOT NULL AND c.vec_model=?")
+        params: list[Any] = [model]
+        if kind:
+            sql += " AND d.kind=?"
+            params.append(kind)
+        scored = sorted(((_cos(qv, _unpack(r["vec"])), r) for r in self.store.query(sql, params)),
+                        key=lambda x: (-x[0], x[1]["id"]))
+        return scored[:n], "scan"
+
+    def _vec_knn(self, qv: list[float], model: str, kind: Optional[str], n: int) -> Optional[list[tuple[float, dict[str, Any]]]]:
+        meta = self.store.kv_get(VEC_META_KEY, None) or {}
+        if meta.get("model") != model or meta.get("dim") != len(qv) or meta.get("mixed") or not any(qv):
+            return None
+        if not self._vec_table_ready():
+            return None
+        total = int(self.store.one(f"SELECT COUNT(*) AS n FROM {VEC_TABLE}")["n"])
+        if total == 0:
+            return None
+        q = _pack(qv)
+        # zero vectors have no direction, so they are not in the index: they score exactly 0 and join every list
+        zeros: list[tuple[float, dict[str, Any]]] = []
+        if meta.get("zeros"):
+            zsql = (f"SELECT c.id, c.doc_id, c.text, c.vec, d.kind FROM ai_kb_chunks c JOIN ai_kb_docs d ON d.id=c.doc_id "
+                    f"WHERE c.vec_model=? AND length(c.vec)=? AND NOT (c.{self._NONZERO})")
+            zp: list[Any] = [model, len(qv) * 4]
+            if kind:
+                zsql += " AND d.kind=?"
+                zp.append(kind)
+            zeros = [(0.0, r) for r in self.store.query(zsql, zp)]
+        k = min(total, max(2 * n, n + 16))
+        while True:
+            if k > VEC_K_MAX:
+                return None
+            ids = [r["rowid"] for r in self.store.query(
+                f"SELECT rowid FROM {VEC_TABLE} WHERE embedding MATCH ? AND k = ? ORDER BY distance", (q, k))]
+            if not ids:
+                return None
+            marks = ",".join("?" * len(ids))
+            rows = self.store.query(f"SELECT c.id, c.doc_id, c.text, c.vec, d.kind FROM ai_kb_chunks c JOIN ai_kb_docs d "
+                                    f"ON d.id=c.doc_id WHERE c.id IN ({marks}) AND c.vec_model=?", (*ids, model))
+            scored_all = [(_cos(qv, _unpack(r["vec"])), r) for r in rows]
+            floor = min((s for s, _ in scored_all), default=0.0)  # every indexed chunk outside the k is at most this close
+            scored = sorted([(s, r) for s, r in scored_all if not kind or r["kind"] == kind] + zeros,
+                            key=lambda x: (-x[0], x[1]["id"]))
+            if k >= total or (len(scored) >= n and scored[n - 1][0] > floor + VEC_EPS):
+                return scored[:n]
+            k = min(total, k * 4)
 
     async def search(self, q: str, kind: Optional[str] = None, limit: int = 5) -> dict[str, Any]:
         q = (q or "").strip()[:500]
@@ -469,14 +658,9 @@ class KnowledgeBase:
             try:
                 await self.embed_pending()
                 qv = (await self._embed([q], cfg))[0]
-                sql = ("SELECT c.id, c.doc_id, c.text, c.vec FROM ai_kb_chunks c JOIN ai_kb_docs d ON d.id=c.doc_id "
-                       "WHERE c.vec IS NOT NULL AND c.vec_model=?")
-                params: list[Any] = [cfg["model"]]
-                if kind:
-                    sql += " AND d.kind=?"
-                    params.append(kind)
-                sem = sorted(((_cos(qv, _unpack(r["vec"])), r) for r in self.store.query(sql, params)),
-                             key=lambda x: -x[0])[: limit * 4]
+                if self._vec_loaded():
+                    self.vec_sync(cfg["model"])  # catches up on edits made while the index could not load
+                sem, vector = self._semantic(qv, cfg["model"], kind, limit * 4)
                 for i, (sim, r) in enumerate(sem):
                     key = (r["doc_id"], r["id"])
                     ranks[key] = ranks.get(key, 0.0) + 1.0 / (60 + i)
@@ -502,6 +686,8 @@ class KnowledgeBase:
             if len(hits) >= limit:
                 break
         out: dict[str, Any] = {"query": q, "mode": mode, "hits": hits}
+        if "+semantic" in mode:
+            out["vector"] = vector
         if note:
             out["note"] = note
         return out

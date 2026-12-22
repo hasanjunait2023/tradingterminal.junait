@@ -15,9 +15,10 @@ from pydantic import BaseModel, Field, field_validator
 from . import audit
 from . import brief as brief_mod
 from . import evals as ev
+from . import model_routes as mr
 from . import pending as pending_mod
-from .agent import (BudgetExceeded, cache_saved_since, day_spend, fallback_chain, is_free, looks_local, month_spend,
-                    month_start_ms)
+from .agent import (BudgetExceeded, cache_saved_since, day_spend, day_start_ms, fallback_chain, is_free, looks_local,
+                    month_spend, month_start_ms, route_spend_since)
 from .common import ensure_schema
 from .knowledge import KINDS, MAX_BODY
 from .memory import MAX_MEM, MEM_KINDS
@@ -123,6 +124,9 @@ class RoutingIn(BaseModel):
     daily_budget_usd: float = Field(0.0, ge=0, le=1000)
     context_budget_tokens: Optional[int] = Field(None, ge=4000, le=400_000)  # None keeps the stored value
     news_reader: Optional[str] = Field(None, max_length=64)  # "" = the rule parser; None keeps the stored value
+    # per-route models: {route: {provider_id, model, price_in_per_mtok, price_out_per_mtok, daily_budget_usd}};
+    # None keeps the stored routes, a route left out of the object keeps its stored value
+    routes: Optional[dict[str, dict[str, Any]]] = None
 
 
 class BriefIn(BaseModel):
@@ -140,13 +144,14 @@ class Mt5SafetyIn(BaseModel):
 
 class DeepIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
-    provider_id: Optional[str] = Field(None, max_length=64)
+    provider_id: Optional[str] = Field(None, max_length=64)  # an explicit provider (wins over the deep route)
+    chat_provider_id: Optional[str] = Field(None, max_length=64)  # the chat's provider: the deep route's "same as chat"
     account_id: Optional[str] = Field(None, max_length=64)
     chart: dict[str, Any] = Field(default_factory=dict)
 
 
 class EvalRunIn(BaseModel):
-    provider_id: str = Field(min_length=1, max_length=64)
+    provider_id: str = Field(min_length=1, max_length=64)  # "offline", a provider id, or "@route" = the evals route (never a default, a live run spends)
     case_ids: Optional[list[str]] = Field(None, max_length=50)
 
 
@@ -414,16 +419,25 @@ def register(app: Any, engine: Any, deps: list[Any], start: bool = False) -> Non
     def provider_by_id(pid: str):
         return next((p for p in engine.settings.ai.providers if p.id == pid), None)
 
-    def default_pid() -> str:
-        return get_instructions(store)["default_provider"] or engine.settings.ai.default_provider
-
     def routing_view() -> dict[str, Any]:
         cfg = engine.settings.ai
         r = get_routing(store)
-        prim = provider_by_id(default_pid())
+        chat = mr.resolve_chat(store, cfg)
+        prim = chat.cfg
+        ins = get_instructions(store)
+        legacy = {"deep": ins["analysis_provider"], "brief": brief_mod.get_settings(store)["provider_id"]}
+        resolved = {"chat": chat.public()}
+        for name in mr.ROUTES[1:]:
+            resolved[name] = mr.resolve(store, cfg, name, chat=prim, legacy=legacy.get(name, "")).public()
+        today, month = route_spend_since(store, cfg, day_start_ms()), route_spend_since(store, cfg, month_start_ms())
         return {**r, "chain": [p.id for p in fallback_chain(store, cfg, prim)] if prim else [],
-                "providers": [{"id": p.id, "label": p.label or p.id, "free": is_free(p), "local": looks_local(p)}
+                "providers": [{"id": p.id, "label": p.label or p.id, "free": is_free(p), "local": looks_local(p),
+                               "model": p.model, "kind": p.kind, "problem": mr.provider_problem(p),
+                               "price_in_per_mtok": p.price_in_per_mtok, "price_out_per_mtok": p.price_out_per_mtok}
                               for p in cfg.providers],
+                "route_names": [{"id": n, "label": mr.ROUTE_LABELS[n]} for n in mr.ROUTES], "resolved": resolved,
+                "route_spend": {n: {"today_usd": today.get(n, 0.0), "month_usd": month.get(n, 0.0),
+                                    "daily_budget_usd": r["routes"][n]["daily_budget_usd"]} for n in mr.ROUTES},
                 "spend": {"today_usd": day_spend(store, cfg), "month_usd": month_spend(store, cfg),
                           "monthly_budget_usd": cfg.monthly_budget_usd, "daily_budget_usd": r["daily_budget_usd"]},
                 "cache_month": cache_saved_since(store, cfg, month_start_ms())}
@@ -433,16 +447,22 @@ def register(app: Any, engine: Any, deps: list[Any], start: bool = False) -> Non
         return routing_view()
 
     @app.put("/ai/routing", dependencies=A)
-    async def routing_put(body: RoutingIn):
+    async def routing_put(body: RoutingIn, x_tt_remote: str = Header(default="")):
+        # which models may spend, and how much: PC only (remote.py blocks it on the gateway too)
+        _pc_only(x_tt_remote, "model routing and budgets")
         ids = {p.id for p in engine.settings.ai.providers}
         bad_ids = [p for p in body.fallback if p not in ids]
         if bad_ids:
             raise HTTPException(400, f"no AI provider {bad_ids[0]}")
-        if body.news_reader and body.news_reader not in ids:
+        if body.news_reader and body.news_reader != mr.SAME_AS_CHAT and body.news_reader not in ids:
             raise HTTPException(400, f"no AI provider {body.news_reader}")
         try:
+            routes = None
+            if body.routes is not None:
+                cur = get_routing(store)["routes"]
+                routes = mr.validate_routes({**cur, **body.routes}, ids, engine.settings.ai.providers)
             set_routing(store, body.fallback, body.auto_ollama, body.daily_budget_usd, body.context_budget_tokens,
-                        body.news_reader)
+                        body.news_reader, routes)
         except ValueError as e:
             raise bad(e) from e
         return routing_view()
@@ -493,21 +513,32 @@ def register(app: Any, engine: Any, deps: list[Any], start: bool = False) -> Non
         return {"ok": True, "status": "dismissed"}
 
     # ----- deep analysis (bull / bear / risk / judge) ----------------------------------------------
-    def deep_provider(pid: Optional[str]):
-        ins = get_instructions(store)
-        want = pid or ins["analysis_provider"] or ins["default_provider"] or engine.settings.ai.default_provider
-        p = provider_by_id(want)
-        if p is None:
-            raise HTTPException(400, f"no AI provider {want}")
-        return p
+    def deep_provider(pid: Optional[str], chat_pid: Optional[str] = None) -> tuple[Any, str]:
+        """An explicit provider, else the deep route, else "Provider for market analysis", else the chat model (the
+        chat's own provider when the app sends it). Returns (config, note)."""
+        if pid:
+            p = provider_by_id(pid)
+            if p is None:
+                raise HTTPException(400, f"no AI provider {pid}")
+            return p, ""
+        chat = provider_by_id(chat_pid) if chat_pid else None
+        if chat_pid and chat is None:
+            raise HTTPException(400, f"no AI provider {chat_pid}")
+        r = mr.resolve(store, engine.settings.ai, "deep", chat=chat, legacy=get_instructions(store)["analysis_provider"])
+        if r.cfg is None:
+            raise HTTPException(400, r.note or "no AI provider is set up")
+        return r.cfg, r.note
 
     @app.get("/ai/deep/estimate", dependencies=A)
     async def deep_estimate(provider_id: Optional[str] = Query(None, max_length=64), q: str = Query("", max_length=4000),
-                            symbol: Optional[str] = Query(None, max_length=20)):
+                            symbol: Optional[str] = Query(None, max_length=20),
+                            chat_provider_id: Optional[str] = Query(None, max_length=64)):
         from .deep import estimate
 
-        p = deep_provider(provider_id)
+        p, note = deep_provider(provider_id, chat_provider_id)
         out = estimate(store, engine.settings.ai, p, q, symbol)
+        if note:
+            out["route_note"] = note
         r = get_routing(store)
         out["daily_budget_usd"] = r["daily_budget_usd"]
         out["today_usd"] = day_spend(store, engine.settings.ai)
@@ -517,11 +548,12 @@ def register(app: Any, engine: Any, deps: list[Any], start: bool = False) -> Non
     async def deep_run(body: DeepIn):
         from .deep import DeepAnalysis
 
-        p = deep_provider(body.provider_id)
+        p, note = deep_provider(body.provider_id, body.chat_provider_id)
         if body.account_id and body.account_id not in engine.accounts:
             raise HTTPException(400, f"no account {body.account_id}")
         try:
-            runner = DeepAnalysis(engine, engine.settings.ai, p, account_id=body.account_id or "", chart=body.chart)
+            runner = DeepAnalysis(engine, engine.settings.ai, p, account_id=body.account_id or "", chart=body.chart,
+                                  route_note=note)
         except Exception as e:  # noqa: BLE001 - e.g. the provider's key is missing
             raise HTTPException(400, f"cannot start the provider: {str(e)[:200]}") from e
 
