@@ -1,8 +1,8 @@
 // SEC-01 compact banner: ONE line while MT5's internal MCP/AI server looks ON.
 // Boss 2026-12-22: the old 3-line red block ate the screen. Now: single line,
 // details on expand (title tooltip too), dismissible for the session — but a
-// small red lock chip always remains so the locked state is never hidden.
-// Lock behaviour is engine-side and unchanged. Turning MCP off is Boss's clicks.
+// small warning chip always remains so the state is never hidden.
+// Boss 2026-12-22 10:40 PM: warning only, orders allowed. Turning MCP off is Boss's clicks.
 import { useEffect, useState } from 'react';
 import { api, onEvent } from '../lib/api';
 import { mcpBanner, parseMcpGuard, type McpGuardStatus } from './mcpGuard';
@@ -31,13 +31,13 @@ export function McpGuardBanner() {
       <button type="button" className="mcp-guard-chip" role="alert"
         title={`${banner.title}. ${banner.detail} ${banner.fix}`}
         onClick={() => setOpen(true)}>
-        🔒 MT5 MCP ON — new orders locked
+        ⚠ MT5 MCP ON — warning only
       </button>
     );
   }
   return (
     <div className="mcp-guard-banner" role="alert" title={`${banner.detail} ${banner.fix}`}>
-      <b>🔒 {banner.title}</b>
+      <b>⚠ {banner.title}</b>
       <button type="button" className="mcp-guard-btn" onClick={() => setOpen((v) => !v)}>
         {open ? 'Hide' : 'Details'}
       </button>

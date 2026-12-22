@@ -8,16 +8,16 @@ const ON = {
   checked_ms: 1766400000000,
   config_files: 2,
   fix_steps: 'In every MT5 terminal: Tools > Options > MCP tab: untick "Enable internal server"',
-  orders_locked: true,
+  orders_locked: false,
 };
 
 test('banner shows while MCP detected, with reason and fix steps', () => {
   const b = mcpBanner(parseMcpGuard(ON));
   assert.ok(b);
   assert.match(b.title, /MCP\/AI server looks ON/);
-  assert.match(b.title, /locked/);
+  assert.match(b.title, /warning only, orders allowed/);
   assert.match(b.detail, /22346/);
-  assert.match(b.detail, /Closing or modifying/);
+  assert.match(b.detail, /Orders here still work/);
   assert.match(b.fix, /Enable internal server/);
 });
 

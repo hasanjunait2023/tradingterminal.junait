@@ -65,3 +65,11 @@ test('volume cap never exceeds what Boss saw', () => {
   assert.equal(volumeCap(null, null), undefined);
   assert.equal(volumeCap(0, 0), undefined);
 });
+
+test('compactReason: MCP lock text becomes one warning line; dedupe kills repeats', async () => {
+  const { compactReason, dedupeReasons } = await import('../src/panels/ticketStable.ts');
+  const long = "MT5's internal MCP/AI server looks ON (127.0.0.1:22346); it can trade around this app's risk engine. Warning only — orders are allowed. In every MT5 terminal: Tools > Options > MCP tab: untick Enable internal server";
+  assert.equal(compactReason(long), '⚠ MT5 MCP/AI ON — warning only, orders allowed');
+  assert.deepEqual(dedupeReasons([long, long, ' other ', 'other']), [long, 'other']);
+  assert.ok(compactReason('x'.repeat(200)).length <= 110);
+});

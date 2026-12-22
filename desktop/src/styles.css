@@ -68,6 +68,7 @@ button > .icon:only-child { display:block; }
 .placeholder { padding:24px; color:var(--muted); }
 /* the order form: a thin frame says which kind of account it sends to (real money in red, prop in amber) */
 .ticket { padding:12px; display:flex; flex-direction:column; gap:8px; height:100%; overflow:auto; border:1px solid transparent; }
+.ticket > * { flex:none; } /* long refusal text must never shrink/overlap Confirm (Boss 2026-12-22) */
 .ticket.live { border-color:var(--bad); } .ticket.demo { border-color:transparent; } .ticket.prop { border-color:var(--warn); }
 .ticket-head { display:flex; justify-content:space-between; align-items:baseline; } .ticket-head .sym { font-size:16px; font-weight:600; }
 /* order panel stability: ticks move only the bid/ask text — fixed-width tabular figures,

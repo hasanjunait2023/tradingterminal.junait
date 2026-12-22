@@ -332,7 +332,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     @app.get("/mcp-guard", dependencies=A)
     async def mcp_guard_status():
         # SEC-01: MT5 internal MCP/AI server probe state; the desktop shows a red banner and new
-        # MT5 orders are locked while detected. Status only — nothing here can unlock or connect.
+        # warning only while detected (Boss 2026-12-22). Status only — nothing here can connect.
         return engine.mcp_guard.status()
     @app.get("/accounts/{account_id}/latency", dependencies=A)
     async def account_latency(account_id: str):
