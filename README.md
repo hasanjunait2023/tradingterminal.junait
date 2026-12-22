@@ -68,8 +68,8 @@ The app opens with the Paper (simulator) account. Click ⚙ (top right):
 - Add an MT5 account: name, demo/live/prop, server, login, password, terminal path
   (`C:\MT5\exness-demo-1\terminal64.exe`), and a symbol map if your account uses suffixes
   (`XAUUSD=XAUUSDm, EURUSD=EURUSDm`). Restart the app to connect it.
-- AI keys: pick a provider and paste its key. For Ollama nothing is needed. Base URL and model of
-  every provider (your own proxy too) are in `%LOCALAPPDATA%\TradingTerminal\settings.json`.
+- AI: open the AI panel > AI settings > **Providers** (section 14b). Pick a subscription, an API or a local model,
+  paste a key if it needs one, press Test connection.
 
 ## 5. Daily use
 - Ctrl+K: command bar (`XAUUSD M5`, `eurusd h1`, `market`, `quant`, `close all`).
@@ -237,9 +237,39 @@ as price alerts (type it in ⚙ yourself) and your chat id.
   AI settings has a Verify button. A remote embeddings server is allowed only with its own checkbox.
 - From the phone the AI cannot store a memory, note or alert directly: it becomes a Confirm card for the PC.
 - Search understands English, Bangla and Banglish (gold, গোল্ড, সোনা, XAUUSD).
-- **AI settings** (button in the AI panel): Knowledge, Skills, Memory, Analyses, Instructions (your custom
+- **AI settings** (button in the AI panel): Providers (section 14b), Knowledge, Skills, Memory, Analyses, Instructions (your custom
   instructions, default and analysis provider, routing and budget, MT5 safety), Evals (offline and live test cases
   with history, so you can compare models on your own questions).
+
+## 14b. AI providers: any AI, ready-made (AI settings > Providers)
+Every option has a ready card with setup steps in Bangla (English with one tick), what was found on this PC, and a
+Test connection button that sends one tiny prompt and says in Bangla and English what to do if it fails (not
+installed, not logged in, bad key, wrong model, server not running, rate limit).
+- **Subscriptions** (no per-token cost; you log in once yourself in a terminal, the app never sees a password):
+  Claude Pro/Max via Claude Code (`claude`), ChatGPT Plus/Pro via the OpenAI Codex CLI (`codex login`), Google Gemini
+  via the Gemini CLI (`gemini`, free with a Google login), GitHub Copilot via the Copilot CLI (`copilot`, then
+  `/login`), and Google's Antigravity CLI (`agy`, Google sign-in: `agy login`; the same Google account works with the
+  Gemini CLI card too). The app runs them with no tools (they cannot edit files or run commands), in an empty folder,
+  with no API key of any provider in their environment, and reads their JSON output. Antigravity's card carries a
+  "Read Google's terms" note: Google's terms allow headless use but forbid using it as a raw model proxy for another
+  agent loop, and Google may keep and review what you send.
+- **API keys**: Anthropic, OpenAI, Google Gemini (AI Studio key), OpenRouter, Groq, DeepSeek, Mistral, xAI Grok, Azure
+  OpenAI (endpoint + deployment + API version), Together, Fireworks, or any OpenAI-compatible endpoint / your own
+  proxy. The key goes to Windows Credential Manager and is never shown again, written to settings.json or sent to the
+  phone. Prices are filled where the provider publishes them (checked 2026-12-22; they change). A paid API with no
+  price is not counted by the budget cap: type its price.
+- **Local**: Ollama (port 11434), LM Studio (1234), llama.cpp server (9931); no key, this PC only.
+- **Free router**: FreeLLMAPI (MIT, github.com/tashfeenahmed/freellmapi), an OpenAI-compatible router on this PC
+  (desktop app from the Microsoft Store on port 31415, or Docker on 3001) that spreads requests over the free tiers of
+  providers whose keys you add in its dashboard. Model `auto` (or `auto:fast`, `auto:smart`), its one unified key
+  (`freellmapi-…`) goes to Credential Manager, price 0, and each answer says which model really wrote it (its
+  `X-Routed-Via` header). Its card warns before you add it: every prompt (chart data, account figures, journal notes)
+  goes to those third-party companies, its README says "personal experimentation only", free tiers can change or
+  stop, and it is not recommended for deep analysis or the morning brief (those routes get a note when they only use
+  it as "same as chat").
+- **Fallback order**: if a provider fails, the next one answers and the reply says which and why. Works with the model
+  per kind of work (that route's provider first, then this order).
+- Adding, editing, removing, keys, tests and the order are PC-only (refused through remote access).
 
 ## Pine worker
 If Pine scripts do not run and a toast says the Pine engine file is missing, run `npm run pine-worker` in

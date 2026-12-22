@@ -111,7 +111,7 @@ def validate_routes(routes: dict[str, Any], provider_ids: Optional[set[str]] = N
             if not MODEL_RE.match(model):
                 raise ValueError(f"route {r}: bad model name")
             p = by_id.get(pid)
-            if p is not None and p.kind == "cli":
+            if p is not None and p.kind == "cli" and not p.cli_kind:
                 raise ValueError(f"route {r}: a CLI provider's model is set by its command, not here")
             if p is None or model != p.model:
                 rec["model"] = model
@@ -163,6 +163,19 @@ def provider_problem(p: AIProviderConfig) -> str:
         except Exception:  # noqa: BLE001 - an unreadable credential store: treat as missing
             return f"the API key of {p.label or p.id} cannot be read"
     return ""
+
+
+def caution(route: str, p: AIProviderConfig) -> str:
+    """A note when "same as chat" puts a route on a provider whose preset is not recommended for it (a free-tier
+    router for deep analysis or the morning brief). The provider is still used: he picks another one in Model
+    routing. A provider he picked for the route himself gets no note."""
+    from .presets import preset_of
+
+    pre = preset_of(p)
+    if pre is None or route not in (pre.extra.get("not_for_routes") or ()):
+        return ""
+    return (f"{ROUTE_LABELS[route]}: {p.label or p.id} is not recommended for this (the model it picks changes, and "
+            f"tool calls may be weak); pick a provider for it in Model routing")
 
 
 def derive(p: AIProviderConfig, rec: dict[str, Any]) -> AIProviderConfig:
@@ -218,6 +231,8 @@ def resolve(store: Store, ai_cfg: AIConfig, route: str, chat: Optional[AIProvide
 
     def chat_model(note: str = "", wanted: str = "") -> Resolved:
         base = chat if chat is not None else resolve_chat(store, ai_cfg).cfg
+        if not note and base is not None:
+            note = caution(route, base)
         return Resolved(route, base, "chat", note, wanted)
 
     if route == "news":

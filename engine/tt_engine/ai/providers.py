@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shlex
 from typing import Any, Optional
 
@@ -43,6 +44,19 @@ class ChatResult(BaseModel):
     raw_stop: str = ""
     cache_read: int = 0   # prompt tokens read from the provider's cache (part of tokens_in)
     cache_write: int = 0  # prompt tokens written to the cache (part of tokens_in; Anthropic bills them at 1.25x)
+    # the model that really answered, when the endpoint is a router that says so (FreeLLMAPI's X-Routed-Via header,
+    # "<platform>/<model>"); "" otherwise
+    served_by: str = ""
+
+
+_ROUTED_VIA = re.compile(r"^[\w.:/@+~-]{1,120}$")
+
+
+def clean_routed_via(value: Optional[str]) -> str:
+    """A router's X-Routed-Via value as plain "<platform>/<model>" text, or "" when it holds anything else (it is
+    shown in the chat and written to the audit log)."""
+    v = (value or "").strip()[:120]
+    return v if _ROUTED_VIA.match(v) else ""
 
 
 # price factors of cached prompt tokens relative to the normal input price: Anthropic documents 0.1x for reads and
@@ -57,7 +71,16 @@ def public_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class ProviderError(RuntimeError):
-    pass
+    """code: why it failed (presets.CODES: not_logged_in, bad_key, model_not_found, server_down, rate_limit, timeout,
+    not_installed, bad_reply, unknown). The fallback chain moves on for every code; the connection test explains it."""
+
+    def __init__(self, message: str = "", code: str = "", status: Optional[int] = None):
+        super().__init__(message)
+        self.status = status
+        if not code:
+            from .presets import classify_error
+            code = classify_error(message, status)
+        self.code = code
 
 
 class Provider:
@@ -65,41 +88,63 @@ class Provider:
         self.cfg = cfg
         self.api_key = api_key if api_key is not None else secrets.get_secret(cfg.key_ref)
         self.client = client
+        self.last_headers: dict[str, str] = {}
 
     async def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ChatResult:
         raise NotImplementedError
 
     async def _post(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
         own = self.client is None
-        client = self.client or httpx.AsyncClient(timeout=120)
+        client = self.client or httpx.AsyncClient(timeout=float(self.cfg.timeout_s or 120))
+        name = self.cfg.label or self.cfg.id
+        shown = url.split("?", 1)[0]
         try:
             r = await client.post(url, headers=headers, json=body)
+        except httpx.TimeoutException as e:
+            raise ProviderError(f"{name}: no answer from {shown} in time", code="timeout") from e
         except httpx.HTTPError as e:
-            raise ProviderError(f"{self.cfg.label or self.cfg.id}: cannot reach {url}: {e}") from e
+            raise ProviderError(f"{name}: cannot reach {shown}: {type(e).__name__}", code="server_down") from e
         finally:
             if own:
                 await client.aclose()
+        self.last_headers = {k.lower(): v for k, v in r.headers.items()}
         if r.status_code >= 400:
-            raise ProviderError(f"{self.cfg.label or self.cfg.id}: HTTP {r.status_code}: {r.text[:400]}")
-        return r.json()
+            raise ProviderError(f"{name}: HTTP {r.status_code}: {r.text[:400]}", status=r.status_code)
+        try:
+            return r.json()
+        except ValueError as e:
+            raise ProviderError(f"{name}: the answer is not JSON: {r.text[:200]}", code="bad_reply") from e
+
+
+def chat_url(cfg: AIProviderConfig) -> str:
+    """Azure OpenAI: {endpoint}/openai/deployments/{deployment}/chat/completions?api-version=...; every other
+    OpenAI-compatible server: {base_url}/chat/completions."""
+    if cfg.azure_deployment:
+        from urllib.parse import quote
+        return (f"{cfg.base_url.rstrip('/')}/openai/deployments/{quote(cfg.azure_deployment, safe='')}/chat/completions"
+                f"?api-version={quote(cfg.api_version or '2024-10-21', safe='')}")
+    return cfg.base_url.rstrip("/") + "/chat/completions"
 
 
 class OpenAICompatible(Provider):
     async def chat(self, messages, tools):
         headers = {"Content-Type": "application/json"}
         if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+            if self.cfg.azure_deployment:
+                headers["api-key"] = self.api_key  # Azure OpenAI's key header
+            else:
+                headers["Authorization"] = f"Bearer {self.api_key}"
         body: dict[str, Any] = {"model": self.cfg.model, "messages": public_messages(messages),
                                 "max_tokens": self.cfg.max_output_tokens}
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
             body["tool_choice"] = "auto"
-        data = await self._post(self.cfg.base_url.rstrip("/") + "/chat/completions", headers, body)
+        data = await self._post(chat_url(self.cfg), headers, body)
         try:
             choice = data["choices"][0]
             msg = choice["message"]
         except (KeyError, IndexError) as e:
-            raise ProviderError(f"unexpected response: {str(data)[:300]}") from e
+            raise ProviderError(f"unexpected response: {str(data)[:300]}", code="bad_reply") from e
         calls = []
         for tc in msg.get("tool_calls") or []:
             args = tc.get("function", {}).get("arguments") or "{}"
@@ -113,7 +158,7 @@ class OpenAICompatible(Provider):
         cached = details.get("cached_tokens") if isinstance(details, dict) else 0
         return ChatResult(text=msg.get("content") or "", tool_calls=calls, tokens_in=usage.get("prompt_tokens", 0) or 0,
                           tokens_out=usage.get("completion_tokens", 0) or 0, raw_stop=choice.get("finish_reason") or "",
-                          cache_read=int(cached or 0))
+                          cache_read=int(cached or 0), served_by=clean_routed_via(self.last_headers.get("x-routed-via")))
 
 
 def system_blocks(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -219,34 +264,99 @@ class Anthropic(Provider):
 
 
 class CLIProvider(Provider):
-    """Runs a local CLI (subscription login) with the conversation as plain text on stdin."""
+    """Runs a local CLI (subscription login) with the conversation as plain text on stdin.
+
+    With cli_kind (an official CLI from the presets) the app builds the command: no tools, read-only, JSON output,
+    the npm .cmd shim resolved to node + script on Windows (cli_support.py). Without it, `command` runs as written
+    and its stdout is the answer (settings files from before the presets)."""
+
+    def launch(self, aux_dir: str = "") -> tuple[list[str], dict[str, str]]:
+        """(argv, env) for this entry. Raises ProviderError(code=not_installed) when the program is not found.
+        aux_dir: the temporary folder with the files the CLI reads (cli_support.aux_files), outside its cwd."""
+        import os
+        import sys
+
+        from . import cli_support as cs
+
+        windows = sys.platform == "win32"
+
+        def read_text(path: str) -> str:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read(20000)
+
+        kind = self.cfg.cli_kind
+        if kind:
+            name = cs.EXE.get(kind)
+            if not name:
+                raise ProviderError(f"unknown CLI {kind}", code="not_installed")
+            path = cs.resolve_executable(name, os.environ, windows, os.path.isfile)
+            if not path:
+                raise ProviderError(f"{self.cfg.label or self.cfg.id}: `{name}` not found on this PC", code="not_installed")
+            launcher, via_cmd = cs.launcher_for(path, windows, read_text, os.path.isfile, os.environ)
+            try:
+                argv = cs.build_argv(kind, launcher, self.cfg.model, aux_dir)
+                if via_cmd:
+                    cs.check_cmd_args(argv[1:])
+            except ValueError as e:
+                raise ProviderError(str(e), code="unknown") from e
+            return argv, cs.cli_env(kind, os.environ)
+        if not self.cfg.command:
+            raise ProviderError("no command set for this CLI provider", code="not_installed")
+        parts = shlex.split(self.cfg.command, posix=True)
+        path = cs.resolve_executable(parts[0], os.environ, windows, os.path.isfile) if not os.path.isabs(parts[0]) else parts[0]
+        if not path:
+            raise ProviderError(f"command not found: {parts[0]}", code="not_installed")
+        launcher, via_cmd = cs.launcher_for(path, windows, read_text, os.path.isfile, os.environ)
+        if via_cmd:
+            try:
+                cs.check_cmd_args(parts[1:])
+            except ValueError as e:
+                raise ProviderError(str(e), code="unknown") from e
+        return launcher + parts[1:], cs.cli_env("", os.environ)
 
     async def chat(self, messages, tools):
-        if not self.cfg.command:
-            raise ProviderError("no command set for this CLI provider")
-        prompt = render_transcript(messages)
-        # Run in an empty folder with a minimal environment: the CLI only answers text, it gets no
-        # access to this app's files or secrets (tool results it reads may contain injected text).
         import os
         import tempfile
-        keep = ("PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP", "LANG")
-        env = {k: v for k, v in os.environ.items() if k in keep}
-        with tempfile.TemporaryDirectory(prefix="tt-cli-") as cwd:
+
+        from . import cli_support as cs
+
+        prompt = render_transcript(messages)
+        timeout = float(self.cfg.timeout_s or 300)
+        kind = self.cfg.cli_kind
+        # Run in an empty folder with a minimal environment: the CLI only answers text, it gets no
+        # access to this app's files or secrets (tool results it reads may contain injected text). A CLI that reads
+        # a settings file of ours (the Antigravity CLI) gets it in a second folder, so the working folder stays empty.
+        with tempfile.TemporaryDirectory(prefix="tt-cli-") as cwd, \
+                tempfile.TemporaryDirectory(prefix="tt-cli-cfg-") as aux:
+            if kind and cs.needs_aux_dir(kind):
+                for name, text in cs.aux_files(kind).items():
+                    with open(os.path.join(aux, name), "w", encoding="utf-8") as f:
+                        f.write(text)
+            argv, env = self.launch(aux)
             try:
                 proc = await asyncio.create_subprocess_exec(
-                    *shlex.split(self.cfg.command, posix=True), stdin=asyncio.subprocess.PIPE, cwd=cwd, env=env,
+                    *argv, stdin=asyncio.subprocess.PIPE, cwd=cwd, env=env,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            except FileNotFoundError as e:
-                raise ProviderError(f"command not found: {self.cfg.command.split()[0]}") from e
+            except (FileNotFoundError, PermissionError, OSError) as e:
+                raise ProviderError(f"{self.cfg.label or self.cfg.id}: cannot start {argv[0]}: {type(e).__name__}",
+                                    code="not_installed") from e
             try:
-                out, err = await asyncio.wait_for(proc.communicate(prompt.encode("utf-8")), timeout=300)
+                out, err = await asyncio.wait_for(proc.communicate(cs.stdin_bytes(kind, prompt)), timeout=timeout)
             except asyncio.TimeoutError as e:
                 proc.kill()
                 await proc.wait()
-                raise ProviderError("the CLI did not answer in 5 minutes") from e
-        if proc.returncode != 0:
-            raise ProviderError(f"CLI exited {proc.returncode}: {err.decode('utf-8', 'replace')[:300]}")
-        return ChatResult(text=out.decode("utf-8", "replace").strip())
+                raise ProviderError(f"{self.cfg.label or self.cfg.id}: the CLI did not answer in {timeout:g} s",
+                                    code="timeout") from e
+        stdout, stderr = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+        if not self.cfg.cli_kind:
+            if proc.returncode != 0:
+                raise ProviderError(f"CLI exited {proc.returncode}: {stderr[:300]}", code="")
+            return ChatResult(text=stdout.strip())
+        try:
+            r = cs.parse_output(self.cfg.cli_kind, stdout, stderr, proc.returncode or 0)
+        except cs.CLIFailure as e:
+            raise ProviderError(f"{self.cfg.label or self.cfg.id}: {e}", code=e.code) from e
+        return ChatResult(text=r["text"], tokens_in=r["tokens_in"], tokens_out=r["tokens_out"], cache_read=r["cache_read"])
 
 
 def render_transcript(messages: list[dict[str, Any]]) -> str:

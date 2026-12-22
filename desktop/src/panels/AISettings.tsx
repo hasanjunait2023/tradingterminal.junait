@@ -5,14 +5,16 @@ import { toast } from '../lib/store';
 import { ROUTE_HELP, ROUTE_IDS, SAME_AS_CHAT, resolvedLine, routeErrors, routesDirty, routesFormFrom, routesPayload, spendLine,
   type RouteId, type RoutesForm } from './aiRoutes.ts';
 import './ai.css';
+import { ProvidersTab } from './AIProviders';
 import { Icon } from './Icon';
 
-// AI settings: everything the assistant knows and keeps is visible and editable here: the knowledge base,
+// AI settings: which AI answers (Providers: subscriptions, API keys, local models, test, fallback order) and
+// everything the assistant knows and keeps is visible and editable here: the knowledge base,
 // skills (with version history), long-term memory, the analysis track record, custom instructions and evals.
 
-type Tab = 'knowledge' | 'skills' | 'memory' | 'analyses' | 'instructions' | 'evals';
+type Tab = 'providers' | 'knowledge' | 'skills' | 'memory' | 'analyses' | 'instructions' | 'evals';
 const TABS: [Tab, string][] = [
-  ['knowledge', 'Knowledge'], ['skills', 'Skills'], ['memory', 'Memory'], ['analyses', 'Analyses'],
+  ['providers', 'Providers'], ['knowledge', 'Knowledge'], ['skills', 'Skills'], ['memory', 'Memory'], ['analyses', 'Analyses'],
   ['instructions', 'Instructions'], ['evals', 'Evals'],
 ];
 const KB_KINDS = ['rules', 'strategy', 'methodology', 'research', 'broker', 'prop', 'note'];
@@ -73,6 +75,7 @@ export function AISettings({ onClose, providers, initialTab = 'knowledge' }: { o
           ))}
         </div>
         <div className="ais-body" role="tabpanel" id={`ais-panel-${tab}`} aria-labelledby={`ais-tab-${tab}`}>
+          {tab === 'providers' && <ProvidersTab />}
           {tab === 'knowledge' && <KnowledgeTab />}
           {tab === 'skills' && <SkillsTab />}
           {tab === 'memory' && <MemoryTab />}

@@ -846,6 +846,8 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     from .ai import routes as ai_routes  # knowledge base, skills, memory, evals
     ai_routes.register(app, engine, A, start_engine)
+    from .ai import provider_routes  # AI provider presets: add, key, test, remove (PC only)
+    provider_routes.register(app, engine, A, settings_file)
     from . import reliability  # backups, restore, start-up reconciliation, no-SL watch
     reliability.register(app, engine, A, settings_file, start_engine)
     from . import order_resolve  # resolve an order whose send result is unknown, by hand

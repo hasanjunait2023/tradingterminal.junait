@@ -44,6 +44,17 @@ class AIProviderConfig(BaseModel):
     native_tools: bool = True  # False: use the text tool protocol (any model, CLI subscriptions)
     price_in_per_mtok: float = 0.0  # USD per 1M input tokens, for the monthly budget cap
     price_out_per_mtok: float = 0.0
+    # set when the entry was made from a preset in AI settings > Providers (ai/presets.py); "" = hand-written
+    preset: str = ""
+    # kind=cli: which official CLI this is (claude_code | codex | gemini | copilot). With it the app builds the
+    # command itself (no-tools / read-only flags, JSON output, Windows .cmd shims resolved) and `command` is only
+    # shown; without it `command` runs as written and its stdout is the answer (older settings files)
+    cli_kind: str = ""
+    timeout_s: int = Field(300, ge=10, le=1800)  # how long one answer may take (CLIs, slow local models)
+    # Azure OpenAI: base_url is the resource endpoint (https://NAME.openai.azure.com), the key goes in the api-key
+    # header, and requests go to /openai/deployments/{azure_deployment}/chat/completions?api-version=...
+    azure_deployment: str = ""
+    api_version: str = ""
 
 
 class AIConfig(BaseModel):
@@ -100,7 +111,8 @@ def default_settings() -> Settings:
                 AIProviderConfig(id="ollama", label="Ollama (local, free)", base_url="http://127.0.0.1:11434/v1",
                                  model="qwen2.5:14b", vision=False),
                 AIProviderConfig(id="claude-cli", kind="cli", label="Claude subscription (Claude Code CLI)",
-                                 command="claude -p --output-format text --tools \"\"", native_tools=False, vision=False),
+                                 command="claude -p --output-format json --tools \"\"", native_tools=False, vision=False,
+                                 preset="claude-code", cli_kind="claude_code"),
                 AIProviderConfig(id="custom", label="My proxy (OpenAI-compatible)", base_url="http://127.0.0.1:8080/v1",
                                  model="", key_ref="ai:custom"),
                 AIProviderConfig(id="openrouter", label="OpenRouter", base_url="https://openrouter.ai/api/v1",

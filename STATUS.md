@@ -2,6 +2,60 @@
 
 Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 381 of 404 present, 13 partial, 4 still to build, 6 not possible free).
 
+## 2026-12-22 evening: AI provider presets (any AI without getting stuck)
+
+AI settings > Providers (`desktop/src/panels/AIProviders.tsx`, `aiProviders.ts`): ready cards grouped Subscriptions /
+API key / Local, each with Bangla setup steps, what was found on the PC (CLI on PATH, local server answering, key
+saved), model picker with prices, key field (password, straight to the credential store), Test connection with a
+Bangla + English reason, fallback order (up/down/save), remove.
+- Engine: `ai/presets.py` (19 presets: Claude Code, Codex CLI, Gemini CLI, Copilot CLI; Anthropic, OpenAI, Gemini,
+  OpenRouter, Groq, DeepSeek, Mistral, xAI, Azure OpenAI, Together, Fireworks, custom endpoint; Ollama, LM Studio,
+  llama.cpp; error codes and explanations), `ai/cli_support.py` (each CLI's no-tools / read-only flags, minimal
+  environment without keys, Windows PATH + npm `.cmd` shim resolution to node + script, JSON output parsing),
+  `ai/provider_routes.py` (`GET /ai/presets`, `GET/POST /ai/providers`, `PUT/DELETE /ai/providers/{id}`,
+  `POST/DELETE /ai/providers/{id}/key`, `POST /ai/providers/{id}/test`, `PUT /ai/providers-fallback`; all changes
+  PC-only and in `remote.py` ALWAYS_BLOCKED). Azure OpenAI uses the deployments URL, `api-version` and the `api-key`
+  header. Every flag, URL, model name and price was read from the official docs on 2026-12-22 (sources in
+  `docs/AI_RESEARCH.md` section 8); prices not published in a usable form are 0 and the UI says so.
+- Text tool protocol (CLIs, small local models): strict parse of every ```tool block; a block that can't be read is
+  never run or shown, the model gets one correction note, then a clear error. The fallback chain now records which
+  provider failed and why (`fallbacks` in the usage event, `code` on each fallback event).
+- Tests: `engine/tests/test_ai_presets.py` (37, fake CLI scripts incl. not logged in, timeout, missing program, bad
+  tool blocks, Windows paths and shims as pure functions); `desktop/test/aiProviders.test.ts` (5);
+  `tests-ui/ui_ai_presets.mjs` (21 checks, mock OpenAI-compatible server + fake `claude`, zero page errors).
+  Engine 643 passed, desktop 122 passed, `ui_ai_presets`, `ui_ai_settings`, `ui_ai` pass.
+- Not verified here (needs his PC and accounts): the real CLIs' logins and outputs, Windows `.cmd` shims on disk,
+  real API keys. VERIFY-ON-PC 44-49.
+- Added later the same day: two more presets (21 in all), each checked in its official docs on 2026-12-22.
+  - FreeLLMAPI, a new group "Free router" (OpenAI-compatible router on this PC over the free tiers of providers he adds
+    in it; MIT). Default `http://127.0.0.1:31415/v1` (the Microsoft Store desktop app's port; Docker uses 3001, the
+    port is editable, loopback only), model `auto` / `auto:fast` / `auto:smart`, its unified key `freellmapi-…` in the
+    credential store (a soft hint if a pasted key has another prefix), price 0 and not counted as an unpriced API.
+    Detection probes 31415 and 3001 (and each entry's URL) with `GET /v1/models` in 1 s, with the saved key only to a
+    loopback host (no proxy, no redirect): "Running on port N · key accepted/refused"; a 401 still means running. The
+    model that really answered (`X-Routed-Via`, cleaned to `<platform>/<model>`) is in the Test result, the usage event
+    (`served_by`, also per route), the audit row and a chat note. A warning badge and note on the card, in the Add form
+    and on the provider row (Bangla + English): prompts go to third-party companies, "personal experimentation only",
+    free tiers can change or stop, not recommended for deep analysis or the morning brief; those two routes get a
+    Model routing note when they only reach it as "same as chat" (the provider is still used; his own pick gets no
+    note). 429 and 5xx move the fallback chain on (tested).
+  - Antigravity CLI (Google sign-in, `agy`, Google's successor to Gemini CLI for personal accounts) in Subscriptions.
+    Runs as `agy --input-format stream-json --output-format stream-json --settings <file> --sandbox
+    --disable-slash-commands [--model M]`: the prompt is one stream-json user event on stdin (no command-line limit),
+    and the session-only settings file (written in its own temp folder; the working folder stays empty) pins default
+    mode, `toolPermission strict`, sandbox, no outside access and deny rules for every tool type, because a headless run
+    otherwise starts in `auto` mode since v1.5.7. Minimal environment without `GEMINI_API_KEY`, `AGY_ADC_AUTH` or a
+    custom base URL. Detection: PATH and `%LOCALAPPDATA%\agy\bin` (never run). Error codes: not installed, not logged
+    in (`agy login`; `agy login --status`), unknown model, quota, WAITING. Its card has a "Read Google's terms" note:
+    section 6 allows headless use but forbids a raw model proxy for another agent loop (suspension of Antigravity
+    access), and Google keeps and may review what is sent. The Gemini CLI and Antigravity cards each say the same
+    Google account works with the other.
+  - Tests: `engine/tests/test_ai_presets_router_agy.py` (31: mock router with X-Routed-Via, 401/429/5xx, fallback,
+    usage/audit, detection on both ports with and without the key, routes; argv, settings, stdin, env, Windows dir,
+    stream-json parsing and failures, fake `agy` checking stdin, settings outside the cwd and no keys);
+    `desktop/test/aiProviders.test.ts` (+6); `tests-ui/ui_ai_presets.mjs` (now 45 checks incl. both cards, the warning
+    badge and the served model). Engine 674 passed, desktop 128 passed, browser test passes (engine on 8801).
+
 ## 2026-12-22 afternoon: bug hunt and UI unslop
 
 Bug hunt (root cause first, a failing test before each fix; tests in `engine/tests/test_bughunt.py`, `desktop/test/apiErrors.test.ts`, `tests-ui/ui_ai_instructions_race.mjs`):
@@ -199,6 +253,14 @@ Added to VERIFY-ON-PC below as 17-26.
 41. BitLocker check in `python -m tt_engine.doctor` on Windows: OK, WARN or INFO matches what Windows shows for the data drive.
 42. AI settings > Knowledge > Semantic search shows the sqlite-vec index as loaded after `pip install -r requirements.txt`.
 43. News lock with the live ForexFactory calendar: the top bar shows the next lock; on a demo, an order inside the window is refused; the pre-news flatten only if he switches it on.
+44. AI settings > Providers > Claude Code: after Junait installs Claude Code and logs in himself with his Pro/Max account (`claude` once), the card says "CLI found on this PC", Add and test says Connected, and a chat on it answers (and can call a tool through the text protocol). Check that `claude` used the subscription, not an API key.
+45. Codex CLI with ChatGPT login (he runs `codex login` himself): Add and test says Connected with the model empty; a model from his plan also works.
+46. Gemini CLI with Google login (he runs `gemini` himself): Add and test says Connected; check that `-e none` and `--allowed-mcp-server-names tt-none` are accepted by his version (if not, the test shows the CLI's error).
+47. One API key test (he types the key himself, for example OpenAI, Anthropic or Gemini): Connected; the key is not in settings.json; a wrong key shows "API key গ্রহণ হয়নি".
+48. Ollama: with Ollama running and a model pulled, the card says "Server is running" and Add and test says Connected; with Ollama stopped the test says the server is not reachable.
+49. Fallback order: stop Ollama (or use a wrong key) on the first provider: the chat answers from the next one and the reply names who answered and why.
+50. FreeLLMAPI Test connection: after Junait installs the FreeLLMAPI app himself (Microsoft Store) and adds his own free provider keys in its dashboard, the card says "Running on port 31415" (3001 for Docker); he pastes the unified key; Test says Connected and names the model that answered; a chat answer shows the "answered with" note.
+51. Antigravity CLI Test connection: after Junait installs `agy` and signs in himself (`agy login`), the card says "CLI found on this PC" and Test says Connected; check that his `agy` version accepts `--settings <file>`, `--sandbox`, `--disable-slash-commands` and stream-json input (if not, the test shows the CLI's error), and that a run in the empty folder does not stop at a trust question (WAITING).
 The agent runbook with exact commands and PASS checks for all of these: `docs/PC_SETUP_AGENT.md`.
 
 ## Review pass (fresh-context subagent, 15 findings)
@@ -211,7 +273,7 @@ Known: the simulator resets its balance on restart while the stored peak equity 
 Binance spot sync dropped u == lastUpdateId too late and resynced without backoff (1); the latency bench could trade a prop challenge on a demo server: now needs the exact configured login and server, re-checked before every order (2); a remote device could release the kill switch (3); the Rithmic settings route could send another stored secret to any host: password ref fixed, rithmic.com only, MT5 refs fixed (4); device approval now expires after 10 minutes and uses a non-blocking banner (5); with remote.host set only that name and origin are accepted (6); static path check uses is_relative_to (7); a signed-out phone goes to the login page instead of reconnecting (8).
 
 ## Next
-1. Phase 2 (MT5 on his PC): run the setup guide, connect an Exness demo, run the VERIFY-ON-PC list (1-43). Finding 11 is fixed in code; check it with item 21.
+1. Phase 2 (MT5 on his PC): run the setup guide, connect an Exness demo, run the VERIFY-ON-PC list (1-51). Finding 11 is fixed in code; check it with item 21.
 5. Still to build (see `docs/PRODUCT_GAP_RESEARCH.md` and `docs/AI_RESEARCH.md`): nothing from the lists that can be built here;
    8-hour soak; footprint display modes and filters; broker-vs-broker data compare. (Built 2026-12-22: exposure guard,
    prop presets and tracker, copier, hotkeys, market-data store, update script and the AI items in that section.)
