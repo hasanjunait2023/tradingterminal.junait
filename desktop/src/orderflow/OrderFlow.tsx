@@ -6,14 +6,15 @@ import { api, onEvent, watchOrderFlow } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { bannerText, loadMappings, resolveFollow, type OfMapping } from './symbolMap';
 import { MappingTable } from './MappingTable';
-import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, imbalances, percentile, tpoProfiles, type FpBar } from './model';
+import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percentile, tpoProfiles, type FpBar } from './model';
+import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
 import { ReplayBar } from './ReplayBar';
 
 type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
-const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 34, RIGHT_PAD = 36;
+const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 48, RIGHT_PAD = 36;
 const LUT = heatPalette();
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
@@ -32,6 +33,7 @@ export function OrderFlowPanel() {
   const [busy, setBusy] = useState(false);
   const [streamKey, setStreamKey] = useState('');
   const [fx, setFx] = useFx();
+  const [cluster, setCluster] = useState<ClusterMode>(() => parseClusterMode(localStorage.getItem('tt.of.cluster')));
   // UX-04: follow the chart symbol by default (XAUUSD -> GC futures proxy, bannered as a proxy).
   // Manual source/symbol above are kept for when Follow is off; replay overrides follow while it runs.
   const [follow, setFollow] = useState(() => localStorage.getItem('tt.of.follow') !== '0');
@@ -54,8 +56,8 @@ export function OrderFlowPanel() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const model = useRef(new OrderFlowModel());
   const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0 });
-  const ui = useRef({ mode, showDom, dirty: true, hover: null as null | { x: number; y: number }, fx });
-  ui.current.mode = mode; ui.current.showDom = showDom; ui.current.fx = fx; ui.current.dirty = true;
+  const ui = useRef({ mode, showDom, dirty: true, hover: null as null | { x: number; y: number }, fx, cluster });
+  ui.current.mode = mode; ui.current.showDom = showDom; ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
   const markDirty = useCallback(() => { ui.current.dirty = true; }, []);
   const openReplay = (sid: string) => {
     if (source !== 'replay') localStorage.setItem('tt.of.prev', JSON.stringify({ source, symbol }));
@@ -70,8 +72,8 @@ export function OrderFlowPanel() {
   useEffect(() => {
     localStorage.setItem('tt.of.src', source); localStorage.setItem('tt.of.sym', symbol);
     localStorage.setItem('tt.of.tf', String(tf)); localStorage.setItem('tt.of.step', step); localStorage.setItem('tt.of.mode', mode);
-    localStorage.setItem('tt.of.follow', follow ? '1' : '0');
-  }, [source, symbol, tf, step, mode, follow]);
+    localStorage.setItem('tt.of.follow', follow ? '1' : '0'); localStorage.setItem('tt.of.cluster', cluster);
+  }, [source, symbol, tf, step, mode, follow, cluster]);
 
   useEffect(() => { api('/orderflow/sources').then(setSources).catch(() => {}); }, []);
 
@@ -136,7 +138,7 @@ export function OrderFlowPanel() {
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw(ctx, off, offCtx, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.hover, ui.current.fx);
+      draw(ctx, off, offCtx, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.hover, ui.current.fx, ui.current.cluster);
     };
     raf = requestAnimationFrame(loop);
 
@@ -205,7 +207,15 @@ export function OrderFlowPanel() {
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
           <button className={mode === 'tpo' ? 'on' : ''} onClick={() => setMode('tpo')} title="Market profile: one letter per 30 minutes at each price traded">TPO</button>
         </div>
+        {mode === 'footprint' ? (
+          <select value={cluster} onChange={(e) => setCluster(e.target.value as ClusterMode)} title="Cluster cell contents (ATAS modes): Bid x Ask, Delta, Volume, or Profile volume bars">
+            {CLUSTER_MODES.map(([m, l]) => <option key={m} value={m}>{l}</option>)}
+          </select>
+        ) : null}
         <FlowTools fx={fx} setFx={setFx} streamKey={streamKey} model={model.current} markDirty={markDirty} />
+        {effSource && effSymbol ? (() => { const sl = sourceLabel(effSource, effSymbol); return (
+          <span className={sl.kind === 'proxy' ? 'warn' : sl.kind === 'real' ? 'good' : 'muted'} title={sl.title}>{sl.text}</span>
+        ); })() : null}
         <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder (display only — clicking it never places an order)">DOM · display only</button>
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan · double-click: follow</span>
@@ -224,7 +234,7 @@ export function OrderFlowPanel() {
 // ------------------------------------------------------------------------------------------------
 function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
   w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, hover: { x: number; y: number } | null,
-  fx: FxSettings = FX_DEFAULT) {
+  fx: FxSettings = FX_DEFAULT, cluster: ClusterMode = 'bidask') {
   const domW = showDom ? DOM_W : 0;
   const mainW = w - AXIS_W - domW;
   const statsH = mode === 'footprint' ? STATS_H : 0;
@@ -264,7 +274,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   }
   if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, mainW, mainH, m, v, topRow, nRows, rowY);
   else if (mode === 'tpo') drawTpo(ctx, mainW, mainH, m, v, rowY);
-  else drawFootprint(ctx, mainW, mainH, m, v, rowY, dec);
+  else drawFootprint(ctx, mainW, mainH, m, v, rowY, cluster, fx.ratio);
   if (mode === 'footprint') {
     const n = m.bars.length, first = Math.floor(v.barOff), bw = v.barW;
     const xOfIndex = (i: number) => mainW - RIGHT_PAD / 2 - (n - first - i) * bw + (v.barOff - first) * bw;
@@ -288,7 +298,19 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     ctx.beginPath(); ctx.moveTo(0, hover.y + 0.5); ctx.lineTo(mainW, hover.y + 0.5); ctx.moveTo(hover.x + 0.5, 0); ctx.lineTo(hover.x + 0.5, mainH); ctx.stroke();
     const vol = m.profile.get(p);
     const g = m.groupedBook();
-    const txt = `${p.toFixed(dec)}  book ${fmtQty(g.bids.get(p) || g.asks.get(p) || 0)}  traded ${vol ? fmtQty(vol[0] + vol[1]) : '0'}`;
+    let txt = `${p.toFixed(dec)}  book ${fmtQty(g.bids.get(p) || g.asks.get(p) || 0)}  traded ${vol ? fmtQty(vol[0] + vol[1]) : '0'}`;
+    if (mode === 'footprint') { // the hovered cluster cell: bid x ask, delta, POC/VA membership
+      const n = m.bars.length, first = Math.floor(v.barOff);
+      const k = Math.floor((mainW - RIGHT_PAD / 2 + (v.barOff - first) * v.barW - hover.x) / v.barW);
+      const bar = m.bars[n - 1 - first - k];
+      if (bar) {
+        let bid = 0, ask = 0;
+        for (let j = 0; j + 2 < bar.rows.length; j += 3) if (bar.rows[j] === p) { bid = bar.rows[j + 1]; ask = bar.rows[j + 2]; }
+        const va = barDerived(bar, m.step, fx.ratio).va;
+        const tag = va && p === va.poc ? ' · POC' : va && p >= va.val && p <= va.vah ? ' · in VA' : '';
+        txt = `${new Date(bar.t).toTimeString().slice(0, 5)} @ ${p.toFixed(dec)}  ${fmtQty(bid)} x ${fmtQty(ask)}  Δ ${ask - bid >= 0 ? '+' : '-'}${fmtQty(Math.abs(ask - bid))}${tag}`;
+      }
+    }
     ctx.fillStyle = '#000000b0'; ctx.fillRect(6, 6, ctx.measureText(txt).width + 12, 20);
     ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.fillText(txt, 12, 16);
   }
@@ -366,25 +388,29 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
 }
 
 function drawFootprint(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View,
-  rowY: (p: number) => number, dec: number) {
+  rowY: (p: number) => number, cluster: ClusterMode, ratio: number) {
   const step = m.step, bw = v.barW;
   const n = m.bars.length;
   const first = Math.floor(v.barOff);
-  const visible: { bar: FpBar; x: number }[] = [];
+  const visible: { bar: FpBar; x: number; i: number }[] = [];
   for (let k = 0; ; k++) {
     const i = n - 1 - first - k;
     if (i < 0) break;
     const x = mainW - RIGHT_PAD / 2 - (k + 1) * bw + (v.barOff - first) * bw;
     if (x + bw < 0) break;
-    visible.push({ bar: m.bars[i], x });
+    visible.push({ bar: m.bars[i], x, i });
   }
-  let maxRow = 1;
-  for (const { bar } of visible) for (let j = 0; j + 2 < bar.rows.length; j += 3) maxRow = Math.max(maxRow, bar.rows[j + 1] + bar.rows[j + 2]);
-  const showText = v.rowH >= 11;
+  // colour scales across the visible bars; per-bar maths (VA, diagonal imbalances) is cached
+  // on the bar object, so unchanged bars cost nothing per frame (no per-tick React, no re-scan)
+  let maxRow = 1, maxAbsDelta = 1;
+  const derived = visible.map(({ bar }) => barDerived(bar, step, ratio));
+  for (const d of derived) { maxRow = Math.max(maxRow, d.maxRow); maxAbsDelta = Math.max(maxAbsDelta, d.maxAbsDelta); }
+  const showText = v.rowH >= 11 && bw >= 44;
   const fontPx = Math.max(8, Math.min(12, v.rowH - 3));
-  ctx.font = `${fontPx}px "JetBrains Mono", Consolas, monospace`;
-  for (const { bar, x } of visible) {
-    const { buy, sell } = imbalances(bar, step);
+  const mono = (bold = false) => `${bold ? 'bold ' : ''}${fontPx}px "JetBrains Mono", Consolas, monospace`;
+  ctx.font = mono();
+  visible.forEach(({ bar, x, i }, vi) => {
+    const d = derived[vi], va = d.va;
     const cx = x + 2, cellX = x + 12, cellW = bw - 16;
     // candle
     ctx.strokeStyle = bar.c >= bar.o ? C.buy : C.sell; ctx.lineWidth = 1;
@@ -396,29 +422,62 @@ function drawFootprint(ctx: CanvasRenderingContext2D, mainW: number, mainH: numb
       const p = bar.rows[j], bid = bar.rows[j + 1], ask = bar.rows[j + 2];
       const y = rowY(p);
       if (y > mainH || y + v.rowH < 0) continue;
-      const tot = bid + ask, a = 0.12 + 0.55 * (tot / maxRow);
-      ctx.fillStyle = ask >= bid ? `rgba(38,166,154,${a})` : `rgba(239,83,80,${a})`;
-      ctx.fillRect(cellX, y + 0.5, cellW, v.rowH - 1);
-      if (bar.poc === p) { ctx.strokeStyle = C.poc; ctx.lineWidth = 1; ctx.strokeRect(cellX + 0.5, y + 1, cellW - 1, v.rowH - 2); }
-      if (showText) {
-        const half = cellX + cellW / 2;
-        ctx.textAlign = 'right'; ctx.fillStyle = sell.has(p) ? '#ff6b6b' : C.text;
-        ctx.font = `${sell.has(p) ? 'bold ' : ''}${fontPx}px "JetBrains Mono", Consolas, monospace`;
-        ctx.fillText(fmtQty(bid), half - 4, y + v.rowH / 2);
-        ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = `${fontPx}px "JetBrains Mono", Consolas, monospace`;
-        ctx.fillText('x', half, y + v.rowH / 2);
-        ctx.textAlign = 'left'; ctx.fillStyle = buy.has(p) ? '#4dd0c0' : C.text;
-        ctx.font = `${buy.has(p) ? 'bold ' : ''}${fontPx}px "JetBrains Mono", Consolas, monospace`;
-        ctx.fillText(fmtQty(ask), half + 4, y + v.rowH / 2);
-      } else if (buy.has(p) || sell.has(p)) {
-        ctx.fillStyle = buy.has(p) ? '#4dd0c0' : '#ff6b6b';
-        ctx.fillRect(buy.has(p) ? cellX + cellW - 3 : cellX, y + 0.5, 3, v.rowH - 1);
+      const tot = bid + ask, delta = ask - bid;
+      const inVa = va != null && p >= va.val && p <= va.vah;
+      // cell background: delta sign, intensity by size; value-area rows read brighter
+      const a = (cluster === 'delta' ? 0.10 + 0.60 * (Math.abs(delta) / maxAbsDelta) : 0.10 + 0.50 * (tot / maxRow)) * (inVa ? 1.25 : 0.75);
+      ctx.fillStyle = delta >= 0 ? `rgba(38,166,154,${Math.min(0.85, a)})` : `rgba(239,83,80,${Math.min(0.85, a)})`;
+      if (cluster === 'profile') ctx.fillRect(cellX, y + 0.5, Math.max(2, (tot / maxRow) * cellW), v.rowH - 1);
+      else ctx.fillRect(cellX, y + 0.5, cellW, v.rowH - 1);
+      // diagonal imbalance: solid tint on the heavy side, not just coloured text
+      if (d.buyImb.has(p)) { ctx.fillStyle = 'rgba(77,208,192,0.35)'; ctx.fillRect(cellX + cellW / 2, y + 0.5, cellW / 2, v.rowH - 1); }
+      if (d.sellImb.has(p)) { ctx.fillStyle = 'rgba(255,107,107,0.35)'; ctx.fillRect(cellX, y + 0.5, cellW / 2, v.rowH - 1); }
+      if (va && p === va.poc) { // POC: gold frame + tick, the bar's fair-price row
+        ctx.strokeStyle = C.poc; ctx.lineWidth = 1.5;
+        ctx.strokeRect(cellX + 0.5, y + 1, cellW - 1, v.rowH - 2); ctx.lineWidth = 1;
+        ctx.fillStyle = C.poc; ctx.fillRect(cellX - 3, y + v.rowH / 2 - 1, 3, 2);
       }
+      if (showText) {
+        const half = cellX + cellW / 2, cy = y + v.rowH / 2;
+        if (cluster === 'bidask') {
+          ctx.textAlign = 'right'; ctx.fillStyle = d.sellImb.has(p) ? '#ffb3b3' : C.text; ctx.font = mono(d.sellImb.has(p));
+          ctx.fillText(fmtQty(bid), half - 4, cy);
+          ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = mono();
+          ctx.fillText('x', half, cy);
+          ctx.textAlign = 'left'; ctx.fillStyle = d.buyImb.has(p) ? '#b2f2e8' : C.text; ctx.font = mono(d.buyImb.has(p));
+          ctx.fillText(fmtQty(ask), half + 4, cy);
+        } else if (cluster === 'delta') {
+          ctx.textAlign = 'center'; ctx.font = mono(d.buyImb.has(p) || d.sellImb.has(p));
+          ctx.fillStyle = delta >= 0 ? '#b2f2e8' : '#ffb3b3';
+          ctx.fillText(`${delta >= 0 ? '+' : '-'}${fmtQty(Math.abs(delta))}`, half, cy);
+        } else { // volume / profile: total, right-aligned in profile so bars stay readable
+          ctx.font = mono(p === va?.poc); ctx.fillStyle = C.text;
+          if (cluster === 'profile') { ctx.textAlign = 'right'; ctx.fillText(fmtQty(tot), cellX + cellW - 3, cy); }
+          else { ctx.textAlign = 'center'; ctx.fillText(fmtQty(tot), half, cy); }
+        }
+      } else if (d.buyImb.has(p) || d.sellImb.has(p)) {
+        ctx.fillStyle = d.buyImb.has(p) ? '#4dd0c0' : '#ff6b6b';
+        ctx.fillRect(d.buyImb.has(p) ? cellX + cellW - 3 : cellX, y + 0.5, 3, v.rowH - 1);
+      }
+    }
+    // value-area edges (VAH/VAL) as short gold-blue ticks on the cell's left edge
+    if (va && va.vah !== va.val) {
+      ctx.fillStyle = '#7fb3ff';
+      ctx.fillRect(cellX - 3, rowY(va.vah) + 0.5, 3, 2);
+      ctx.fillRect(cellX - 3, rowY(va.val) + v.rowH - 2.5, 3, 2);
+    }
+    // unfinished auction on the forming bar (closed bars come from the engine overlay)
+    if (i === n - 1) {
+      ctx.strokeStyle = '#b388ff'; ctx.lineWidth = 2;
+      for (const edge of unfinishedEdges(bar, step)) {
+        const y = edge === 'high' ? rowY(m.rowOf(bar.h)) : rowY(m.rowOf(bar.l)) + v.rowH;
+        ctx.beginPath(); ctx.moveTo(x + 10, Math.round(y) + 0.5); ctx.lineTo(x + bw - 4, Math.round(y) + 0.5); ctx.stroke();
+      }
+      ctx.lineWidth = 1;
     }
     ctx.fillStyle = C.muted; ctx.textAlign = 'center'; ctx.font = '10px Inter, system-ui, sans-serif';
     ctx.fillText(new Date(bar.t).toTimeString().slice(0, 5), x + bw / 2, mainH - 8);
-  }
-  void dec;
+  });
 }
 
 function drawTpo(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View, rowY: (p: number) => number) {
@@ -522,20 +581,29 @@ function drawDom(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: nu
 function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View) {
   ctx.fillStyle = '#1a1b1e'; ctx.fillRect(0, y0, mainW + AXIS_W, STATS_H);
   ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.textAlign = 'center';
+  const signed = (q: number) => `${q >= 0 ? '+' : '-'}${fmtQty(Math.abs(q))}`;
   const n = m.bars.length, first = Math.floor(v.barOff);
   for (let k = 0; ; k++) {
     const i = n - 1 - first - k;
     if (i < 0) break;
     const x = mainW - RIGHT_PAD / 2 - (k + 1) * v.barW + (v.barOff - first) * v.barW;
     if (x + v.barW < 0) break;
-    const b = m.bars[i];
+    const b = m.bars[i], cx = x + v.barW / 2, wide = v.barW >= 76;
     ctx.fillStyle = b.delta >= 0 ? C.buy : C.sell;
-    ctx.fillText(`Δ ${b.delta >= 0 ? '+' : ''}${fmtQty(Math.abs(b.delta)).replace(/^/, b.delta < 0 ? '-' : '')}`, x + v.barW / 2, y0 + 10);
+    ctx.fillText(wide ? `Δ ${signed(b.delta)} (${deltaPct(b) >= 0 ? '+' : ''}${deltaPct(b).toFixed(0)}%)` : `Δ ${signed(b.delta)}`, cx, y0 + 9);
     ctx.fillStyle = C.muted;
-    ctx.fillText(`V ${fmtQty(b.volume)}`, x + v.barW / 2, y0 + 24);
+    ctx.fillText(wide ? `V ${fmtQty(b.volume)} · ${b.trades} tr` : `V ${fmtQty(b.volume)}`, cx, y0 + 22);
+    if (wide) { // intrabar delta extremes: how far buyers/sellers pushed before the close
+      ctx.fillStyle = '#7f838c';
+      ctx.fillText(`max ${signed(b.max_delta)} min ${signed(b.min_delta)}`, cx, y0 + 35);
+    }
+    // delta% bar: a quick read of one-sidedness under each cluster
+    const pct = Math.abs(deltaPct(b)) / 100;
+    ctx.fillStyle = b.delta >= 0 ? C.buy : C.sell;
+    ctx.fillRect(cx - (v.barW / 2 - 6) * pct, y0 + STATS_H - 5, (v.barW - 12) * pct, 3);
   }
   ctx.textAlign = 'left'; ctx.fillStyle = C.muted;
-  ctx.fillText('Delta', mainW + 6, y0 + 10); ctx.fillText('Volume', mainW + 6, y0 + 24);
+  ctx.fillText('Delta', mainW + 6, y0 + 9); ctx.fillText('Volume', mainW + 6, y0 + 22); ctx.fillText('Δ max/min', mainW + 6, y0 + 35);
 }
 
 function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View, mode: Mode) {

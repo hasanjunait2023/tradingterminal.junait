@@ -23,7 +23,7 @@ export interface FxSettings {
 }
 
 export const FX_DEFAULT: FxSettings = {
-  stacked: true, ratio: 3, count: 3, npoc: 'both', unfinished: false,
+  stacked: true, ratio: 3, count: 3, npoc: 'both', unfinished: true,
   walls: true, wallMult: 4, wallPersistS: 5, absorption: true, sounds: false, soundMin: 0,
 };
 
@@ -174,6 +174,7 @@ export function drawFootprintOverlay(ctx: CanvasRenderingContext2D, g: FpGeom, b
       if (y < -4 || y > g.mainH + 4) continue;
       ctx.strokeStyle = COL.ua; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x + 10, Math.round(y) + 0.5); ctx.lineTo(Math.min(right, x + g.barW * 2.5), Math.round(y) + 0.5); ctx.stroke();
+      if (g.rowH >= 8) { ctx.fillStyle = COL.ua; ctx.textAlign = 'left'; ctx.fillText('UA', x + 12, y + (u.edge === 'high' ? -7 : 7)); }
     }
   }
   if (fx.absorption) {
