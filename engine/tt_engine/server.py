@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import conditions as cnd, crypto, journal, planner, secrets
+from .build_info import public_build_info
 from .alerts import AlertRule, NotifySettings
 from .backtest import StrategySpec
 from . import montecarlo, optimize as opt_mod, statement
@@ -296,7 +297,9 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     @app.get("/health")
     async def health():
-        return {"ok": True, "time_ms": now_ms()}
+        # build = which commit this engine is (stamp from the installer bundle, or the
+        # dev checkout's HEAD) + stale flag when the repo HEAD is known (audit F5/A-5)
+        return {"ok": True, "time_ms": now_ms(), "build": public_build_info()}
 
     @app.get("/accounts", dependencies=A)
     async def accounts():

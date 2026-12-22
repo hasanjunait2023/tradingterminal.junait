@@ -2,6 +2,8 @@
 // shortcuts sheet and workspace export / import.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { dismissStartup, getState, refreshStartupReport, reopenStartup, setState, setTheme, sounds, toast, useApp } from '../lib/store';
+import { api } from '../lib/api';
+import { buildLabel, staleWarning, type BuildInfo } from '../lib/buildInfo';
 import { startupSummary } from './manageRules';
 import { disarmAllOneClick } from './OneClick';
 import { hotkeySheetGroup } from './TradeHotkeys';
@@ -14,7 +16,17 @@ export function StatusBar() {
   const a = useApp((s) => s.accounts[s.activeAccount]);
   const positions = useApp((s) => s.positions[s.activeAccount]);
   const connected = useApp((s) => s.connected);
-  if (!a) return <footer className="statusbar"><span className="muted">{connected ? 'No account yet' : 'Engine not connected'}</span><span className="spacer" /><a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a></footer>;
+  // which commit is running (engine /health build stamp); warns if not repo HEAD
+  const [build, setBuild] = useState<BuildInfo | null>(null);
+  useEffect(() => {
+    if (!connected) return;
+    let live = true;
+    api('/health').then((h) => { if (live) setBuild(h?.build ?? null); }).catch(() => {});
+    return () => { live = false; };
+  }, [connected]);
+  const stale = staleWarning(build);
+  const buildSpan = <span className={stale ? 'warn' : 'muted'} title={stale ?? 'Commit this build is running (docs/PACKAGING.md)'}>{buildLabel(build)}{stale ? ' ⚠ stale' : ''}</span>;
+  if (!a) return <footer className="statusbar"><span className="muted">{connected ? 'No account yet' : 'Engine not connected'}</span>{buildSpan}<span className="spacer" /><a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a></footer>;
   const cur = a.currency ?? '';
   const f = (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const pl = (positions || []).reduce((s, p) => s + p.profit, 0);
@@ -30,6 +42,7 @@ export function StatusBar() {
       {a.paused_until_ms ? <span className="bad" title="Set in Settings, Risk rules">Paused after {a.loss_streak} losses until {new Date(a.paused_until_ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}
       {a.cooldowns && Object.keys(a.cooldowns).length ? <span className="warn" title="No new order on these symbols until the time shown">Cooldown: {Object.entries(a.cooldowns).map(([k, v]) => `${k} ${new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`).join(', ')}</span> : null}
       <TiltMeter />
+      {buildSpan}
       <span className="spacer" />
       <a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
       <span>Total P/L <b className={pl >= 0 ? 'good' : 'bad'}>{pl >= 0 ? '+' : ''}{f(pl)}</b></span>
