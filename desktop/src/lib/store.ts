@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { api, isRemote, onEvent, type EngineEvent } from './api';
 import { noticeDedupeKey, notifyTone, riskEventPairsWith, riskEventText, riskEventTone, type GuardLevel } from '../panels/manageRules';
 import type { NewsLockView } from '../panels/newsLock';
+import type { LatencyView } from './latency';
 
 export interface AccountView {
   id: string; name: string; color: string; kind: 'live' | 'demo' | 'prop'; platform: string; broker: string;
@@ -10,7 +11,10 @@ export interface AccountView {
   currency?: string; balance?: number; equity?: number; margin_free?: number; pnl_today?: number;
   margin?: number; leverage?: number; margin_level?: number | null;
   daily_loss_used_pct?: number; daily_loss_limit_pct?: number; drawdown_pct?: number; max_dd_pct?: number;
-  latency_ms_p50?: number | null; latency_ms_p95?: number | null;
+  latency_ms_p50?: number | null; latency_ms_p95?: number | null; latency_ms_p99?: number | null;
+  /** full click-to-ack latency (tt_engine/latency.py); latency_ms_* is the broker-send segment only */
+  latency?: LatencyView;
+  click_to_ack_ms_p50?: number | null; click_to_ack_ms_p95?: number | null; click_to_ack_ms_p99?: number | null;
   loss_streak?: number; paused_until_ms?: number; cooldowns?: Record<string, number>;
   /** live equity guard: own daily / max drawdown and the prop firm's limits */
   guard?: GuardLevel[]; clock_ok?: boolean | null; day_start_provisional?: boolean; managed?: number;

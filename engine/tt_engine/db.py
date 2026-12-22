@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS orders (
     partial INTEGER NOT NULL DEFAULT 0,  -- 1 when filled_volume < volume (a partial fill)
     t_ui INTEGER, t_engine INTEGER, t_broker_ack INTEGER,
     journal_setup TEXT, journal_note TEXT,
+    t_preview INTEGER, t_risk INTEGER, t_send INTEGER, t_refresh INTEGER,
     created_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS orders_account_pos ON orders(account_id, position_ticket);
@@ -130,6 +131,11 @@ MIGRATIONS = (
     "ALTER TABLE orders ADD COLUMN partial INTEGER NOT NULL DEFAULT 0",  # SEC-04: partial-fill flag
     "ALTER TABLE orders ADD COLUMN journal_setup TEXT",  # setup captured in the ticket at entry
     "ALTER TABLE orders ADD COLUMN journal_note TEXT",  # one-line plan captured at entry
+    # click-to-ack latency stamps (tt_engine/latency.py); t_ui/t_engine/t_broker_ack already existed
+    "ALTER TABLE orders ADD COLUMN t_preview INTEGER",
+    "ALTER TABLE orders ADD COLUMN t_risk INTEGER",
+    "ALTER TABLE orders ADD COLUMN t_send INTEGER",
+    "ALTER TABLE orders ADD COLUMN t_refresh INTEGER",
 )
 
 

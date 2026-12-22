@@ -7,6 +7,7 @@ import { disarmAllOneClick } from './OneClick';
 import { hotkeySheetGroup } from './TradeHotkeys';
 import { workspaceExportEntries, workspaceImportEntries } from './tradeRules';
 import { TiltMeter } from './Journal2';
+import { latencyChip } from '../lib/latency';
 import { Icon } from './Icon';
 import { api } from '../lib/api';
 
@@ -36,6 +37,7 @@ export function StatusBar() {
   const f = (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const pl = (positions || []).reduce((s, p) => s + p.profit, 0);
   const ml = a.margin_level;
+  const lat = latencyChip(a.latency);
   return (
     <footer className="statusbar">
       <span>Equity <b>{f(a.equity)} {cur}</b></span>
@@ -48,6 +50,7 @@ export function StatusBar() {
       {a.cooldowns && Object.keys(a.cooldowns).length ? <span className="warn" title="No new order on these symbols until the time shown">Cooldown: {Object.entries(a.cooldowns).map(([k, v]) => `${k} ${new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`).join(', ')}</span> : null}
       <TiltMeter />
       <DiskGuard />
+      {lat ? <span title={lat.title}>{lat.text}</span> : null}
       <span className="spacer" />
       <a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
       <span>Total P/L <b className={pl >= 0 ? 'good' : 'bad'}>{pl >= 0 ? '+' : ''}{f(pl)}</b></span>
