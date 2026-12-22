@@ -6,6 +6,7 @@ import { setState, toast, useApp, type AccountView } from '../lib/store';
 import { fmtMoney, guardMeters } from './manageRules';
 import { newsLockChip } from './newsLock';
 import { Icon } from './Icon';
+import { SignalsStrip } from './SignalsStrip';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -89,6 +90,8 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
           {(a.locked || a.kill_switch) && <div className="locked" role="status" title={a.kill_switch ? 'Kill switch is on: new orders are blocked' : `Locked: ${a.lock_reason}. New orders are blocked until it clears.`}><Icon name="stop" />{a.kill_switch ? 'Kill switch' : a.lock_reason}</div>}
         </>
       )}
+      <div className="spacer" />
+      <SignalsStrip />
       <div className="spacer" />
       <nav className="ws-switch">
         {WORKSPACES.map(([w, label]) => (

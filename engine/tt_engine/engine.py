@@ -163,6 +163,8 @@ class Engine:
         self.market = market.MarketData()
         self.crypto = CryptoDerivs()
         self.orderflow = OrderFlowService(self.emit, lambda kind, sym: make_source(kind, sym, self.settings))
+        from .signals import SignalService  # Seating Time results from n8n (display + trigger only)
+        self.signals = SignalService(store, settings, self.emit)
 
     # ----- lifecycle -------------------------------------------------------------
     async def start(self, poll: bool = True) -> None:
@@ -182,8 +184,10 @@ class Engine:
             self._tasks.append(asyncio.create_task(self._journal_loop()))
             self._tasks.append(asyncio.create_task(self._alert_loop()))
             self._tasks.append(asyncio.create_task(self._calendar_loop()))
+            self.signals.start()  # relay poller; idle while no relay URL is set
 
     async def stop(self) -> None:
+        self.signals.stop()
         for t in self._tasks:
             t.cancel()
         for t in self._poll_tasks.values():

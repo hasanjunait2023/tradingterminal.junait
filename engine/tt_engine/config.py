@@ -85,6 +85,17 @@ class RemoteConfig(BaseModel):
     host: str = ""  # the PC's Tailscale name, e.g. junait-pc.tail1234.ts.net; requests must come from it
 
 
+class SignalsConfig(BaseModel):
+    """Seating Time signals from the n8n workflow (tt_engine/signals.py). The workflow is the
+    single brain; results reach this PC through a relay the engine polls (n8n cannot reach
+    localhost), and "hi" triggers the workflow webhook. The relay token lives in the
+    credential store under token_ref, never in this file. Empty URLs = feature off."""
+    relay_url: str = ""   # GET returns the latest result JSON (or a list of results)
+    run_url: str = ""     # n8n webhook POSTed {"text": "hi"} when Boss runs it from the terminal
+    poll_seconds: int = Field(5, ge=2, le=300)
+    token_ref: str = "signals:relay"
+
+
 class Settings(BaseModel):
     version: int = 1
     accounts: list[AccountConfig] = Field(default_factory=list)
@@ -93,6 +104,7 @@ class Settings(BaseModel):
     ai: AIConfig = Field(default_factory=AIConfig)
     rithmic: RithmicConfig = Field(default_factory=RithmicConfig)
     remote: RemoteConfig = Field(default_factory=RemoteConfig)
+    signals: SignalsConfig = Field(default_factory=SignalsConfig)
     engine_port: int = 0  # 0 = pick a free port at start
 
     def account(self, account_id: str) -> AccountConfig:
