@@ -3,7 +3,7 @@
 // the lot, risk, reward, margin, break-even, stop-out price and an "if price goes to" table.
 // Nothing is sent from here: "Send to order form" fills the ticket, where you still press Buy/Sell.
 import { useEffect, useMemo, useState } from 'react';
-import { api } from '../lib/api';
+import { api, contract } from '../lib/api';
 import { drawPlan } from '../lib/chartBridge';
 import { setState, toast, useApp } from '../lib/store';
 
@@ -49,7 +49,7 @@ export function Calculator() {
   const tf = useApp((s) => s.activeTimeframe);
   useEffect(() => {
     if (!acc || !symbol) return;
-    api(`/instrument/${encodeURIComponent(acc)}/${encodeURIComponent(symbol)}`).then((i) => setDigits(i.instrument.digits)).catch(() => {});
+    contract.instrument(acc, symbol).then((i) => setDigits(i.instrument.digits ?? 5)).catch(() => {});
     api<any[]>(`/bars?account_id=${encodeURIComponent(acc)}&symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(tf)}&limit=60`).then((b) => {
       if (b.length < 16) return setAtr(null);
       const tr = b.slice(1).map((x, i) => Math.max(x.high - x.low, Math.abs(x.high - b[i].close), Math.abs(x.low - b[i].close)));

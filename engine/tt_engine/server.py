@@ -37,7 +37,10 @@ from .db import now_ms
 from .brokers.base import BrokerError
 from .engine import Engine, UnknownAccount
 from .trade_manager import ManageRules, OcoBody
-from .models import AccountConfig, OrderRequest, OrderSource, RiskProfile, Side
+from .contract import (CONTRACT_VERSION, AccountView, GroupOrderResult, HealthResponse,
+                       InstrumentInfoResponse, KillResponse, LevelPriceResponse, OkResponse,
+                       PlaceOrderResponse, PositionsResponse)
+from .models import AccountConfig, OrderRequest, OrderResult, OrderSource, RiskDecision, RiskProfile, Side
 
 
 def jsonable_errors(exc: RequestValidationError) -> list[dict[str, Any]]:
@@ -294,30 +297,30 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         finally:
             ui_waiters.pop(rid, None)
 
-    @app.get("/health")
+    @app.get("/health", response_model=HealthResponse)
     async def health():
-        return {"ok": True, "time_ms": now_ms()}
+        return {"ok": True, "time_ms": now_ms(), "contract_version": CONTRACT_VERSION}
 
-    @app.get("/accounts", dependencies=A)
+    @app.get("/accounts", dependencies=A, response_model=list[AccountView])
     async def accounts():
         return [engine.account_view(rt) for rt in engine.accounts.values()]
 
-    @app.get("/accounts/{account_id}/positions", dependencies=A)
+    @app.get("/accounts/{account_id}/positions", dependencies=A, response_model=PositionsResponse)
     async def positions(account_id: str):
         rt = await engine.refresh(account_id)
         return {"positions": [p.model_dump() for p in rt.positions], "pendings": [o.model_dump() for o in rt.pendings]}
 
-    @app.post("/orders/preview", dependencies=A)
+    @app.post("/orders/preview", dependencies=A, response_model=RiskDecision)
     async def preview(req: OrderRequest):
         return (await engine.preview(req)).model_dump()
 
-    @app.post("/orders", dependencies=A)
+    @app.post("/orders", dependencies=A, response_model=PlaceOrderResponse)
     async def place(req: OrderRequest):
         if req.source is OrderSource.AI_PROPOSAL:
             raise HTTPException(400, "AI orders go through /proposals/{id}/accept")
         return await engine.place(req)
 
-    @app.post("/orders/group", dependencies=A)
+    @app.post("/orders/group", dependencies=A, response_model=list[GroupOrderResult])
     async def place_group(body: GroupBody):
         if body.order.source is OrderSource.AI_PROPOSAL:
             raise HTTPException(400, "AI orders go through /proposals/{id}/accept")
@@ -326,33 +329,33 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e))
 
-    @app.post("/positions/{account_id}/{ticket}/modify", dependencies=A)
+    @app.post("/positions/{account_id}/{ticket}/modify", dependencies=A, response_model=OrderResult)
     async def modify(account_id: str, ticket: int, body: ModifyBody):
         # a field left out of the body keeps its current value; an explicit null removes it
         sl = body.sl if "sl" in body.model_fields_set else "keep"
         tp = body.tp if "tp" in body.model_fields_set else "keep"
         return await engine.modify(account_id, ticket, sl, tp)
 
-    @app.post("/positions/{account_id}/{ticket}/close", dependencies=A)
+    @app.post("/positions/{account_id}/{ticket}/close", dependencies=A, response_model=OrderResult)
     async def close(account_id: str, ticket: int, body: CloseBody = Body(default=CloseBody())):
         return await engine.close(account_id, ticket, body.volume)
 
-    @app.post("/orders/{account_id}/{ticket}/cancel", dependencies=A)
+    @app.post("/orders/{account_id}/{ticket}/cancel", dependencies=A, response_model=OrderResult)
     async def cancel(account_id: str, ticket: int):
         return await engine.cancel(account_id, ticket)
 
-    @app.post("/accounts/{account_id}/close_all", dependencies=A)
+    @app.post("/accounts/{account_id}/close_all", dependencies=A, response_model=list[OrderResult])
     async def close_all(account_id: str, body: CloseAllBody = Body(default=CloseAllBody())):
         try:
             return await engine.close_all(account_id, which=body.which, symbol=body.symbol)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 
-    @app.post("/accounts/{account_id}/kill", dependencies=A)
+    @app.post("/accounts/{account_id}/kill", dependencies=A, response_model=KillResponse)
     async def kill(account_id: str, body: KillBody):
         return await engine.set_kill_switch(account_id, body.on, body.close_positions)
 
-    @app.get("/symbols/{account_id}", dependencies=A)
+    @app.get("/symbols/{account_id}", dependencies=A, response_model=list[str])
     async def symbols(account_id: str):
         return await engine.symbols(account_id)
 
@@ -361,7 +364,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
                    to_ms: Optional[int] = Query(None, alias="to"), limit: int = 1000):
         return await engine.bars(account_id, symbol, timeframe, from_ms, to_ms, min(limit, 5000))
 
-    @app.post("/watch", dependencies=A)
+    @app.post("/watch", dependencies=A, response_model=OkResponse)
     async def watch(body: WatchBody):
         engine.watch_symbol(body.account_id, body.symbol, body.on)
         return {"ok": True}
@@ -743,7 +746,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     async def get_mtf_trend(account_id: str, symbol: str, length: int = Query(200, ge=5, le=500)):
         return await engine.mtf_trend(account_id, symbol, length=length)
 
-    @app.get("/instrument/{account_id}/{symbol}", dependencies=A)
+    @app.get("/instrument/{account_id}/{symbol}", dependencies=A, response_model=InstrumentInfoResponse)
     async def get_instrument(account_id: str, symbol: str):
         return await engine.instrument_info(account_id, symbol)
 
@@ -757,7 +760,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 
-    @app.post("/level_price", dependencies=A)
+    @app.post("/level_price", dependencies=A, response_model=LevelPriceResponse)
     async def post_level_price(body: LevelBody):
         try:
             price = await engine.level_price(body.account_id, body.symbol, body.side, body.entry, body.kind,

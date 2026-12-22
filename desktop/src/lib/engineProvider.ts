@@ -1,7 +1,7 @@
 // A Vela DataProvider over the local engine: history from /bars (MT5 copy_rates or the simulator),
 // live candles built from engine tick events (bid price, like MT5's own charts).
 import type { DataProvider, OHLCV, SymbolDescriptor } from '@luxalgo/vela';
-import { api, onEvent, watch } from './api';
+import { api, contract, onEvent, watch } from './api';
 import { getState } from './store';
 
 const MINUTES: Record<string, number> = { D: 1440, W: 10080, M: 43200 };
@@ -71,7 +71,7 @@ export function createEngineProvider(accountId: () => string): DataProvider {
     async listSymbols(): Promise<SymbolDescriptor[]> {
       const acc = await waitFor(accountId);
       if (!acc) return [];
-      const syms = await api<string[]>(`/symbols/${encodeURIComponent(acc)}`);
+      const syms = await contract.symbols(acc);
       return syms.map((s) => ({
         ticker: s, description: s,
         type: KIND[Object.keys(KIND).find((k) => s.toUpperCase().includes(k)) ?? ''] ?? 'forex',

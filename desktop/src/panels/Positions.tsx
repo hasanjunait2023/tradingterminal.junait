@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, onEvent } from '../lib/api';
+import { api, contract, onEvent, type OrderResult } from '../lib/api';
 import { setChartSymbol } from '../lib/chartBridge';
 import { EMPTY, toast, useApp, type Position } from '../lib/store';
 import { bulkSummary, bulkTargets, guessPipSize, parsePartialVolume, pipsMoved, type CloseWhich } from './tradeRules';
@@ -91,10 +91,10 @@ export function Positions() {
     return () => window.removeEventListener('mousedown', off);
   }, [menu]);
 
-  async function call(path: string, label: string, json: any = {}) {
+  async function call(run: Promise<OrderResult | OrderResult[]>, label: string) {
     try {
-      const r = await api(path, { json });
-      const bad = Array.isArray(r) ? r.find((x: any) => x.ok === false) : r.ok === false ? r : null;
+      const r = await run;
+      const bad = Array.isArray(r) ? r.find((x) => x.ok === false) : r.ok === false ? r : null;
       if (bad) toast(`${label}: ${bad.message}`, 'bad'); else toast(label, 'good');
     } catch (e: any) { toast(`${label}: ${e.message}`, 'bad'); }
   }
@@ -106,7 +106,7 @@ export function Positions() {
     const what = [t.positions ? `close ${t.positions} position${t.positions === 1 ? '' : 's'}` : '', t.pendings ? `cancel ${t.pendings} pending order${t.pendings === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
     if (!confirm(`${label}${which === 'symbol' ? ` (${symbol})` : ''}: this will ${what}. Continue?`)) return;
     label = `${label}: ${bulkSummary(t)}`;
-    call(`/accounts/${a}/close_all`, label, { which, symbol: which === 'symbol' ? symbol : undefined });
+    call(contract.closeAll(acc, { which, symbol: which === 'symbol' ? symbol : undefined }), label);
   }
 
   // keep the OCO picks to orders that are still pending
@@ -139,7 +139,7 @@ export function Positions() {
     const r = parsePartialVolume(text, p.volume);
     if (!r.ok) { toast(r.error, 'bad'); return; } // nothing is sent
     setParting(null);
-    call(`/positions/${a}/${p.ticket}/close`, `Closed ${r.volume} of ${p.volume} lots ${p.symbol}`, { volume: r.volume });
+    call(contract.closePosition(acc, p.ticket, { volume: r.volume }), `Closed ${r.volume} of ${p.volume} lots ${p.symbol}`);
   }
 
   return (
@@ -188,7 +188,7 @@ export function Positions() {
                       <button title="Edit SL / TP" aria-label={`Edit SL and TP of ${p.symbol} #${p.ticket}`} onClick={() => setEditing(p.ticket)}>✎</button>
                       <button className={managed.has(`${acc}|${p.ticket}`) ? 'on' : ''} title="Break-even, trailing stop and take-profit ladder" onClick={() => setManaging({ ticket: p.ticket, symbol: p.symbol })}>Manage</button>
                       <button title="Move SL to entry" disabled={p.sl != null && (p.side === 'buy' ? p.sl >= p.open_price : p.sl <= p.open_price)}
-                        onClick={() => api(`/positions/${a}/${p.ticket}/modify`, { json: { sl: p.open_price } })
+                        onClick={() => contract.modifyPosition(acc, p.ticket, { sl: p.open_price })
                           .then((r) => toast(r.ok === false ? `Break-even refused: ${r.message}` : 'SL at break-even', r.ok === false ? 'bad' : 'good'))}>BE</button>
                       {parting?.ticket === p.ticket ? (
                         <span className="part-close">
@@ -199,7 +199,7 @@ export function Positions() {
                           <button title="Cancel" onClick={() => setParting(null)}>Cancel</button>
                         </span>
                       ) : <button title="Close part of the position" onClick={() => setParting({ ticket: p.ticket, text: String(Math.round(p.volume * 50) / 100) })}>Part</button>}
-                      <button title="Close" aria-label={`Close ${p.symbol} #${p.ticket}`} onClick={() => call(`/positions/${a}/${p.ticket}/close`, `Closed ${p.symbol}`)}>✕</button>
+                      <button title="Close" aria-label={`Close ${p.symbol} #${p.ticket}`} onClick={() => call(contract.closePosition(acc, p.ticket), `Closed ${p.symbol}`)}>✕</button>
                     </td>
                   </tr>
                 );
@@ -223,7 +223,7 @@ export function Positions() {
                   <td>{o.sl ?? '—'}</td><td>{o.tp ?? '—'}</td>
                   <td className="row-actions">
                     {pair && <button title="Remove the OCO link; both orders stay" onClick={() => unlinkOco(pair.id)}>Unlink</button>}
-                    <button onClick={() => call(`/orders/${a}/${o.ticket}/cancel`, 'Order cancelled')}>Cancel</button>
+                    <button onClick={() => call(contract.cancelOrder(acc, o.ticket), 'Order cancelled')}>Cancel</button>
                   </td>
                 </tr>
               );
@@ -266,7 +266,7 @@ function EditRow({ p, acc, onDone }: { p: Position; acc: string; onDone: () => v
       && !confirm(`${p.symbol}: remove the ${[patch.body.sl === null && 'stop loss', patch.body.tp === null && 'take profit'].filter(Boolean).join(' and ')}?`)) return;
     setBusy(true);
     try {
-      const r = await api(`/positions/${encodeURIComponent(acc)}/${p.ticket}/modify`, { json: patch.body });
+      const r = await contract.modifyPosition(acc, p.ticket, patch.body);
       if (r.ok === false) toast(`Not changed: ${r.message}`, 'bad'); else { toast(`${p.symbol} SL/TP updated`, 'good'); onDone(); }
     } catch (e: any) { toast(e.message, 'bad'); } finally { setBusy(false); }
   }

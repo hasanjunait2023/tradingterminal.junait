@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { setChartSymbol } from '../lib/chartBridge';
-import { api } from '../lib/api';
+import { contract } from '../lib/api';
 import { getState, useApp } from '../lib/store';
 
 // Ctrl+K command bar, Bloomberg style: "XAUUSD 5", "eurusd h1", "market", "quant", "close all", "reset layout".
@@ -20,7 +20,7 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   useEffect(() => { if (open) { setQ(''); setTimeout(() => input.current?.focus(), 0); } }, [open]);
-  useEffect(() => { if (acc && open && !symbols.length) api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setSymbols).catch(() => {}); }, [acc, open]);
+  useEffect(() => { if (acc && open && !symbols.length) contract.symbols(acc).then(setSymbols).catch(() => {}); }, [acc, open]);
 
   const items = useMemo(() => {
     const t = q.trim().toUpperCase();
@@ -46,9 +46,9 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
       ['Open Prop firm tracker', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'prop', title: 'Prop firm' } }))],
       ['Open Trade copier', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'copier', title: 'Copier' } }))],
       ['Open Data manager (local market data)', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'data', title: 'Data manager' } }))],
-      ['Close all positions (active account)', () => { if (confirm('Close every position and order?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: {} }); }],
-      ['Close profitable positions (active account)', () => { if (confirm('Close every profitable position?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: { which: 'profitable' } }); }],
-      ['Close losing positions (active account)', () => { if (confirm('Close every losing position?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: { which: 'losing' } }); }],
+      ['Close all positions (active account)', () => { if (confirm('Close every position and order?')) contract.closeAll(getState().activeAccount, {}); }],
+      ['Close profitable positions (active account)', () => { if (confirm('Close every profitable position?')) contract.closeAll(getState().activeAccount, { which: 'profitable' }); }],
+      ['Close losing positions (active account)', () => { if (confirm('Close every losing position?')) contract.closeAll(getState().activeAccount, { which: 'losing' }); }],
     ];
     for (const [label, run] of cmds) if (!t || label.toUpperCase().includes(t)) out.push({ label, run });
     return out.slice(0, 10);

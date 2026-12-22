@@ -7,7 +7,7 @@
 // Dragging a pending order's line to change its price is not offered: the broker adapters can change
 // a pending order's SL / TP but not its entry price, and cancel-and-replace is not atomic.
 import { useEffect, useRef, useState } from 'react';
-import { api, newOrderId } from '../lib/api';
+import { contract, newOrderId, type OrderRequest, type RiskDecision } from '../lib/api';
 import { getState, notify, toast, useApp } from '../lib/store';
 import { getOneClick } from './OneClick';
 import { clickStopSource, pendingTypeFor, roundToDigits, stopOnRightSide, tpFromR, type LevelUnitT } from './hotkeyRules';
@@ -15,7 +15,7 @@ import { ticketLevelsFor } from './ticketShare';
 import { isRealMoney } from './tradeRules';
 import './hotkeys.css';
 
-interface Decision { allowed: boolean; volume: number; entry_price: number | null; risk_money: number; risk_pct: number; reward_risk: number | null; reasons: string[]; warnings: string[] }
+type Decision = RiskDecision;
 interface Pop { price: number; x: number; y: number; side: 'buy' | 'sell' }
 
 let modeOn = false; // session-only
@@ -68,7 +68,7 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
   const symbol = useApp((s) => s.activeSymbol);
   const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
   const [quoteAtOpen] = useState(quote);
-  const [calc, setCalc] = useState<{ req: any; decision: Decision | null; err?: string; source: string } | null>(null);
+  const [calc, setCalc] = useState<{ req: Omit<OrderRequest, 'client_order_id'> | null; decision: Decision | null; err?: string; source: string } | null>(null);
   const [realOk, setRealOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -96,10 +96,13 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
       const fail = (err: string, source = '') => { if (!dead) setCalc({ req: null, decision: null, err, source }); };
       if (!type) return fail('This price is at the market: use the order ticket for a market order.');
       if (!src) return fail('No stop loss: set one in the order ticket (or the one-click SL pips). An order without a stop loss is refused.');
-      const sizing: any = t ? (t.sizeBy === 'lots' ? { volume: Number(String(t.lots).replace(',', '.')) || undefined } : { risk_pct: Number(String(t.riskPct).replace(',', '.')) || undefined }) : { volume: oc.lots || undefined };
+      const sizing: { volume?: number; risk_pct?: number } = t ? (t.sizeBy === 'lots' ? { volume: Number(String(t.lots).replace(',', '.')) || undefined } : { risk_pct: Number(String(t.riskPct).replace(',', '.')) || undefined }) : { volume: oc.lots || undefined };
       const vol = sizing.volume ?? 0;
-      const conv = async (value: number, unit: LevelUnitT, role: 'sl' | 'tp') => unit === 'price' ? value
-        : (await api<{ price: number }>('/level_price', { json: { account_id: acc, symbol, side, entry, kind: unit, value, volume: vol, role } })).price;
+      const conv = async (value: number, unit: LevelUnitT, role: 'sl' | 'tp') => {
+        if (unit === 'price') return value;
+        if (unit === 'r') throw new Error('R levels are converted in the order ticket');
+        return (await contract.levelPrice({ account_id: acc, symbol, side, entry, kind: unit, value, volume: vol, role })).price;
+      };
       try {
         if ((src.unit === 'money' || src.unit === 'equity_pct') && !vol) return fail('A stop in money or % of equity needs fixed lots in the order ticket.');
         const sl = roundToDigits(await conv(src.value, src.unit, 'sl'), digits);
@@ -109,7 +112,7 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
         if (t && t.tp.trim() !== '' && tv > 0) tp = t.tpUnit === 'r' ? tpFromR(side, entry, sl, tv, digits) : roundToDigits(await conv(tv, t.tpUnit, 'tp'), digits);
         else if (src.from === 'oneclick' && oc.tpPips > 0) tp = roundToDigits(await conv(oc.tpPips, 'pips', 'tp'), digits);
         const req = { account_id: acc, symbol, side, type, price: entry, sl, tp, ...sizing };
-        const d = await api<Decision>('/orders/preview', { json: { ...req, client_order_id: 'preview-00000000' } });
+        const d = await contract.previewOrder({ ...req, client_order_id: 'preview-00000000' });
         if (!dead) setCalc({ req, decision: d, source: src.from });
       } catch (e: any) { fail(e.message, src.from); }
     })();
@@ -123,9 +126,9 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
     setBusy(true);
     try {
       const body = calc.req.risk_pct != null ? { ...calc.req, max_volume: d.volume } : calc.req;
-      const r = await api('/orders', { json: { ...body, client_order_id: newOrderId('cp'), t_ui_ms: Date.now(), comment: 'chart click' } });
+      const r = await contract.placeOrder({ ...body, client_order_id: newOrderId('cp'), t_ui_ms: Date.now(), comment: 'chart click' });
       if (r.ok) {
-        const m = `${pop.side.toUpperCase()} ${type?.toUpperCase()} ${r.decision.volume} ${symbol} at ${pop.price} ${r.status}`;
+        const m = `${pop.side.toUpperCase()} ${type?.toUpperCase()} ${r.decision?.volume ?? d.volume} ${symbol} at ${pop.price} ${r.status}`;
         toast(m, 'good'); notify('fill', m, 'good'); onClose();
       } else if (r.status === 'unknown') { toast(`Outcome unknown (${r.message}). Check Positions; new orders stay blocked until it is resolved.`, 'bad'); onClose(); }
       else toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');

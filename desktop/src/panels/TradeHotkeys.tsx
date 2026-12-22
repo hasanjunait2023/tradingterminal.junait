@@ -11,7 +11,7 @@
 // * orders use the one-click lots and SL / TP pips and go through POST /orders, so the engine's risk
 //   checks apply (an order without a stop loss is refused before it is sent).
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { api, newOrderId } from '../lib/api';
+import { contract, newOrderId, type OrderResult, type PlaceOrderResponse } from '../lib/api';
 import { getState, notify, toast, useApp } from '../lib/store';
 import { getOneClick, useOneClick } from './OneClick';
 import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, comboOf, hotkeyBlocked, isTypingTarget, nothingToDo, parseBindings, reversePlan, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
@@ -66,7 +66,7 @@ function useHotkeys() {
 function armedAccounts(): string[] { return [...arms.entries()].filter(([, a]) => a.on).map(([k]) => k); }
 
 // ----- the actions ----------------------------------------------------------------------------------
-const refused = (r: any) => [...(r?.decision?.reasons || []), r?.result?.message, r?.message].filter(Boolean).join('; ') || 'refused';
+const refused = (r: PlaceOrderResponse | OrderResult | null | undefined) => [...(('decision' in (r ?? {}) ? (r as PlaceOrderResponse).decision?.reasons : undefined) || []), ('result' in (r ?? {}) ? (r as PlaceOrderResponse).result?.message : undefined), r?.message].filter(Boolean).join('; ') || 'refused';
 
 async function marketOrder(acc: string, symbol: string, side: 'buy' | 'sell', volume: number, comment: string) {
   const { quotes } = getState();
@@ -75,12 +75,12 @@ async function marketOrder(acc: string, symbol: string, side: 'buy' | 'sell', vo
   const p = getOneClick(acc);
   const entry = side === 'buy' ? q.ask : q.bid;
   const level = async (role: 'sl' | 'tp', pips: number) => pips > 0
-    ? (await api<{ price: number }>('/level_price', { json: { account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume, role } })).price
+    ? (await contract.levelPrice({ account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume, role })).price
     : null;
   const [sl, tp] = await Promise.all([level('sl', p.slPips), level('tp', p.tpPips)]);
   if (sl == null) throw new Error('no stop loss: set the SL pips in Order → One-click');
-  const r = await api('/orders', { json: { client_order_id: newOrderId('hk'), account_id: acc, symbol, side, type: 'market', volume, sl, tp, t_ui_ms: Date.now(), comment } });
-  if (r.ok) { const m = `${side.toUpperCase()} ${r.decision.volume} ${symbol} filled at ${r.result.fill_price ?? entry} (hotkey)`; toast(m, 'good'); notify('fill', m, 'good'); }
+  const r = await contract.placeOrder({ client_order_id: newOrderId('hk'), account_id: acc, symbol, side, type: 'market', volume, sl, tp, t_ui_ms: Date.now(), comment });
+  if (r.ok) { const m = `${side.toUpperCase()} ${r.decision?.volume ?? volume} ${symbol} filled at ${r.result?.fill_price ?? entry} (hotkey)`; toast(m, 'good'); notify('fill', m, 'good'); }
   else if (r.status === 'unknown') toast(`Outcome unknown (${r.message}). Check Positions; new orders stay blocked until it is resolved.`, 'bad');
   else throw new Error(refused(r));
   return r;
@@ -98,13 +98,12 @@ export async function runHotkeyAction(action: HotkeyAction, acc = getState().act
   if (inflight) { toast(`${label}: not done, another hotkey action is still running`, 'bad'); return false; }
   inflight = true;
   try {
-    const a = encodeURIComponent(acc);
     switch (action) {
       case 'buy': case 'sell':
         await marketOrder(acc, symbol, action, getOneClick(acc).lots, 'hotkey');
         break;
       case 'flatten': {
-        const rs: any[] = await api(`/accounts/${a}/close_all`, { json: { which: 'symbol', symbol } });
+        const rs = await contract.closeAll(acc, { which: 'symbol', symbol });
         const bad = (rs || []).filter((r) => r.ok === false);
         toast(bad.length ? `Flatten ${symbol}: ${bad.length} not closed (${refused(bad[0])})` : `Flattened ${symbol}`, bad.length ? 'bad' : 'good');
         break;
@@ -112,7 +111,7 @@ export async function runHotkeyAction(action: HotkeyAction, acc = getState().act
       case 'breakeven': {
         let done = 0; const errs: string[] = [];
         for (const p of positions.filter((x) => x.symbol === symbol)) {
-          const r = await api(`/positions/${a}/${p.ticket}/modify`, { json: { sl: p.open_price } }).catch((e) => ({ ok: false, message: e.message }));
+          const r = await contract.modifyPosition(acc, p.ticket, { sl: p.open_price }).catch((e: Error) => ({ ok: false, message: e.message }));
           if (r.ok === false) errs.push(`#${p.ticket}: ${r.message}`); else done++;
         }
         toast(errs.length ? `Break-even: ${done} moved, ${errs.length} refused (${errs[0]})` : `Break-even set on ${done} position${done === 1 ? '' : 's'}`, errs.length ? 'bad' : 'good');
@@ -121,14 +120,14 @@ export async function runHotkeyAction(action: HotkeyAction, acc = getState().act
       case 'cancelPendings': {
         let done = 0; const errs: string[] = [];
         for (const o of pendings.filter((x) => x.symbol === symbol)) {
-          const r = await api(`/orders/${a}/${o.ticket}/cancel`, { method: 'POST' }).catch((e) => ({ ok: false, message: e.message }));
+          const r = await contract.cancelOrder(acc, o.ticket).catch((e: Error) => ({ ok: false, message: e.message }));
           if (r.ok === false) errs.push(`#${o.ticket}: ${r.message}`); else done++;
         }
         toast(errs.length ? `Cancel pendings: ${done} cancelled, ${errs.length} refused (${errs[0]})` : `Cancelled ${done} pending order${done === 1 ? '' : 's'} on ${symbol}`, errs.length ? 'bad' : 'good');
         break;
       }
       case 'reverse': {
-        const rs: any[] = await api(`/accounts/${a}/close_all`, { json: { which: 'symbol', symbol } });
+        const rs = await contract.closeAll(acc, { which: 'symbol', symbol });
         const bad = (rs || []).filter((r) => r.ok === false);
         if (bad.length) { toast(`Reverse ${symbol}: stopped, ${bad.length} position(s) not closed (${refused(bad[0])}); nothing new was opened`, 'bad'); break; }
         await marketOrder(acc, symbol, plan!.side, plan!.volume, 'hotkey reverse');
