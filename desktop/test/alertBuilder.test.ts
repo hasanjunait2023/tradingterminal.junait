@@ -49,6 +49,22 @@ test('parseCondition refuses what the builder cannot show (advanced JSON instead
   assert.equal(parseCondition(null), null);
 });
 
+test('parseCondition refuses right-nested mixed AND/OR instead of mangling it', () => {
+  const leaf = (v: number) => ({ left: { src: 'close' }, op: '>', right: { value: v } });
+  // A AND (B OR C) is not representable as left-fold rows; must open as advanced JSON
+  assert.equal(parseCondition({ all: [leaf(1), { any: [leaf(2), leaf(3)] }] }), null);
+  assert.equal(parseCondition({ any: [leaf(1), { all: [leaf(2), leaf(3)] }] }), null);
+  // deeper / later positions too
+  assert.equal(parseCondition({ all: [leaf(1), leaf(2), { any: [leaf(3), leaf(4)] }] }), null);
+  // left-deep nesting (the builder's own shape) still round-trips exactly
+  const leftDeep = { all: [{ any: [leaf(1), leaf(2)] }, leaf(3)] };
+  const rows = parseCondition(leftDeep);
+  assert.ok(rows);
+  assert.deepEqual(buildCondition(rows!), leftDeep);
+  const leftDeep2 = { any: [{ all: [{ any: [leaf(1), leaf(2)] }, leaf(3)] }, leaf(4)] };
+  assert.deepEqual(buildCondition(parseCondition(leftDeep2)!), leftDeep2);
+});
+
 test('expiry: empty means never, past is refused, input round-trips', () => {
   const now = new Date('2026-12-22T12:00:00').getTime();
   assert.equal(expiryMs('', now), null);

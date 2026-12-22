@@ -102,9 +102,17 @@ function parseLeaf(c: any, join: Join): CondRow | null {
 export function parseCondition(cond: any): CondRow[] | null {
   if (!cond || typeof cond !== 'object') return null;
   if ('all' in cond || 'any' in cond) {
+    if ('all' in cond && 'any' in cond) return null;
     const join: Join = 'any' in cond ? 'or' : 'and';
     const parts = cond.all ?? cond.any;
     if (!Array.isArray(parts) || parts.length < 2) return null;
+    // Rows fold left, so only left-deep nesting is representable: a different-join group
+    // anywhere but first (A AND (B OR C)) would rebuild as (A AND B) OR C — refuse it
+    // (advanced JSON) rather than silently change when the alert fires.
+    for (let i = 1; i < parts.length; i++) {
+      const p = parts[i];
+      if (p && typeof p === 'object' && (join === 'and' ? 'any' in p : 'all' in p)) return null;
+    }
     // our own shape is binary left-fold; a flat all/any list also reads fine row by row
     const rows: CondRow[] = [];
     for (let i = 0; i < parts.length; i++) {

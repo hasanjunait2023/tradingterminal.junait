@@ -107,3 +107,15 @@ test('tradesToCsv: header, quoting, setup/note carried, oldest first', () => {
   assert.match(lines[2], /Breakout/);
   assert.match(lines[2], /"said ""go"", then waited"/);
 });
+
+test('tradesToCsv: formula-leading text cells are escaped, numbers stay numeric', () => {
+  const csv = tradesToCsv([
+    { symbol: 'XAUUSD', open_ms: 1000, net: -5, setup: '=HYPERLINK("http://x")', notes: '+cmd' },
+    { symbol: 'EURUSD', open_ms: 2000, net: 3, setup: '-2+3', notes: '@SUM(1+1)' },
+  ]);
+  assert.match(csv, /"'=HYPERLINK\(""http:\/\/x""\)"/);
+  assert.match(csv, /,'\+cmd/);
+  assert.match(csv, /,'-2\+3,/);
+  assert.match(csv, /,'@SUM\(1\+1\)/);
+  assert.match(csv, /,-5,/); // negative net not escaped
+});

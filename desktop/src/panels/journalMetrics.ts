@@ -166,7 +166,9 @@ const CSV_COLS: [string, (t: CsvTrade) => unknown][] = [
 ];
 function csvCell(v: unknown): string {
   if (v == null) return '';
-  const s = String(v);
+  // Formula-injection guard: a text cell starting with = + - @ (notes, setup) must not run
+  // as a spreadsheet formula. Numbers are left alone so negative P&L stays numeric.
+  const s = typeof v === 'string' && /^\s*[=+\-@]/.test(v) ? `'${v}` : String(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 /** Journal trades as CSV (setup/note captured at entry included), oldest first. */
