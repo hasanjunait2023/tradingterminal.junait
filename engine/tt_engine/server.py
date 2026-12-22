@@ -342,7 +342,6 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
             raise HTTPException(404, f"no account {account_id}")
         return engine.latency_summary(account_id)
 
-    @app.get("/accounts/{account_id}/positions", dependencies=A)
     @app.get("/accounts/{account_id}/positions", dependencies=A, response_model=PositionsResponse)
     async def positions(account_id: str):
         rt = await engine.refresh(account_id)
