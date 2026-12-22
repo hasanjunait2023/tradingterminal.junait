@@ -802,8 +802,6 @@ class Engine:
     async def preview(self, req: OrderRequest, stamps: Optional[dict[str, Any]] = None) -> RiskDecision:
         # stamps (latency.py): t_preview when the context is ready, t_risk when the decision is made
         rt = self.rt(req.account_id)
-        if rt.cfg.platform == "mt5" and self.mcp_guard.detected:
-            return RiskDecision(allowed=False, reasons=[self.mcp_guard.lock_reason()])
         if rt.status != "connected":
             return RiskDecision(allowed=False, reasons=[f"account is not connected: {rt.error or rt.status}"])
         await self.refresh(rt.cfg.id)
@@ -816,6 +814,10 @@ class Engine:
         from . import exposure  # trades opened today, only read when a per-day cap is on
         d = risk.check_order(req, rt.cfg, rt.info, rt.state, ctx, rt.positions, rt.pendings, now_ms(), self.news,
                              trade_counts=exposure.counts_for(self, rt))
+        if rt.cfg.platform == "mt5" and self.mcp_guard.detected:
+            # Boss decision 2026-12-22 10:40 PM BD: MCP guard is WARNING ONLY — orders
+            # proceed; the probe/banner stay so he can turn MT5's internal AI off himself.
+            d.warnings.append(self.mcp_guard.warning_reason())
         unknown = self.store.one("SELECT client_order_id FROM orders WHERE account_id=? AND status='unknown' LIMIT 1",
                                  (rt.cfg.id,))
         if unknown:

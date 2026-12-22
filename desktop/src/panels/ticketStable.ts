@@ -91,3 +91,15 @@ export function volumeCap(localVolume: number | null, serverVolume: number | nul
   const caps = [localVolume, serverVolume].filter((v): v is number => v != null && v > 0);
   return caps.length ? Math.min(...caps) : undefined;
 }
+
+/** One compact line for a long server refusal in the ticket (Boss 2026-12-22 10:39 PM:
+ *  the MCP lock text repeated and overlapped Confirm). Full text stays in the banner
+ *  and in the line's tooltip; the ticket shows each distinct reason once, short. */
+export function compactReason(r: string): string {
+  if (/MCP\/AI|internal MCP/i.test(r)) return '⚠ MT5 MCP/AI ON — warning only, orders allowed';
+  return r.length > 110 ? r.slice(0, 107).trimEnd() + '…' : r;
+}
+
+export function dedupeReasons(reasons: string[]): string[] {
+  return [...new Set(reasons.map((r) => r.trim()).filter(Boolean))];
+}

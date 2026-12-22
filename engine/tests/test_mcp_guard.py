@@ -1,4 +1,4 @@
-"""SEC-01: MT5 internal MCP/AI server guard — probe, config scan, new-order lock.
+"""SEC-01: MT5 internal MCP/AI server guard — probe, config scan, warning only (Boss 2026-12-22).
 
 The probe must never connect to the MCP server: port detection is a bind test, and the fake
 listener below asserts it never accepted a connection.
@@ -63,12 +63,12 @@ def test_guard_check_transitions_and_status(tmp_path):
     open_ports.add(22346)  # MT5 update re-enabled it / terminal started with it on
     assert guard.check() is True
     st = guard.status()
-    assert st["detected"] and st["orders_locked"] and "22346" in st["reasons"][0]
+    assert st["detected"] and st["orders_locked"] is False and "22346" in st["reasons"][0]  # warning only
     assert "Enable internal server" in st["fix_steps"]
     assert "22346" in guard.lock_reason()
 
     open_ports.clear()
-    ini.write_text("[MCP]\nEnableServer=true\n", encoding="utf-8")  # config alone also locks
+    ini.write_text("[MCP]\nEnableServer=true\n", encoding="utf-8")  # config alone also warns
     assert guard.check() is True
 
     ini.write_text("[MCP]\nEnableServer=0\n", encoding="utf-8")  # Boss turned it off + restarted
@@ -84,7 +84,7 @@ def test_guard_probe_error_keeps_previous_verdict():
         raise OSError("appdata unreadable")
 
     guard._dirs_fn = boom
-    assert guard.check() is True  # never silently unlock on a probe error
+    assert guard.check() is True  # never silently clear on a probe error
 
 
 def _engine(platform: str) -> Engine:
@@ -109,17 +109,18 @@ def _order() -> OrderRequest:
                         side=Side.BUY, risk_pct=1.0, sl=2645.20, tp=2660.20)
 
 
-def test_mt5_new_orders_locked_while_mcp_detected_sim_unaffected():
+def test_mt5_orders_allowed_with_warning_while_mcp_detected_sim_unaffected():
     async def go():
         eng = _engine("mt5")  # sim worker behind an MT5-configured account: lock is by platform
         await eng.start(poll=False)
         eng.mcp_guard.detected = True
         eng.mcp_guard.reasons = ["127.0.0.1:22346 in use (terminal MCP server)"]
-        d = await eng.preview(_order())
-        assert not d.allowed and "MCP" in d.reasons[0] and "locked" in d.reasons[0]
+        d = await eng.preview(_order())  # Boss 2026-12-22 10:40 PM: warning only, order চলুক
+        assert d.allowed, d.reasons
+        assert any("MCP" in w and "warning only" in w for w in d.warnings)
         r = await eng.place(_order())
-        assert r["ok"] is False and "MCP" in r["decision"]["reasons"][0]
-        assert eng.rt("a0").positions == []  # nothing reached the broker
+        assert r["ok"] is True, r
+        assert len(eng.rt("a0").positions) == 1  # order reached the (sim) broker
 
         eng.mcp_guard.detected = False  # probe clean again: normal risk path resumes
         eng.mcp_guard.reasons = []

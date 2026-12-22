@@ -4,8 +4,8 @@ MT5 builds 5.0.5xxx ship an internal MCP server whose tools can send, modify and
 protected only by a bearer token. Any local process holding that token trades *around* this
 terminal's risk engine, kill switch and audit trail. Boss turns it off by hand in every terminal
 (doctor.py has the checklist); this module is the defence in depth: probe at engine start-up and
-periodically after, surface a red banner in the desktop, and lock NEW orders on MT5 accounts while
-it looks ON (closes/modifies stay allowed — getting out must never be blocked).
+periodically after, surface a warning banner in the desktop while it looks ON. Boss decision 2026-12-22
+10:40 PM BD: WARNING ONLY — new orders are allowed, never locked by this guard.
 
 Detection never connects to the MCP server and never speaks its protocol: a port counts as taken
 when binding it fails (something is already listening there), plus a best-effort read of the
@@ -29,9 +29,10 @@ MCP_PORTS: dict[int, str] = {22346: "terminal MCP server", 22345: "MetaEditor MC
 PROBE_INTERVAL_S = 60.0
 FIX_STEPS = ("In every MT5 terminal: Tools > Options > MCP tab: untick \"Enable internal server\", OK; "
              "Tools > Options > AI Assistant tab: Trading = no trading; restart MT5. "
-             "New MT5 orders stay locked here until the probe is clean.")
+             "Orders still work here (Boss decision 2026-12-22: warning only).")
 LOCK_REASON = ("MT5's internal MCP/AI server looks ON ({why}); it can trade around this app's risk "
-               "engine, so new orders on MT5 accounts are locked. " + FIX_STEPS)
+               "engine. Warning only — orders are allowed. " + FIX_STEPS)
+WARNING_REASON = "MT5 MCP/AI looks ON — warning only, orders allowed; turn it off in MT5 (Tools > Options > MCP)"
 
 _AI_WORDS = ("mcp", "assistant", "aiagent", "ai_agent")
 _PORT_RX = re.compile(r"(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(\d{2,5})(?:/mcp)?", re.I)
@@ -146,18 +147,21 @@ class McpGuard:
         self.reasons = reasons
         self.checked_ms = int(time.time() * 1000)
         if self.detected and not was:
-            log.warning("MT5 internal MCP server looks ON: %s — new MT5 orders locked", "; ".join(reasons))
+            log.warning("MT5 internal MCP server looks ON: %s — warning only, orders allowed", "; ".join(reasons))
         elif was and not self.detected:
-            log.info("MT5 internal MCP server probe clean — MT5 order lock lifted")
+            log.info("MT5 internal MCP server probe clean")
         return self.detected
 
     def lock_reason(self) -> str:
         return LOCK_REASON.format(why="; ".join(self.reasons) or "probe positive")
 
+    def warning_reason(self) -> str:
+        return WARNING_REASON
+
     def status(self) -> dict:
         return {"detected": self.detected, "reasons": list(self.reasons),
                 "checked_ms": self.checked_ms, "config_files": self.config_files,
-                "fix_steps": FIX_STEPS, "orders_locked": self.detected}
+                "fix_steps": FIX_STEPS, "orders_locked": False}
 
     async def run(self, emit: Callable[[dict], None], interval_s: float = PROBE_INTERVAL_S) -> None:
         """Periodic re-probe (an MT5 update can re-enable the server). Emits on transitions only."""

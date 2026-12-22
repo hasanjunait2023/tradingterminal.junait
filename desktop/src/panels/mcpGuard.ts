@@ -1,5 +1,5 @@
 // SEC-01: MT5's internal MCP/AI server can trade around this app's risk engine. The engine probes
-// for it at start-up and periodically, locks new MT5 orders while it looks ON, and reports the state
+// for it at start-up and periodically and reports the state (warning only, Boss 2026-12-22)
 // at GET /mcp-guard. This module is the pure banner logic (unit-tested); McpGuardBanner.tsx renders.
 export interface McpGuardStatus {
   detected: boolean;
@@ -31,8 +31,8 @@ export function mcpBanner(status: McpGuardStatus | null): McpBanner | null {
   if (!status || !status.detected) return null;
   const why = status.reasons.length ? status.reasons.join('; ') : 'probe positive';
   return {
-    title: "MT5's internal MCP/AI server looks ON — new MT5 orders are locked",
-    detail: `${why}. It can send, modify and close orders around this app's risk engine, kill switch and audit trail. Closing or modifying existing positions still works.`,
+    title: "MT5's internal MCP/AI server looks ON — warning only, orders allowed",
+    detail: `${why}. It can send, modify and close orders around this app's risk engine, kill switch and audit trail. Orders here still work — turn it off in MT5 when you can.`,
     fix: status.fix_steps,
   };
 }

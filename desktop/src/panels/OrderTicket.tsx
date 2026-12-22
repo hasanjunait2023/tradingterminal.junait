@@ -5,7 +5,7 @@ import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
-import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
+import { compactReason, dedupeReasons, resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 import { TicketExtras } from './TicketExtras';
 import { QuoteAgeChip, useNow } from './QuoteAgeChip';
 import { pricesStale, quoteFreshness } from './quoteAge';
@@ -396,8 +396,8 @@ export function OrderTicket() {
                   : local?.ok && <div className="muted">Margin ≈ {local.margin ?? '—'} · pip {local.pipValue} · SL {local.slPips} pips</div>}
                 {local?.ok && localVsServer(local, decision) === 'differs' && decision.volume > 0 &&
                   <div className="muted">Server size differs from the instant estimate — server numbers shown</div>}
-                {decision.reasons.map((r) => <div key={r} className="bad">✕ {r}</div>)}
-                {decision.warnings.map((w) => <div key={w} className="warn">! {w}</div>)}
+                {dedupeReasons(decision.reasons).map((r) => <div key={r} className="bad" title={r}>✕ {compactReason(r)}</div>)}
+                {dedupeReasons(decision.warnings).map((w) => <div key={w} className="warn" title={w}>! {compactReason(w)}</div>)}
               </>
             ) : local?.ok ? (
               <div className="muted">
@@ -407,7 +407,8 @@ export function OrderTicket() {
               </div>
             ) : <div className="muted">{levels.err ? '' : local && !local.ok && specs ? local.problem : 'Enter a stop loss to see size and risk'}</div>}
           </div>
-          <button className={`send ${side}`} disabled={!gate.canSend} onClick={send}>
+          <button className={`send ${side}`} disabled={!gate.canSend} onClick={send}
+            title={!gate.canSend && gate.reason ? gate.reason : undefined}>
             {busy ? 'Sending…' : `Confirm ${side === 'buy' ? 'Buy' : 'Sell'}${shownVolume != null ? ` ${shownVolume} lots` : ''}`}
           </button>
           {preparing && <button className="prep-cancel" onClick={() => setPreparing(false)}>Cancel</button>}
@@ -415,7 +416,7 @@ export function OrderTicket() {
             <span>Fees: —</span>
             <span>Leverage: {snap.leverage ? `1:${snap.leverage}` : '—'}</span>
           </div>
-          {!gate.canSend && !busy && gate.reason && sl.trim() !== '' && <div className="muted send-reason">{gate.reason}</div>}
+          {!gate.canSend && !busy && gate.reason && sl.trim() !== '' && !(serverFresh && decision?.reasons.includes(gate.reason)) && <div className="muted send-reason" title={gate.reason}>{compactReason(gate.reason)}</div>}
         </>
       )}
     </div>
