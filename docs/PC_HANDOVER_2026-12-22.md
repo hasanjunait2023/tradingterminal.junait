@@ -39,7 +39,11 @@ Read `AGENTS.md` and `docs/PC_SETUP_AGENT.md` first; their hard rules override t
   and CLI login) are Junait's - PENDING BOSS, see checklist. The portable exe on
   disk still predates the AI-presets merge (rebuilt 17:11, before `ccf5db4` was
   merged); rebuild with `npm run dist` only on Junait's word / when he wants the new
-  Providers tab in the exe. App was left open as found.
+  Providers tab in the exe. App was left open as found. `pc-fixes` was PUSHED
+  2026-12-22 18:16 +06 (one-time scheduled task in Junait's interactive session,
+  `git push -u origin pc-fixes`, no credential prompt appeared, task deleted after;
+  verified `origin/pc-fixes` == `a35b669` by fetch + `ls-remote`). `main` was not
+  pushed. Next: check GitHub Actions CI for the branch (V-CI).
 - Untracked, left untouched on purpose: `.claude/STATE.md`, `.claude/file-cache.json`,
   `desktop/tsconfig.tsbuildinfo`. A pre-merge encoding-mojibake diff of
   `docs/VERIFY_LOG.md` is kept as `stash@{0}` ("verify-log encoding mojibake 2026-12-22
