@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
+import { McpConnect } from './McpConnect';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import { servedByNote } from './aiProviderPresets.ts';
 import { QUANT_KEY, chatTitle, greeting, parseQuant, preparePayload, searchChats, serializeQuant, setupContext, slashMatches, upsertChat, quantPrompt, quantPrompt2, parseChartCommand, type QuantFlow, type QuantFlow2, type QuantState } from './aiQuant.ts';
@@ -209,6 +210,7 @@ export function AIChat() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMcp, setShowMcp] = useState(false);
   const [routing, setRouting] = useState<{ default_provider?: string; analysis_provider?: string }>({});
   const [fallback, setFallback] = useState('');
   const [deep, setDeep] = useState(false); // off by default; never remembered between starts
@@ -456,10 +458,19 @@ ${body.slice(0, 8000)}`.trim());
           {menuOpen && <span className="aiq-menu">
             <button type="button" onClick={() => { setMenuOpen(false); setShowSettings(true); }}>AI settings</button>
             <button type="button" onClick={() => { setMenuOpen(false); setSetupOpen(true); }}>Trade setup questions</button>
+            <button type="button" onClick={() => { setMenuOpen(false); setShowMcp(!showMcp); }}>Connect AI (MCP)</button>
             <button type="button" onClick={() => { setMenuOpen(false); newChat(); }}>New chat</button>
           </span>}
         </span>
       </div>
+      <div className="panel-bar">
+        <select aria-label="AI provider" value={provider} onChange={(e) => { setProvider(e.target.value); localStorage.setItem('tt.ai', e.target.value); setSession(null); }}>
+          <option value="">Chat route (AI settings)</option>
+          {routing.analysis_provider && <option value="auto">Auto (analysis → {providers.find((p) => p.id === routing.analysis_provider)?.label || routing.analysis_provider})</option>}
+          {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}{p.key_ref && !p.has_key ? ' (no key)' : ''}</option>)}
+        </select>
+      </div>
+      {showMcp && <McpConnect />}
       {showSettings && <AISettings providers={providers} onClose={() => { setShowSettings(false); loadProviders(); }} />}
       {tab === 'quant' ? (
         <div className="aiq-all aiq-quant">

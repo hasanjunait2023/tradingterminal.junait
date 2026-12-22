@@ -973,4 +973,6 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     trade_side_routes.register(app, engine, A, settings_file)
     from . import signals as signals_mod  # Seating Time results from n8n (top-bar strip)
     signals_mod.register(app, engine, A, settings_file)
+    from . import mcp_server  # terminal's own MCP for Boss's Claude/ChatGPT/Codex (propose-only)
+    mcp_server.register(app, engine, A, ui_call)
     return app
