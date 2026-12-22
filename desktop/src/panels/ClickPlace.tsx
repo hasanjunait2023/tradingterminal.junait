@@ -16,7 +16,7 @@ import { isRealMoney } from './tradeRules';
 import './hotkeys.css';
 
 type Decision = RiskDecision;
-interface Pop { price: number; x: number; y: number; side: 'buy' | 'sell' }
+interface Pop { price: number; x: number; y: number; side: 'buy' | 'sell'; symbol: string }
 
 let modeOn = false; // session-only
 const modeSubs = new Set<(v: boolean) => void>();
@@ -24,17 +24,26 @@ export function setClickPlaceMode(v: boolean) { modeOn = v; modeSubs.forEach((f)
 
 function digitsOf(n: number) { return Math.max(2, (String(n).split('.')[1] || '').length); }
 
-export function ClickPlace({ ws, wrap }: { ws: any; wrap: React.RefObject<HTMLDivElement | null> }) {
+/**
+ * `symbol`/`cellId` pin the controls to one chart cell (the active grid cell); without them the
+ * single chart's store symbol is used. The renderer binding follows the active cell, so a click
+ * on an unfocused cell only focuses it — it never opens a popover for that cell's symbol.
+ */
+export function ClickPlace({ ws, wrap, symbol: symbolProp, cellId }: { ws: any; wrap: React.RefObject<HTMLDivElement | null>; symbol?: string; cellId?: string }) {
+  const storeSymbol = useApp((s) => s.activeSymbol);
+  const symbol = symbolProp || storeSymbol;
   const [mode, setMode] = useState(modeOn);
   const [pop, setPop] = useState<Pop | null>(null);
+  // a popover belongs to the cell/symbol it opened on: switching either closes it, never retargets it
+  useEffect(() => { setPop(null); }, [cellId, symbol]);
   const lastDown = useRef<{ alt: boolean; x: number; y: number; t: number }>({ alt: false, x: 0, y: 0, t: 0 });
   useEffect(() => { const f = (v: boolean) => setMode(v); modeSubs.add(f); return () => { modeSubs.delete(f); }; }, []);
   useEffect(() => {
-    const el = wrap.current;
-    if (!el) return;
-    const down = (e: PointerEvent) => { const r = el.getBoundingClientRect(); lastDown.current = { alt: e.altKey, x: e.clientX - r.left, y: e.clientY - r.top, t: Date.now() }; };
-    el.addEventListener('pointerdown', down, true);
-    return () => el.removeEventListener('pointerdown', down, true);
+    // listen on the window: in a grid the wrap is the overlay over the active cell, which is
+    // not an ancestor of the chart, so the click would never bubble through it
+    const down = (e: PointerEvent) => { const r = wrap.current?.getBoundingClientRect(); if (!r) return; lastDown.current = { alt: e.altKey, x: e.clientX - r.left, y: e.clientY - r.top, t: Date.now() }; };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
   }, [wrap]);
   useEffect(() => {
     const renderer = ws?.chart?.renderer; // Vela: clicks on the plot come from the renderer control
@@ -44,15 +53,15 @@ export function ClickPlace({ ws, wrap }: { ws: any; wrap: React.RefObject<HTMLDi
       const fresh = Date.now() - d.t < 1500;
       if (!(modeOn || (fresh && d.alt))) return;
       if (e.price == null || !(e.price > 0) || e.paneKind === 'study') return;
-      const { quotes, activeAccount, activeSymbol } = getState();
-      const q = quotes[`${activeAccount}|${activeSymbol}`];
+      const { quotes, activeAccount } = getState();
+      const q = quotes[`${activeAccount}|${symbol}`];
       if (!q) { toast('No price yet for this symbol', 'bad'); return; }
       const price = roundToDigits(e.price, digitsOf(q.bid));
-      setPop({ price, x: d.x, y: d.y, side: price < q.bid ? 'buy' : 'sell' });
+      setPop({ price, x: d.x, y: d.y, side: price < q.bid ? 'buy' : 'sell', symbol });
     });
-    if (import.meta.env.DEV) (window as any).__ttClickPlace = (price: number) => { const q = getState().quotes[`${getState().activeAccount}|${getState().activeSymbol}`]; setPop({ price, x: 200, y: 200, side: q && price < q.bid ? 'buy' : 'sell' }); };
+    if (import.meta.env.DEV) (window as any).__ttClickPlace = (price: number) => { const q = getState().quotes[`${getState().activeAccount}|${symbol}`]; setPop({ price, x: 200, y: 200, side: q && price < q.bid ? 'buy' : 'sell', symbol }); };
     return () => { try { off?.(); } catch { /* chart gone */ } };
-  }, [ws]);
+  }, [ws, cellId, symbol]);
   return (
     <>
       <button className={`click-place-toggle ${mode ? 'on' : ''}`} aria-pressed={mode} title="Place a limit or stop order by clicking the chart (Alt+click works without this). A confirm with the risk preview always opens first."
@@ -65,8 +74,8 @@ export function ClickPlace({ ws, wrap }: { ws: any; wrap: React.RefObject<HTMLDi
 function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'buy' | 'sell') => void; onClose: () => void; wrap: React.RefObject<HTMLDivElement | null> }) {
   const acc = useApp((s) => s.activeAccount);
   const account = useApp((s) => s.accounts[s.activeAccount]);
-  const symbol = useApp((s) => s.activeSymbol);
-  const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
+  const symbol = pop.symbol; // fixed at open: the cell it was clicked on, whatever is active now
+  const quote = useApp((s) => s.quotes[`${s.activeAccount}|${symbol}`]);
   const [quoteAtOpen] = useState(quote);
   const [calc, setCalc] = useState<{ req: Omit<OrderRequest, 'client_order_id'> | null; decision: Decision | null; err?: string; source: string } | null>(null);
   const [realOk, setRealOk] = useState(false);
