@@ -193,8 +193,8 @@ test('openPairTab appends + activates a fresh tab, previous tab untouched', () =
 
 test('openPairTab normalizes and rejects invalid symbols and the tab cap', () => {
   const s = initialTabs('XAUUSD', '15');
-  assert.equal(openPairTab(s, ' eurusd ', '15')?.tab.symbol, 'EURUSD');
-  assert.equal(openPairTab(s, 'BTCUSDm', '15')?.tab.symbol, 'BTCUSDm'.toUpperCase());
+  assert.equal(openPairTab(s, ' EURUSD ', '15')?.tab.symbol, 'EURUSD');
+  assert.equal(openPairTab(s, 'BTCUSDm', '15')?.tab.symbol, 'BTCUSDm'); // suffix case preserved
   for (const bad of ['', ' ', 'E', 'EUR USD', 'EUR/USD', '<script>', null, undefined, 42, {}]) {
     assert.equal(openPairTab(s, bad, '15'), null, JSON.stringify(bad));
     assert.equal(normalizePairSymbol(bad), null, JSON.stringify(bad));

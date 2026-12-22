@@ -275,8 +275,8 @@ export const PAIR_TAB_EVENT = 'tt:open-pair-tab';
  *  are short alphanumerics (XAUUSD, US30, BTCUSDm); suffix dots/dashes kept. */
 export function normalizePairSymbol(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const s = raw.trim().toUpperCase();
-  return /^[A-Z0-9][A-Z0-9._-]{1,19}$/.test(s) ? s : null;
+  const s = raw.trim(); // case preserved: broker suffixes (XAUUSDm) are case-sensitive
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{1,19}$/.test(s) ? s : null;
 }
 
 /** Append a fresh single-chart tab for `symbol` at the current timeframe and

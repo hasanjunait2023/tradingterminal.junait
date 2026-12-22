@@ -150,7 +150,7 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
-    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleCols: -1 };
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1 };
     let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
@@ -245,7 +245,7 @@ export function OrderFlowPanel() {
           </select>
         ) : null}
         <FlowTools fx={fx} setFx={setFx} streamKey={streamKey} model={model.current} markDirty={markDirty} />
-        {effSource && effSymbol ? (() => { const sl = sourceLabel(effSource, effSymbol); return (
+        {mode !== 'heatmap' && effSource && effSymbol ? (() => { const sl = sourceLabel(effSource, effSymbol); return (
           <span className={sl.kind === 'proxy' ? 'warn' : sl.kind === 'real' ? 'good' : 'muted'} title={sl.title}>{sl.text}</span>
         ); })() : null}
         <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder (display only — clicking it never places an order)">DOM · display only</button>
@@ -293,7 +293,7 @@ export function OrderFlowPanel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleCols: number }
+interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number }
 
 function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D, cache: HeatCache,
   w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, showDepth: boolean,
@@ -397,8 +397,12 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
   if (i1 > i0) {
     // Colour scale + raster are recomputed only when a column lands or the price window
     // moves — a pure time-scroll frame reuses the raster and costs one drawImage.
-    if (cache.scaleCols !== m.heat.length) { cache.scale = heatScale(m.heat, i0, i1); cache.scaleCols = m.heat.length; }
-    const key = `${i0}:${i1}:${topRow}:${step}:${nRows}:${cache.scale}`;
+    // Key on column TIMES, not indices/length: at MAX_HEAT the model splices old columns, so
+    // length and visible indices stay constant while the columns themselves move — an
+    // index-keyed cache would freeze the raster (and scale) for the rest of the session.
+    const lastT = m.heat[i1 - 1].t;
+    if (cache.scaleAt !== lastT) { cache.scale = heatScale(m.heat, i0, i1); cache.scaleAt = lastT; }
+    const key = `${m.heat[i0].t}:${lastT}:${topRow}:${step}:${nRows}:${cache.scale}`;
     if (cache.key !== key) {
       cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster);
       if (off.width !== cache.raster.width || off.height !== cache.raster.height) {

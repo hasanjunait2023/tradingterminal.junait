@@ -115,6 +115,7 @@ test('provenance label: real crypto proxy named, never broker flow', () => {
   assert.match(tapeLabel('rithmic', 'GC', 'XAUUSD'), /REAL trades · GC via rithmic — proxy for XAUUSD/);
   assert.match(tapeLabel('replay', 'BTCUSDT', null), /REPLAY/);
   assert.match(tapeLabel('sim', 'BTCUSDT', null), /SIMULATED/);
+  assert.match(tapeLabel('mystery-feed', 'BTCUSDT', null), /UNVERIFIED source/); // unknown is never 'REAL'
 });
 
 test('model feeds the tape from trade pushes and resets on load', () => {

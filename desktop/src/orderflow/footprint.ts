@@ -111,7 +111,7 @@ export function unfinishedEdges(bar: FpBar, step: number): ('high' | 'low')[] {
 // footprint for EURUSD/XAUUSD spot, only a futures proxy (CME 6E, COMEX GC) whose basis vs the
 // broker price moves. Crypto venues and futures DO have a real trade tape. The panel must say
 // which one is on screen at all times, not only while following the chart.
-export type SourceKind = 'real' | 'proxy' | 'sim' | 'replay';
+export type SourceKind = 'real' | 'proxy' | 'sim' | 'replay' | 'unknown';
 export interface SourceLabel { kind: SourceKind; text: string; title: string }
 
 const VENUE: Record<string, string> = {
@@ -148,5 +148,5 @@ export function sourceLabel(source: string, symbol: string): SourceLabel {
     title: `Real exchange trade tape (${venue} aggregated trades): every footprint cell is actual ` +
       'aggressor volume on this venue. It is this venue only, not a consolidated tape.',
   };
-  return { kind: 'real', text: `${source} ${sym}`, title: 'Order-flow source as selected.' };
+  return { kind: 'unknown', text: `⚠ Unverified source · ${source} ${sym}`, title: 'Unknown order-flow source — treat this flow as unverified until its source is known.' };
 }

@@ -234,6 +234,9 @@ export function tapeLabel(source: string, symbol: string, proxyFor?: string | nu
   const sym = symbol || '?';
   if (source === 'replay') return `REPLAY · recorded ${sym} prints — not live`;
   if (source === 'sim') return `SIMULATED prints · ${sym} — not a real market`;
+  if (!CRYPTO_SOURCES.has(source) && source !== 'rithmic') {
+    return `UNVERIFIED source · ${sym} via ${venue} — not confirmed real trades, not your broker price`;
+  }
   const real = CRYPTO_SOURCES.has(source)
     ? `REAL trades · ${sym} on ${venue}`
     : `REAL trades · ${sym} via ${venue}`;

@@ -75,4 +75,5 @@ test('honest source label: Binance real tick, FX/gold futures proxy, sim/replay 
   assert.equal(sourceLabel('sim', 'BTCUSDT').kind, 'sim');
   assert.equal(sourceLabel('replay', 'x').kind, 'replay');
   assert.equal(sourceLabel('bybit-spot', 'ETHUSDT').kind, 'real');
+  assert.equal(sourceLabel('mystery-feed', 'BTCUSDT').kind, 'unknown'); // never label an unknown source real
 });
