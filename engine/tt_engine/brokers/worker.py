@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import functools
+import logging
 import multiprocessing as mp
 import threading
 import time
@@ -19,6 +19,8 @@ from typing import Any, Optional
 from .base import BrokerAdapter, BrokerError
 
 KEYRING_SERVICE = "TradingTerminal"
+
+log = logging.getLogger(__name__)
 
 
 def build_adapter(spec: dict[str, Any]) -> BrokerAdapter:
@@ -85,22 +87,253 @@ class WorkerDown(BrokerError):
     pass
 
 
-class ProcessWorker:
+class WorkerQueueFull(BrokerError):
+    """The bounded per-account queue was full; the call was NOT executed (never sent)."""
+
+
+class WorkerQueueTimeout(BrokerError):
+    """The call waited too long in the queue and was dropped before it started; NOT executed.
+
+    Distinct from an execution timeout, where the broker may already have acted and the
+    outcome is unknown: a queue timeout is safe to retry because nothing was sent.
+    """
+
+
+# F2 priority lanes: trade calls jump ahead of polls, ticks and history on the one serial
+# pipe per account (MT5 is serial per terminal, so this is scheduling, not parallelism).
+TRADE_METHODS = frozenset({"send", "modify_position", "close_position", "cancel_order"})
+BULK_METHODS = frozenset({"bars", "ticks"})  # history pages: slowest, least urgent
+
+
+def method_priority(method: str) -> int:
+    """0 = trade (jumps the queue), 1 = poll/tick/read, 2 = bulk history."""
+    if method in TRADE_METHODS:
+        return 0
+    if method in BULK_METHODS:
+        return 2
+    return 1
+
+
+class _Job:
+    __slots__ = ("method", "args", "kwargs", "priority", "seq", "enqueued_at", "deadline",
+                 "state", "future", "coalesce_key")
+
+    def __init__(self, method: str, args: tuple, kwargs: dict, seq: int, deadline: float) -> None:
+        self.method = method
+        self.args = args
+        self.kwargs = kwargs
+        self.priority = method_priority(method)
+        self.seq = seq
+        self.enqueued_at = time.monotonic()
+        self.deadline = deadline
+        self.state = "queued"  # queued -> running -> done | cancelled (never ran)
+        self.future: concurrent.futures.Future = concurrent.futures.Future()
+        # queued tick requests for one symbol share a single broker call
+        self.coalesce_key = None
+        if method == "tick":
+            symbol = args[0] if args else kwargs.get("symbol")
+            if symbol is not None:
+                self.coalesce_key = ("tick", symbol)
+
+
+class _PriorityLane:
+    """One dispatcher thread per account: calls still execute strictly one at a time
+    (per-account process isolation and pipe order are unchanged), but queued trade
+    calls are picked before queued polls/ticks/history. The queue is bounded; a call
+    that cannot start in time fails honestly as not-executed instead of running stale.
+    """
+
+    def __init__(self, execute: Any, *, max_pending: int = 128, queue_timeout_s: float = 15.0,
+                 tick_queue_timeout_s: float = 5.0, aging_s: float = 5.0) -> None:
+        self._execute = execute
+        self.max_pending = max(1, max_pending)
+        self.queue_timeout_s = queue_timeout_s
+        self.tick_queue_timeout_s = min(queue_timeout_s, tick_queue_timeout_s)
+        self.aging_s = aging_s
+        self._cond = threading.Condition()
+        self._queue: list[_Job] = []
+        self._seq = 0
+        self._accepting = False
+        self._thread: Optional[threading.Thread] = None
+        self.last_queue_wait_ms: Optional[float] = None
+        self.last_trade_queue_wait_ms: Optional[float] = None
+
+    # ----- lifecycle ---------------------------------------------------------------
+    def resume(self) -> None:
+        with self._cond:
+            self._accepting = True
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._dispatch, name="tt-broker-lane", daemon=True)
+                self._thread.start()
+            self._cond.notify_all()
+
+    def suspend(self, reason: str = "account worker stopped") -> None:
+        """Fail every queued call as not-executed; a running call is left to finish/time out."""
+        with self._cond:
+            self._accepting = False
+            queued, self._queue = self._queue, []
+            for job in queued:
+                job.state = "cancelled"
+                job.future.set_exception(
+                    WorkerDown(f"{reason} before {job.method} ran; not executed"))
+            self._cond.notify_all()
+
+    def queued_count(self) -> int:
+        with self._cond:
+            return len(self._queue)
+
+    # ----- submission --------------------------------------------------------------
+    def submit(self, method: str, args: tuple, kwargs: dict) -> _Job:
+        timeout = self.tick_queue_timeout_s if method == "tick" else self.queue_timeout_s
+        with self._cond:
+            if not self._accepting:
+                raise WorkerDown(f"account worker is not running; {method} not executed")
+            if method == "tick":
+                symbol = args[0] if args else kwargs.get("symbol")
+                for job in self._queue:
+                    if job.coalesce_key == ("tick", symbol):
+                        return job  # coalesce: share the queued tick call for this symbol
+            if len(self._queue) >= self.max_pending:
+                self._make_room(method)  # a trade call may evict queued bulk/poll work
+            self._seq += 1
+            job = _Job(method, args, kwargs, self._seq, time.monotonic() + timeout)
+            self._queue.append(job)
+            self._cond.notify_all()
+            return job
+
+    def _make_room(self, method: str) -> None:
+        """Caller holds the condition and the queue is full."""
+        if method_priority(method) == 0:
+            evictable = [j for j in self._queue if j.priority > 0]
+            if evictable:
+                # oldest of the lowest lane goes; it fails honestly, never runs late
+                victim = max(evictable, key=lambda j: (j.priority, -j.seq))
+                self._queue.remove(victim)
+                victim.state = "cancelled"
+                victim.future.set_exception(WorkerQueueFull(
+                    f"account queue full: queued {victim.method} dropped for a trade call; not executed"))
+                return
+        raise WorkerQueueFull(
+            f"account queue full ({self.max_pending} pending); {method} not executed")
+
+    def expire(self, job: _Job) -> bool:
+        """Drop a still-queued job past its queue deadline. False if it already started
+        (then the execution timeout, not this, decides the outcome)."""
+        with self._cond:
+            if job.state != "queued" or job not in self._queue:
+                return False
+            self._queue.remove(job)
+            job.state = "cancelled"
+            waited = time.monotonic() - job.enqueued_at
+            job.future.set_exception(WorkerQueueTimeout(
+                f"{job.method} waited {waited:.1f}s in the account queue and was dropped; not executed"))
+            return True
+
+    # ----- dispatch ------------------------------------------------------------------
+    def _effective_priority(self, job: _Job, now: float) -> int:
+        # bulk work ages up to the normal lane so polls cannot starve it forever;
+        # nothing ever ages into the trade lane
+        if job.priority > 1 and now - job.enqueued_at >= self.aging_s:
+            return job.priority - 1
+        return job.priority
+
+    def _dispatch(self) -> None:
+        while True:
+            with self._cond:
+                while not self._queue:
+                    self._cond.wait()
+                now = time.monotonic()
+                job = min(self._queue, key=lambda j: (self._effective_priority(j, now), j.seq))
+                self._queue.remove(job)
+                if now >= job.deadline:
+                    job.state = "cancelled"
+                    job.future.set_exception(WorkerQueueTimeout(
+                        f"{job.method} waited {now - job.enqueued_at:.1f}s in the account queue "
+                        "and was dropped; not executed"))
+                    continue
+                job.state = "running"
+                wait_ms = (now - job.enqueued_at) * 1000.0
+                self.last_queue_wait_ms = wait_ms
+                if job.priority == 0:
+                    self.last_trade_queue_wait_ms = wait_ms
+                    if wait_ms > 50.0:
+                        log.warning("trade call %s waited %.0f ms in the account queue", job.method, wait_ms)
+                    else:
+                        log.debug("trade call %s queue-wait %.1f ms", job.method, wait_ms)
+            try:
+                result = self._execute(job.method, job.args, job.kwargs)
+            except BaseException as e:  # noqa: BLE001 - delivered to the waiter as-is
+                job.state = "done"
+                job.future.set_exception(e)
+            else:
+                job.state = "done"
+                job.future.set_result(result)
+
+
+class _WorkerBase:
+    """call/acall through the priority lane; subclasses provide _execute/start/stop/alive."""
+
+    def __init__(self, *, max_pending: int = 128, queue_timeout_s: float = 15.0,
+                 tick_queue_timeout_s: float = 5.0, aging_s: float = 5.0) -> None:
+        self._lane = _PriorityLane(self._execute, max_pending=max_pending,
+                                   queue_timeout_s=queue_timeout_s,
+                                   tick_queue_timeout_s=tick_queue_timeout_s, aging_s=aging_s)
+        self.healthy = False
+        self.last_error = ""
+        self.info: Any = None
+
+    def _execute(self, method: str, args: tuple, kwargs: dict) -> Any:  # pragma: no cover
+        raise NotImplementedError
+
+    def queued_count(self) -> int:
+        return self._lane.queued_count()
+
+    @property
+    def last_queue_wait_ms(self) -> Optional[float]:
+        return self._lane.last_queue_wait_ms
+
+    @property
+    def last_trade_queue_wait_ms(self) -> Optional[float]:
+        return self._lane.last_trade_queue_wait_ms
+
+    def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        job = self._lane.submit(method, args, kwargs)
+        try:
+            return job.future.result(timeout=max(0.0, job.deadline - time.monotonic()))
+        except concurrent.futures.TimeoutError:
+            if self._lane.expire(job):
+                return job.future.result()  # raises the honest queue-timeout
+            return job.future.result()  # already running: execution timeout decides
+
+    async def acall(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        # each terminal has its own lane thread: its calls are serial anyway (one pipe), and a
+        # busy default thread pool (backtests, other accounts) can never delay this account's orders
+        job = self._lane.submit(method, args, kwargs)
+        loop = asyncio.get_running_loop()
+        timer = loop.call_later(max(0.0, job.deadline - time.monotonic()), self._lane.expire, job)
+        try:
+            # shield: cancelling the awaiting task must not cancel a queued/running trade call
+            return await asyncio.shield(asyncio.wrap_future(job.future))
+        finally:
+            timer.cancel()
+
+
+class ProcessWorker(_WorkerBase):
     """Runs a broker adapter in a child process and calls it over a pipe."""
 
-    def __init__(self, spec: dict[str, Any], call_timeout_s: float = 15.0, start_timeout_s: float = 90.0) -> None:
+    def __init__(self, spec: dict[str, Any], call_timeout_s: float = 15.0, start_timeout_s: float = 90.0,
+                 max_pending: int = 128, queue_timeout_s: Optional[float] = None) -> None:
+        # queue wait defaults to the execution timeout: a trade call that has not even
+        # started by then is dropped unsent rather than executed stale
+        super().__init__(max_pending=max_pending,
+                         queue_timeout_s=call_timeout_s if queue_timeout_s is None else queue_timeout_s)
         self.spec = spec
         self.call_timeout_s = call_timeout_s
         self.start_timeout_s = start_timeout_s
         self._ctx = mp.get_context("spawn")
         self._proc: Optional[Any] = None
         self._conn: Optional[Any] = None
-        self._lock = threading.Lock()
-        self._exec = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="tt-broker")
         self._seq = 0
-        self.healthy = False
-        self.last_error = ""
-        self.info: Any = None
 
     def start(self) -> Any:
         parent, child = self._ctx.Pipe()
@@ -119,9 +352,11 @@ class ProcessWorker:
             raise WorkerDown(self.last_error)
         self.healthy = True
         self.info = payload
+        self._lane.resume()
         return payload
 
     def stop(self) -> None:
+        self._lane.suspend()  # queued calls fail as not-executed, never hang or run late
         try:
             if self._conn is not None:
                 self._conn.send((0, "__stop__", (), {}))
@@ -138,62 +373,54 @@ class ProcessWorker:
     def alive(self) -> bool:
         return bool(self._proc is not None and self._proc.is_alive())
 
-    def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        with self._lock:
-            if not self.alive() or self._conn is None:
+    def _execute(self, method: str, args: tuple, kwargs: dict) -> Any:
+        # runs on the lane thread only: one pipe round-trip at a time, as before
+        if not self.alive() or self._conn is None:
+            self.healthy = False
+            raise WorkerDown(f"account worker is not running; {method} not executed")
+        self._seq += 1
+        rid = self._seq
+        self._conn.send((rid, method, args, kwargs))
+        deadline = time.monotonic() + self.call_timeout_s
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not self._conn.poll(left):
                 self.healthy = False
-                raise WorkerDown("account worker is not running")
-            self._seq += 1
-            rid = self._seq
-            self._conn.send((rid, method, args, kwargs))
-            deadline = time.monotonic() + self.call_timeout_s
-            while True:
-                left = deadline - time.monotonic()
-                if left <= 0 or not self._conn.poll(left):
-                    self.healthy = False
-                    self.last_error = f"{method} timed out"
-                    # a stuck terminal: restart cleanly next time; never resend an order blindly
-                    self.stop()
-                    raise WorkerDown(self.last_error)
-                got_id, ok, payload = self._conn.recv()
-                if got_id == rid:
-                    break
-            if not ok:
-                raise BrokerError(str(payload))
-            self.healthy = True
-            return payload
-
-    async def acall(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        # each terminal has its own thread: its calls are serial anyway (one pipe), and a busy
-        # default thread pool (backtests, other accounts) can never delay this account's orders
-        return await asyncio.get_running_loop().run_in_executor(
-            self._exec, functools.partial(self.call, method, *args, **kwargs))
+                self.last_error = f"{method} timed out"
+                # a stuck terminal: restart cleanly next time; never resend an order blindly
+                self.stop()
+                raise WorkerDown(self.last_error)
+            got_id, ok, payload = self._conn.recv()
+            if got_id == rid:
+                break
+        if not ok:
+            raise BrokerError(str(payload))
+        self.healthy = True
+        return payload
 
 
-class InProcessWorker:
+class InProcessWorker(_WorkerBase):
     """Same interface, adapter in this process. Used for the simulator and tests."""
 
-    def __init__(self, adapter: BrokerAdapter) -> None:
+    def __init__(self, adapter: BrokerAdapter, max_pending: int = 128,
+                 queue_timeout_s: float = 15.0, tick_queue_timeout_s: float = 5.0,
+                 aging_s: float = 5.0) -> None:
+        super().__init__(max_pending=max_pending, queue_timeout_s=queue_timeout_s,
+                         tick_queue_timeout_s=tick_queue_timeout_s, aging_s=aging_s)
         self.adapter = adapter
-        self.healthy = False
-        self.last_error = ""
-        self.info: Any = None
-        self._lock = threading.Lock()
 
     def start(self) -> Any:
         self.info = self.adapter.connect()
         self.healthy = True
+        self._lane.resume()
         return self.info
 
     def stop(self) -> None:
+        self._lane.suspend()
         self.healthy = False
 
     def alive(self) -> bool:
         return self.healthy
 
-    def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        with self._lock:
-            return getattr(self.adapter, method)(*args, **kwargs)
-
-    async def acall(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        return self.call(method, *args, **kwargs)
+    def _execute(self, method: str, args: tuple, kwargs: dict) -> Any:
+        return getattr(self.adapter, method)(*args, **kwargs)
