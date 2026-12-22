@@ -7,6 +7,7 @@ import { disarmAllOneClick } from './OneClick';
 import { hotkeySheetGroup } from './TradeHotkeys';
 import { workspaceExportEntries, workspaceImportEntries } from './tradeRules';
 import { TiltMeter } from './Journal2';
+import { latencyChip } from '../lib/latency';
 import { Icon } from './Icon';
 
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
@@ -19,6 +20,7 @@ export function StatusBar() {
   const f = (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const pl = (positions || []).reduce((s, p) => s + p.profit, 0);
   const ml = a.margin_level;
+  const lat = latencyChip(a.latency);
   return (
     <footer className="statusbar">
       <span>Equity <b>{f(a.equity)} {cur}</b></span>
@@ -30,6 +32,7 @@ export function StatusBar() {
       {a.paused_until_ms ? <span className="bad" title="Set in Settings, Risk rules">Paused after {a.loss_streak} losses until {new Date(a.paused_until_ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}
       {a.cooldowns && Object.keys(a.cooldowns).length ? <span className="warn" title="No new order on these symbols until the time shown">Cooldown: {Object.entries(a.cooldowns).map(([k, v]) => `${k} ${new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`).join(', ')}</span> : null}
       <TiltMeter />
+      {lat ? <span title={lat.title}>{lat.text}</span> : null}
       <span className="spacer" />
       <a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
       <span>Total P/L <b className={pl >= 0 ? 'good' : 'bad'}>{pl >= 0 ? '+' : ''}{f(pl)}</b></span>

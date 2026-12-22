@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from . import backtest as bt, journal, market, optimize, planner, risk, technicals
+from . import backtest as bt, journal, latency, market, optimize, planner, risk, technicals
 from .brokers.base import bars_from_ticks, sub_minute
 from .crypto import CryptoDerivs
 from . import keepawake
@@ -73,7 +73,8 @@ class AccountRuntime:
     status: str = "starting"  # starting | connected | down
     error: str = ""
     last_deal_sync_ms: int = 0
-    latency_ms: list[float] = field(default_factory=list)
+    latency_ms: list[float] = field(default_factory=list)  # legacy broker-send segment only
+    latency_tracker: latency.LatencyTracker = field(default_factory=latency.LatencyTracker)
     down_since_ms: int = 0  # when the broker connection was last seen going down (0 = up)
     fail_since_ms: int = 0  # first of a run of failed refreshes (terminal up but its broker link down)
     # day-start figures computed while the broker clock could not be confirmed (weekend start, no fresh
@@ -175,6 +176,7 @@ class Engine:
                 rt.state = risk.RiskState.model_validate_json(saved["state"])
             self.accounts[cfg.id] = rt
             self._order_locks[cfg.id] = asyncio.Lock()
+            self._seed_latency(rt)
             await self._connect(rt)
         if poll:
             self._tasks.append(asyncio.create_task(self._poll_loop()))
@@ -182,6 +184,20 @@ class Engine:
             self._tasks.append(asyncio.create_task(self._journal_loop()))
             self._tasks.append(asyncio.create_task(self._alert_loop()))
             self._tasks.append(asyncio.create_task(self._calendar_loop()))
+
+    def _seed_latency(self, rt: AccountRuntime) -> None:
+        """Reload the last acked orders' persisted stamps (latency.py) into the tracker."""
+        rows = self.store.query(
+            "SELECT status,t_ui,t_engine,t_preview,t_risk,t_send,t_broker_ack,t_refresh FROM orders "
+            "WHERE account_id=? AND t_broker_ack IS NOT NULL ORDER BY id DESC LIMIT 500", (rt.cfg.id,))
+        for r in reversed(rows):
+            rt.latency_tracker.record(
+                {"t_click_ms": r["t_ui"], "t_engine_ms": r["t_engine"], "t_preview_ms": r["t_preview"],
+                 "t_risk_ms": r["t_risk"], "t_send_ms": r["t_send"], "t_ack_ms": r["t_broker_ack"],
+                 "t_refresh_ms": r["t_refresh"]}, status=r["status"])
+
+    def latency_summary(self, account_id: str) -> dict[str, Any]:
+        return {"account_id": account_id, **self.rt(account_id).latency_tracker.summary()}
 
     async def stop(self) -> None:
         for t in self._tasks:
@@ -624,6 +640,12 @@ class Engine:
             "cooldowns": {k: v for k, v in st.cooldown_until_ms.items() if v > now_ms()},
             "risk": rp.model_dump(), "prop": rt.cfg.prop.model_dump() if rt.cfg.prop else None,
             "latency_ms_p50": _pct(rt.latency_ms, 0.5), "latency_ms_p95": _pct(rt.latency_ms, 0.95),
+            "latency_ms_p99": _pct(rt.latency_ms, 0.99),
+            # full click-to-ack breakdown (latency.py); latency_ms_* above is the broker-send segment only
+            "latency": rt.latency_tracker.summary(),
+            "click_to_ack_ms_p50": rt.latency_tracker.summary()["click_to_ack_ms"]["p50"],
+            "click_to_ack_ms_p95": rt.latency_tracker.summary()["click_to_ack_ms"]["p95"],
+            "click_to_ack_ms_p99": rt.latency_tracker.summary()["click_to_ack_ms"]["p99"],
             "guard": rt.guard, "news_lock": news_lock.status(rp, self.news, now_ms()), "clock_ok": rt.clock_ok, "day_start_provisional": bool(rt.provisional),
             "managed": self.store.one("SELECT COUNT(*) AS n FROM managed_positions WHERE account_id=? AND active=1",
                                       (rt.cfg.id,))["n"],
@@ -657,7 +679,8 @@ class Engine:
             others[sym] = (oi, ot.bid, ot.ask)
         return risk.MarketContext(tick=tick, instrument=inst, others=others)
 
-    async def preview(self, req: OrderRequest) -> RiskDecision:
+    async def preview(self, req: OrderRequest, stamps: Optional[dict[str, Any]] = None) -> RiskDecision:
+        # stamps (latency.py): t_preview when the context is ready, t_risk when the decision is made
         rt = self.rt(req.account_id)
         if rt.status != "connected":
             return RiskDecision(allowed=False, reasons=[f"account is not connected: {rt.error or rt.status}"])
@@ -666,6 +689,8 @@ class Engine:
             await self._sync_quietly(rt)
         assert rt.info is not None
         ctx = await self._context(rt, rt.broker_symbol(req.symbol))
+        if stamps is not None:
+            stamps["t_preview_ms"] = now_ms()
         from . import exposure  # trades opened today, only read when a per-day cap is on
         d = risk.check_order(req, rt.cfg, rt.info, rt.state, ctx, rt.positions, rt.pendings, now_ms(), self.news,
                              trade_counts=exposure.counts_for(self, rt))
@@ -674,11 +699,14 @@ class Engine:
         if unknown:
             d.reasons.append("an earlier order's outcome is still unknown; check positions before sending another")
             d.allowed = False
+        if stamps is not None:
+            stamps["t_risk_ms"] = now_ms()
         return d
 
     # ----- orders ---------------------------------------------------------------------------
     async def place(self, req: OrderRequest, group_id: Optional[str] = None) -> dict[str, Any]:
         """Idempotent on client_order_id: a repeated id returns the first result, never a second order."""
+        stamps: dict[str, Any] = {"t_click_ms": req.t_ui_ms, "t_engine_ms": now_ms()}  # latency.py
         prior = self.store.one("SELECT * FROM orders WHERE client_order_id=?", (req.client_order_id,))
         if prior:
             return {"duplicate": True, "order": prior}
@@ -687,11 +715,11 @@ class Engine:
             prior = self.store.one("SELECT * FROM orders WHERE client_order_id=?", (req.client_order_id,))
             if prior:
                 return {"duplicate": True, "order": prior}
-            t_engine = now_ms()
-            decision = await self.preview(req)
+            decision = await self.preview(req, stamps)
             if not decision.allowed:
                 self._risk_event(rt.cfg.id, "; ".join(decision.reasons), "blocked")
-                return {"ok": False, "decision": decision.model_dump()}
+                return {"ok": False, "decision": decision.model_dump(),
+                        "latency": latency.breakdown(stamps, "blocked")}
             bsym = rt.broker_symbol(req.symbol)
             border = BrokerOrder(
                 client_order_id=req.client_order_id, symbol=bsym, side=req.side, type=req.type,
@@ -700,36 +728,45 @@ class Engine:
             )
             self.store.execute(
                 "INSERT INTO orders(client_order_id,account_id,symbol,broker_symbol,side,type,volume,price,sl,tp,status,"
-                "source,proposal_id,group_id,risk_money,risk_pct,t_ui,t_engine,created_ms) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "source,proposal_id,group_id,risk_money,risk_pct,t_ui,t_engine,t_preview,t_risk,created_ms) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (req.client_order_id, rt.cfg.id, req.symbol, bsym, req.side.value, req.type.value, decision.volume,
                  decision.entry_price, req.sl, req.tp, "sending", req.source.value, req.proposal_id, group_id,
-                 decision.risk_money, decision.risk_pct, req.t_ui_ms, t_engine, now_ms()),
+                 decision.risk_money, decision.risk_pct, req.t_ui_ms, stamps["t_engine_ms"],
+                 stamps.get("t_preview_ms"), stamps.get("t_risk_ms"), now_ms()),
             )
+            stamps["t_send_ms"] = now_ms()
             t0 = time.perf_counter()
             try:
                 res: OrderResult = await self._call(rt, "send", border)
             except Exception as e:  # noqa: BLE001
                 # Unknown outcome: never resend. Mark it and let the next refresh/deal sync tell the truth.
-                self.store.execute("UPDATE orders SET status='unknown', message=? WHERE client_order_id=?",
-                                   (str(e)[:500], req.client_order_id))
+                self.store.execute("UPDATE orders SET status='unknown', message=?, t_send=? WHERE client_order_id=?",
+                                   (str(e)[:500], stamps["t_send_ms"], req.client_order_id))
                 self.emit({"type": "order", "account_id": rt.cfg.id, "client_order_id": req.client_order_id,
                            "status": "unknown", "message": str(e)})
-                return {"ok": False, "status": "unknown", "message": str(e), "decision": decision.model_dump()}
+                return {"ok": False, "status": "unknown", "message": str(e), "decision": decision.model_dump(),
+                        "latency": latency.breakdown(stamps, "unknown")}
+            stamps["t_ack_ms"] = now_ms()  # broker result back in the engine (adapter stamp: res.t_broker_ack_ms)
             rt.latency_ms = (rt.latency_ms + [(time.perf_counter() - t0) * 1000])[-500:]
             status = ("filled" if req.type is OrderType.MARKET else "placed") if res.ok else "rejected"
             self.store.execute(
                 "UPDATE orders SET status=?, broker_ticket=?, position_ticket=?, retcode=?, message=?, fill_price=?, "
-                "t_broker_ack=? WHERE client_order_id=?",
+                "t_send=?, t_broker_ack=? WHERE client_order_id=?",
                 (status, res.order_ticket, res.position_ticket, res.retcode, res.message, res.fill_price,
-                 res.t_broker_ack_ms, req.client_order_id),
+                 stamps["t_send_ms"], stamps["t_ack_ms"], req.client_order_id),
             )
             await self.refresh(rt.cfg.id)
+            stamps["t_refresh_ms"] = now_ms()
+            self.store.execute("UPDATE orders SET t_refresh=? WHERE client_order_id=?",
+                               (stamps["t_refresh_ms"], req.client_order_id))
+            lat = rt.latency_tracker.record(stamps, status)
             ev = {"type": "order", "account_id": rt.cfg.id, "client_order_id": req.client_order_id, "status": status,
-                  "result": res.model_dump(), "decision": decision.model_dump()}
+                  "result": res.model_dump(), "decision": decision.model_dump(), "latency": lat}
             self.emit(ev)
             self._emit_account(rt)
-            return {"ok": res.ok, "status": status, "result": res.model_dump(), "decision": decision.model_dump()}
+            return {"ok": res.ok, "status": status, "result": res.model_dump(), "decision": decision.model_dump(),
+                    "latency": lat}
 
     async def place_group(self, group: str, template: OrderRequest) -> list[dict[str, Any]]:
         members = self.settings.groups.get(group)
@@ -1241,10 +1278,7 @@ class Engine:
 
 
 def _pct(xs: list[float], q: float) -> Optional[float]:
-    if not xs:
-        return None
-    s = sorted(xs)
-    return round(s[min(len(s) - 1, int(q * len(s)))], 2)
+    return latency.percentile(xs, q)
 
 
 def new_client_order_id() -> str:

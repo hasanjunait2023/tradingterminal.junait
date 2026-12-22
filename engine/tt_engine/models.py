@@ -329,7 +329,7 @@ class OrderRequest(BaseModel):
     comment: str = ""
     source: OrderSource = OrderSource.MANUAL
     proposal_id: Optional[str] = None
-    t_ui_ms: Optional[int] = None
+    t_ui_ms: Optional[int] = None  # UI click stamp (epoch ms) for click-to-ack latency, tt_engine/latency.py
 
     @field_validator("symbol")
     @classmethod

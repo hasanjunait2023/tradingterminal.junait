@@ -302,6 +302,14 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     async def accounts():
         return [engine.account_view(rt) for rt in engine.accounts.values()]
 
+    @app.get("/accounts/{account_id}/latency", dependencies=A)
+    async def account_latency(account_id: str):
+        # click-to-ack p50/p95/p99 + per-segment percentiles + last order (tt_engine/latency.py);
+        # the same summary rides in every account view, this route is for tools/bench checks
+        if account_id not in engine.accounts:
+            raise HTTPException(404, f"no account {account_id}")
+        return engine.latency_summary(account_id)
+
     @app.get("/accounts/{account_id}/positions", dependencies=A)
     async def positions(account_id: str):
         rt = await engine.refresh(account_id)

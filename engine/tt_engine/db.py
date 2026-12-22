@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS orders (
     retcode INTEGER, message TEXT,
     fill_price REAL,
     t_ui INTEGER, t_engine INTEGER, t_broker_ack INTEGER,
+    t_preview INTEGER, t_risk INTEGER, t_send INTEGER, t_refresh INTEGER,
     created_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS orders_account_pos ON orders(account_id, position_ticket);
@@ -123,6 +124,11 @@ CREATE TABLE IF NOT EXISTS kv (
 
 MIGRATIONS = (
     "ALTER TABLE journal_entries ADD COLUMN checklist TEXT",  # playbook rules ticked for the trade (JSON)
+    # click-to-ack latency stamps (tt_engine/latency.py); t_ui/t_engine/t_broker_ack already existed
+    "ALTER TABLE orders ADD COLUMN t_preview INTEGER",
+    "ALTER TABLE orders ADD COLUMN t_risk INTEGER",
+    "ALTER TABLE orders ADD COLUMN t_send INTEGER",
+    "ALTER TABLE orders ADD COLUMN t_refresh INTEGER",
 )
 
 
