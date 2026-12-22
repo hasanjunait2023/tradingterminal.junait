@@ -194,7 +194,8 @@ export function AIChat() {
   const sessionProvider = useRef('');
   const proposals = useApp((s) => s.proposals);
   const accountId = useApp((s) => s.activeAccount);
-  const account = useApp((s) => s.accounts[s.activeAccount]);
+  const accountName = useApp((s) => s.accounts[s.activeAccount]?.name);
+  const accountKind = useApp((s) => s.accounts[s.activeAccount]?.kind);
   // a chat belongs to one account: switching accounts starts a new chat
   useEffect(() => { setSession(null); setMsgs([]); setDeepAsk(null); }, [accountId]);
   const end = useRef<HTMLDivElement>(null);
@@ -361,7 +362,7 @@ export function AIChat() {
       </div>
       {showSettings && <AISettings providers={providers} onClose={() => { setShowSettings(false); loadProviders(); }} />}
       <div className="ai-log">
-        <div className="muted">Chat for {account?.name ?? '—'} ({account?.kind}). The AI can only propose; you send.</div>
+        <div className="muted">Chat for {accountName ?? '—'} ({accountKind}). The AI can only propose; you send.</div>
         {briefs && (
           <div className="ai-card ai-briefs" role="group" aria-label="Morning briefs">
             <div className="ai-card-head"><b>Morning briefs</b><span className="ai-grow" /><button type="button" className="ai-link" onClick={() => { setBriefs(null); setBriefOpen(null); }}>Close</button></div>
