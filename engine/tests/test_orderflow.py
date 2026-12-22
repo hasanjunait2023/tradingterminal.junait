@@ -234,3 +234,18 @@ def test_parse_futures_agg_trade_payload():
     t = parse_agg_trade({"e": "aggTrade", "E": 1797869432548, "s": "BTCUSDT", "a": 123,
                          "p": "45181.50", "q": "0.001", "f": 1, "l": 2, "T": 1797869432548, "m": True})
     assert (t.time_ms, t.price, t.qty, t.buy) == (1797869432548, 45181.50, 0.001, False)
+
+
+def test_heat_column_carries_depth_totals():
+    from tt_engine.orderflow.core import HeatmapHistory
+    b = Book()
+    b.reset([(99, 5), (98, 3), (50, 100)], [(101, 2), (102, 1), (200, 100)])
+    base, sizes, depth = b.grouped_depth(1.0, 5)  # band 95..105 around mid 100
+    assert depth == [100.0, 8, 3]  # far levels outside the band are not counted
+    assert sum(sizes) == 11
+    heat = HeatmapHistory(every_ms=500, rows=5)
+    col = heat.sample(10_000, b, 1.0)
+    assert col is not None and len(col) == 5 and col[4] == [100.0, 8, 3]
+    snap = heat.snapshot()
+    assert snap[0][4] == [100.0, 8, 3]  # wire: [t, base, step, sizes, [mid, bid, ask]]
+    assert heat.sample(10_100, b, 1.0) is None  # still throttled

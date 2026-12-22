@@ -1,0 +1,207 @@
+// Bookmap-style liquidity heatmap helpers: what kind of book is on screen (a real venue book
+// vs a proxy for the chart instrument), the depth-history series behind the strip under the
+// heatmap, liquidity-wall labels, and the heat rasterizer. Pure and unit-tested; the panel
+// only paints. The rasterizer is allocation-reusing and cache-keyed by the caller so a
+// time-scroll frame is one drawImage, never a re-raster (no lag on a fast book).
+import type { HeatCol } from './model.ts';
+import type { Wall } from './analytics.ts';
+
+// ------------------------------------------------------------------------------------------------
+// Book kind: never let a proxy book read as the broker instrument, and never call a real
+// crypto venue book "fake" just because it proxies the chart symbol. Both truths are stated.
+
+export type BookKind = 'real' | 'proxy' | 'sim' | 'replay' | 'unknown';
+
+export interface BookInfo {
+  kind: BookKind;
+  /** short badge for the panel bar / canvas corner, e.g. "REAL BOOK · Binance USD-M BTCUSDT" */
+  badge: string;
+  /** one plain sentence for the banner / tooltip */
+  detail: string;
+  /** true when a warning banner should show (proxy, simulated, replay) */
+  warn: boolean;
+}
+
+const VENUE_LABEL: Record<string, string> = {
+  'binance-futures': 'Binance USD-M futures',
+  'binance-spot': 'Binance spot',
+  'bybit-linear': 'Bybit USDT perp',
+  'bybit-spot': 'Bybit spot',
+  'okx-swap': 'OKX USDT swap',
+  'okx-spot': 'OKX spot',
+  rithmic: 'Rithmic (CME/COMEX/NYMEX futures)',
+};
+
+/** Well-known futures roots that proxy an FX/gold/oil/index chart symbol. */
+const FUTURES_PROXY: Record<string, string> = {
+  GC: 'XAUUSD gold spot/CFD', SI: 'XAGUSD silver spot/CFD', CL: 'USOIL/WTI spot/CFD',
+  '6E': 'EURUSD spot', '6B': 'GBPUSD spot', '6J': 'USDJPY spot', '6A': 'AUDUSD spot',
+  '6C': 'USDCAD spot', '6S': 'USDCHF spot', NQ: 'NAS100/US100 CFD', ES: 'SPX500/US500 CFD',
+  YM: 'US30 CFD', RTY: 'US2000 CFD', HG: 'copper spot/CFD', NG: 'natural-gas CFD',
+};
+
+export function classifyBook(source: string, symbol: string,
+  opts: { chart?: string; proxy?: boolean; note?: string } = {}): BookInfo {
+  const src = String(source || '').toLowerCase();
+  const sym = String(symbol || '').toUpperCase();
+  const chart = opts.chart ? String(opts.chart).toUpperCase() : '';
+  if (src === 'sim') {
+    return { kind: 'sim', badge: `SIMULATED BOOK · ${sym || 'SIM'}`, warn: true,
+      detail: 'Simulated test data — not a real order book. Walls and depth here prove nothing about a market.' };
+  }
+  if (src === 'replay') {
+    return { kind: 'replay', badge: `REPLAY BOOK · ${sym || 'recorded session'}`, warn: true,
+      detail: 'Recorded session replay — the book as it was then, not live liquidity.' };
+  }
+  if (src === 'rithmic') {
+    const root = sym.replace(/[^A-Z0-9].*$/, '').slice(0, 3);
+    const proxies = FUTURES_PROXY[sym] || FUTURES_PROXY[root];
+    const forWhat = chart ? `${chart}` : proxies;
+    return { kind: 'proxy', badge: `PROXY BOOK · ${sym} futures via Rithmic`, warn: true,
+      detail: `Real ${sym} futures book${opts.note ? ` (${opts.note})` : ''}, shown as a proxy` +
+        `${forWhat ? ` for ${forWhat}` : ' for the spot/CFD chart'} — it is not spot and not your broker price. ` +
+        'The basis (futures minus broker) moves, so read walls/depth as flow levels, never as order prices.' };
+  }
+  const venue = VENUE_LABEL[src];
+  if (venue) {
+    // A real, live venue order book. If it follows a broker chart symbol it still proxies
+    // that instrument (BTCUSD CFD vs BTCUSDT perp), and that half must be said too.
+    const proxyNote = opts.proxy && chart && chart !== sym
+      ? ` It proxies chart ${chart} (different instrument/venue — basis moves), so levels are flow, not broker order prices.`
+      : '';
+    return { kind: 'real', badge: `REAL BOOK · ${venue} ${sym}`, warn: !!proxyNote,
+      detail: `Real live order book from ${venue} for ${sym} (public depth stream, sequence-checked).${proxyNote}` };
+  }
+  return { kind: 'unknown', badge: `BOOK · ${src || '?'} ${sym}`.trim(), warn: true,
+    detail: 'Unknown order-flow source — treat this book as unverified until its source is known.' };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Depth history: total resting bid/ask size inside the heatmap band, per sampled column.
+// New engine columns carry depth=[mid, bidTotal, askTotal]; older/replay columns are derived
+// from the merged sizes (the band is centred on mid, so rows below centre are bids).
+
+export interface DepthPoint { t: number; mid: number; bid: number; ask: number; imbalance: number }
+
+export function depthPoint(c: HeatCol): DepthPoint {
+  if (c.depth && c.depth.length >= 3) {
+    const [mid, bid, ask] = c.depth;
+    const tot = bid + ask;
+    return { t: c.t, mid, bid, ask, imbalance: tot > 0 ? (bid - ask) / tot : 0 };
+  }
+  const n = c.sizes.length, centre = (n - 1) / 2;
+  let bid = 0, ask = 0;
+  for (let i = 0; i < n; i++) {
+    if (i < centre) bid += c.sizes[i];
+    else if (i > centre) ask += c.sizes[i];
+    else { bid += c.sizes[i] / 2; ask += c.sizes[i] / 2; }
+  }
+  const tot = bid + ask;
+  return { t: c.t, mid: c.base + centre * c.step, bid, ask, imbalance: tot > 0 ? (bid - ask) / tot : 0 };
+}
+
+export function depthSeries(heat: HeatCol[], fromT = -Infinity, toT = Infinity): DepthPoint[] {
+  const out: DepthPoint[] = [];
+  for (const c of heat) if (c.t >= fromT && c.t <= toT) out.push(depthPoint(c));
+  return out;
+}
+
+/** Downsample for the strip: at most `max` points, keeping the last point of each bucket. */
+export function thinDepth(points: DepthPoint[], max = 480): DepthPoint[] {
+  if (points.length <= max) return points;
+  const stride = Math.ceil(points.length / max);
+  const out: DepthPoint[] = [];
+  for (let i = 0; i < points.length; i += stride) out.push(points[Math.min(points.length - 1, i + stride - 1)]);
+  if (out[out.length - 1] !== points[points.length - 1]) out.push(points[points.length - 1]);
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Liquidity walls
+
+export function wallLabel(w: Wall, nowMs: number, fmt: (q: number) => string, dec = 2): string {
+  const heldS = Math.max(0, Math.round((nowMs - w.since_ms) / 1000));
+  const held = !w.persistent ? 'new' : heldS >= 90 ? `held ${Math.round(heldS / 60)}m` : `held ${heldS}s`;
+  return `${w.side === 'bid' ? 'BID' : 'ASK'} WALL ${w.price.toFixed(dec)} · ${fmt(w.size)} ×${w.ratio.toFixed(0)} median · ${held}`;
+}
+
+/** Largest walls first, at most `max`, one per price row (engine can repeat a row across polls). */
+export function topWalls(walls: Wall[], max = 8): Wall[] {
+  const seen = new Set<string>();
+  return [...walls].sort((a, b) => b.size - a.size)
+    .filter((w) => { const k = `${w.side}:${w.price}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, max);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Heat raster: visible-range binary search, a robust colour scale computed only when a new
+// column lands (never per frame), and a reusable RGBA buffer.
+
+/** Index range [i0, i1) of columns whose time is in [fromT, toT]. Columns are time-sorted. */
+export function visibleRange(heat: HeatCol[], fromT: number, toT: number): [number, number] {
+  let lo = 0, hi = heat.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (heat[m].t < fromT) lo = m + 1; else hi = m; }
+  const i0 = lo;
+  hi = heat.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (heat[m].t <= toT) lo = m + 1; else hi = m; }
+  return [i0, lo];
+}
+
+/** Colour scale: 97th percentile of nonzero sizes in the newest columns, stride-sampled so
+ *  the sort stays small. One huge wall must not wash out the rest of the book. */
+export function heatScale(heat: HeatCol[], i0: number, i1: number): number {
+  const sample: number[] = [];
+  const start = Math.max(i0, i1 - 180);
+  const colStride = Math.max(2, Math.ceil((i1 - start) / 60)); // ~60 columns, ~4k samples max
+  for (let k = start; k < i1; k += colStride) {
+    const sizes = heat[k].sizes;
+    for (let j = 0; j < sizes.length; j += 3) if (sizes[j] > 0) sample.push(sizes[j]);
+  }
+  if (!sample.length) return 1;
+  sample.sort((a, b) => a - b);
+  return sample[Math.min(sample.length - 1, Math.floor(0.97 * sample.length))] || 1;
+}
+
+/** True when columns are evenly spaced enough to stretch one raster across the time axis
+ *  (a disconnect gap would smear liquidity across time it never stood in). */
+export function uniformCols(heat: HeatCol[], i0: number, i1: number, everyMs: number): boolean {
+  if (i1 - i0 < 2) return true;
+  const limit = Math.max(everyMs * 1.6, 1);
+  for (let k = i0 + 1; k < i1; k++) if (heat[k].t - heat[k - 1].t > limit) return false;
+  return true;
+}
+
+export interface HeatRaster { data: Uint8ClampedArray; width: number; height: number }
+
+/** Rasterize columns [i0,i1) into RGBA rows (row 0 = topRow). Reuses `reuse` when the size
+ *  matches, so steady-state frames allocate nothing. Worker-safe: no DOM access. */
+export function rasterizeHeat(heat: HeatCol[], i0: number, i1: number, topRow: number, step: number,
+  nRows: number, scale: number, lut: Uint8ClampedArray, reuse?: HeatRaster | null): HeatRaster {
+  const width = Math.max(0, i1 - i0), height = Math.max(0, nRows);
+  const data = reuse && reuse.width === width && reuse.height === height
+    ? reuse.data : new Uint8ClampedArray(width * height * 4);
+  data.fill(0);
+  const inv = scale > 0 ? 1 / scale : 1;
+  for (let x = 0; x < width; x++) {
+    const c = heat[i0 + x];
+    // row of sizes[j] is round((topRow - (base + j*colStep)) / step); colStep == step normally
+    const ratio = c.step / step;
+    const topJ = (topRow - c.base) / step;
+    // only the slice of the column that lands in the visible rows (band is ~301 rows,
+    // the window often ~90) — off-window liquidity costs nothing
+    const jLo = Math.max(0, Math.floor((topJ - height) / ratio));
+    const jHi = Math.min(c.sizes.length - 1, Math.ceil(topJ / ratio));
+    for (let j = jLo; j <= jHi; j++) {
+      const s = c.sizes[j];
+      if (!(s > 0)) continue;
+      const r = Math.round(topJ - j * ratio);
+      if (r < 0 || r >= height) continue;
+      const k = Math.min(255, Math.floor(Math.pow(Math.min(1, s * inv), 0.6) * 255));
+      const o = (r * width + x) * 4, l = k * 4;
+      // a coarser column can land two sizes on one row: keep the brighter (larger) one
+      if (data[o + 3] > lut[l + 3] && data[o] + data[o + 1] + data[o + 2] > lut[l] + lut[l + 1] + lut[l + 2]) continue;
+      data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
+    }
+  }
+  return { data, width, height };
+}

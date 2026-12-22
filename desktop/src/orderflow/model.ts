@@ -7,7 +7,7 @@ export interface FpBar {
   poc: number | null;
   rows: number[]; // flat [price, bidVol, askVol, ...]
 }
-export interface HeatCol { t: number; base: number; step: number; sizes: number[] }
+export interface HeatCol { t: number; base: number; step: number; sizes: number[]; depth?: number[] } // depth: [mid, bidTotal, askTotal] in band
 export interface Dot { t: number; price: number; qty: number; buy: boolean }
 export interface BookSide { prices: number[]; sizes: number[] }
 export interface ReplayClockView { now: number; at: number; speed: number; paused: boolean } // session ms at wall ms `at`
@@ -46,7 +46,7 @@ export class OrderFlowModel {
   }
 
   static MAX_BARS = 600;
-  static MAX_HEAT = 2400;
+  static MAX_HEAT = 3600; // 30 min of 500 ms columns held live (engine snapshot seeds the last 10)
   static MAX_DOTS = 6000;
   static MAX_CVD = 4000;
 
@@ -65,15 +65,19 @@ export class OrderFlowModel {
       const lb = this.bars[this.bars.length - 1];
       if (lb) { this.last = lb.c; this.lastTime = lb.t; }
     }
-    this.heat = (st.heatmap || []).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: c[3] }));
+    this.heat = (st.heatmap || []).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: c[3], depth: c[4] }));
     this.setBook(st.book);
     this.dots = [];
     this.liqs = (st.liquidations || []).map((l: any[]) => ({ t: l[0], price: l[1], qty: l[2], side: l[3] }));
     this.version++;
   }
 
+  bookVersion = 0;
+  private groupedCache: { v: number; step: number; g: { bids: Map<number, number>; asks: Map<number, number> } } | null = null;
+
   setBook(b: { bids: number[]; asks: number[] } | undefined) {
     if (!b) return;
+    this.bookVersion++;
     const split = (flat: number[]): BookSide => {
       const prices: number[] = [], sizes: number[] = [];
       for (let i = 0; i + 1 < flat.length; i += 2) { prices.push(flat[i]); sizes.push(flat[i + 1]); }
@@ -89,11 +93,11 @@ export class OrderFlowModel {
     if (ev.status) { this.status = ev.status; this.detail = ev.detail || ''; }
     if (ev.book) this.setBook(ev.book);
     if (ev.col) {
-      this.heat.push({ t: ev.col[0], base: ev.col[1], step: ev.col[2], sizes: ev.col[3] });
+      this.heat.push({ t: ev.col[0], base: ev.col[1], step: ev.col[2], sizes: ev.col[3], depth: ev.col[4] });
       if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
     }
     if (ev.cols?.length) { // a replay pushes heatmap columns sampled in session time, in batches
-      for (const c of ev.cols) this.heat.push({ t: c[0], base: c[1], step: c[2], sizes: c[3] });
+      for (const c of ev.cols) this.heat.push({ t: c[0], base: c[1], step: c[2], sizes: c[3], depth: c[4] });
       if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
     }
     if (ev.trades?.length) this.addTrades(ev.trades);
@@ -143,12 +147,17 @@ export class OrderFlowModel {
 
   /** Book sizes grouped into rows of `step`. */
   groupedBook(): { bids: Map<number, number>; asks: Map<number, number> } {
+    // cached per book push: DOM + hover ask every frame, the book changes ~10x/s
+    const hit = this.groupedCache;
+    if (hit && hit.v === this.bookVersion && hit.step === this.step) return hit.g;
     const g = (s: BookSide) => {
       const m = new Map<number, number>();
       for (let i = 0; i < s.prices.length; i++) { const r = this.rowOf(s.prices[i]); m.set(r, (m.get(r) || 0) + s.sizes[i]); }
       return m;
     };
-    return { bids: g(this.bids), asks: g(this.asks) };
+    const out = { bids: g(this.bids), asks: g(this.asks) };
+    this.groupedCache = { v: this.bookVersion, step: this.step, g: out };
+    return out;
   }
 }
 
