@@ -236,3 +236,31 @@ def test_spread_cap_cannot_be_loosened_past_ceiling():
     assert RiskProfile(max_spread_pct_of_stop=6.0).is_not_looser_than(ceiling)
     assert not RiskProfile(max_spread_pct_of_stop=50.0).is_not_looser_than(ceiling)
     assert not RiskProfile(max_spread_pct_of_stop=0.0).is_not_looser_than(ceiling)  # 0 = off = looser
+
+
+def test_queue_full_send_is_rejected_not_unknown():
+    """Worker queue full/timeout = provably never sent: plain rejection, no unknown block."""
+    from tt_engine.brokers.worker import WorkerQueueTimeout
+
+    class QueueSim(SimBroker):
+        def send(self, order):
+            raise WorkerQueueTimeout("send waited in the account queue and was dropped; not executed")
+
+    async def go():
+        t0 = int(time.time() * 1000)
+        sim = QueueSim(auto_walk=False, now_ms=t0, history_minutes=60, seed=1)
+        sim.set_price("XAUUSD", 2650.00, 2650.20)
+        cfg = AccountConfig(id="a0", name="A0", platform="sim")
+        eng = Engine(Settings(accounts=[cfg]), Store(":memory:"), lambda c: InProcessWorker(sim))
+        await eng.start(poll=False)
+        r = await eng.place(OrderRequest(client_order_id="qf-000000001", account_id="a0", symbol="XAUUSD",
+                                         side=Side.BUY, risk_pct=1.0, sl=2645.20))
+        assert not r["ok"] and r["status"] == "rejected", r
+        row = eng.store.one("SELECT status FROM orders WHERE client_order_id='qf-000000001'")
+        assert row["status"] == "rejected"
+        # no unknown-order block: the next preview is not refused for that reason
+        d = await eng.preview(OrderRequest(client_order_id="qf-000000002", account_id="a0", symbol="XAUUSD",
+                                           side=Side.BUY, risk_pct=1.0, sl=2645.20))
+        assert not any("unknown" in x for x in d.reasons), d.reasons
+
+    asyncio.run(go())

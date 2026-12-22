@@ -213,6 +213,7 @@ export interface OrderRequest {
   sl?: number | null;
   tp?: number | null;
   deviation_points?: number;
+  expiry?: "gtc" | "day";
   comment?: string;
   source?: OrderSource;
   proposal_id?: string | null;
@@ -251,6 +252,7 @@ export interface PendingOrder {
   stop_limit_price: number | null;
   sl: number | null;
   tp: number | null;
+  expiry: "gtc" | "day";
   time_ms: number;
   comment: string;
 }

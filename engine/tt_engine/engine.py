@@ -29,7 +29,7 @@ from .orderflow.sources import make_source
 from .alerts import AccountNotifier, AlertService
 from .brokers.base import BrokerError, BrokerOrder
 from .brokers.sim import SimBroker
-from .brokers.worker import InProcessWorker, ProcessWorker
+from .brokers.worker import InProcessWorker, ProcessWorker, WorkerQueueFull, WorkerQueueTimeout
 from .config import Settings
 from .db import Store, now_ms
 from .models import (
@@ -858,6 +858,16 @@ class Engine:
             t0 = time.perf_counter()
             try:
                 res: OrderResult = await self._call(rt, "send", border)
+            except (WorkerQueueFull, WorkerQueueTimeout) as e:
+                # Provably not sent: the job never left the account queue, so the broker
+                # never saw it. A plain rejection, NOT unknown — no account block, and the
+                # trader may press again. (Ambiguous failures below stay unknown.)
+                self.store.execute("UPDATE orders SET status='rejected', message=?, t_send=? WHERE client_order_id=?",
+                                   (str(e)[:500], stamps["t_send_ms"], req.client_order_id))
+                self.emit({"type": "order", "account_id": rt.cfg.id, "client_order_id": req.client_order_id,
+                           "status": "rejected", "message": str(e)})
+                return {"ok": False, "status": "rejected", "message": str(e), "decision": decision.model_dump(),
+                        "latency": latency.breakdown(stamps, "rejected")}
             except Exception as e:  # noqa: BLE001
                 # Unknown outcome: never resend. Mark it and let the next refresh/deal sync tell the truth.
                 self.store.execute("UPDATE orders SET status='unknown', message=?, t_send=? WHERE client_order_id=?",
