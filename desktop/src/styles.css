@@ -70,8 +70,13 @@ button > .icon:only-child { display:block; }
 .ticket { padding:12px; display:flex; flex-direction:column; gap:8px; height:100%; overflow:auto; border:1px solid transparent; }
 .ticket.live { border-color:var(--bad); } .ticket.demo { border-color:transparent; } .ticket.prop { border-color:var(--warn); }
 .ticket-head { display:flex; justify-content:space-between; align-items:baseline; } .ticket-head .sym { font-size:16px; font-weight:600; }
-.quotes { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8px; }
-.q { display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px; font-size:11px; } .q b { font-size:18px; font-weight:500; }
+/* order panel stability: ticks move only the bid/ask text — fixed-width tabular figures,
+   no layout shift, no flash (Boss 2026-12-22) */
+.quotes { display:grid; grid-template-columns:1fr minmax(9ch,auto) 1fr; align-items:center; gap:8px; }
+.q { display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px; font-size:11px; } .q b { font-size:18px; font-weight:500; font-variant-numeric:tabular-nums; min-width:9ch; text-align:center; }
+.ticket .preview { min-height:64px; font-variant-numeric:tabular-nums; }
+.ticket .field-in input { font-variant-numeric:tabular-nums; }
+.send-reason { text-align:center; font-size:12px; }
 .q.sell { color:var(--bad); } .q.buy { color:var(--accent-text); }
 .q.sell.on { background:color-mix(in srgb, var(--bad) 12%, var(--raised)); border-color:var(--bad); } .q.buy.on { background:color-mix(in srgb, var(--accent) 14%, var(--raised)); border-color:var(--accent); }
 .spread { color:var(--muted); font-size:11px; text-align:center; white-space:nowrap; }
