@@ -1,0 +1,20 @@
+/* UX-03 all-accounts risk strip: one chip per account under the top bar. Tokens from styles.css. */
+.acct-strip { display:flex; align-items:center; gap:8px; padding:4px 12px; border-bottom:1px solid var(--line);
+  background:var(--bg); overflow-x:auto; scrollbar-width:thin; flex:none; }
+.acct-strip.stale { opacity:.65; }
+.acct-strip-total { color:var(--muted); font-size:11px; white-space:nowrap; flex:none; }
+.acct-strip-total > span { color:var(--text-2); }
+.acct-chip { display:inline-flex; align-items:center; gap:7px; height:30px; padding:0 10px; flex:none;
+  border-left:3px solid var(--line-strong); border-radius:var(--r); font-size:12px; white-space:nowrap; }
+.acct-chip.active { background:var(--hover); border-color:var(--line-strong); box-shadow:inset 0 0 0 1px var(--accent); }
+.acct-chip.alert { border-color:color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.acct-chip .acct-name { font-weight:500; max-width:160px; overflow:hidden; text-overflow:ellipsis; }
+.acct-chip .badge { margin-left:0; }
+.acct-chip .acct-equity { font-weight:500; }
+.acct-chip .acct-guard { display:inline-flex; align-items:center; gap:6px; font-size:11px; }
+.acct-guard-track { width:52px; height:4px; background:var(--line); border-radius:2px; overflow:hidden; flex:none; }
+.acct-guard-fill { display:block; height:100%; }
+.acct-guard-fill.good { background:var(--good); } .acct-guard-fill.warn { background:var(--warn); } .acct-guard-fill.bad { background:var(--bad); }
+.acct-chip .chip { margin-left:0; }
+.app.narrow .acct-strip { padding:4px 8px; }
+.app.narrow .acct-strip-total { display:none; }

@@ -3,6 +3,7 @@ import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockvie
 import 'dockview-react/dist/styles/dockview.css';
 import { TopBar } from './panels/TopBar';
 import { McpGuardBanner } from './panels/McpGuardBanner';
+import { AccountsStrip } from './panels/AccountsStrip';
 import { ChartPanel } from './panels/ChartPanel';
 import { OrderTicket } from './panels/OrderTicket';
 import { Positions } from './panels/Positions';
@@ -148,6 +149,7 @@ export function App() {
     <div className={`app ${narrow ? 'narrow' : ''}`}>
       <TopBar workspace={workspace} onWorkspace={switchWs} onShortcuts={openShortcuts} />
       <McpGuardBanner />
+      <AccountsStrip />
       {narrow ? <MobileView /> : (
         <div className="dock">
           <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} />

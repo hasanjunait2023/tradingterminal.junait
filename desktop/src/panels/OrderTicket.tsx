@@ -4,7 +4,7 @@ import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
-import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, quoteStaleness, type PreviewSpecs } from './ticketPreview';
+import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 import { TicketExtras } from './TicketExtras';
 import { QuoteAgeChip, useNow } from './QuoteAgeChip';
