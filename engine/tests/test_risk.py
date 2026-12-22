@@ -12,8 +12,8 @@ EUR = Instrument(broker_symbol="EURUSD", canonical="EURUSD", digits=5, tick_size
                  contract_size=100000, min_lot=0.01, lot_step=0.01, max_lot=100)
 
 
-def ctx(bid=2650.00, ask=2650.20, others=None):
-    return risk.MarketContext(tick=Tick(symbol="XAUUSD", bid=bid, ask=ask, time_ms=0), instrument=GOLD,
+def ctx(bid=2650.00, ask=2650.20, others=None, time_ms=0):
+    return risk.MarketContext(tick=Tick(symbol="XAUUSD", bid=bid, ask=ask, time_ms=time_ms), instrument=GOLD,
                               others=others or {})
 
 
@@ -38,7 +38,9 @@ def req(**kw):
 
 
 def check(r, a=None, i=None, s=None, c=None, pos=None, pend=None, news=None, now=0):
-    return risk.check_order(r, a or acct(), i or info(), s or state(), c or ctx(), pos or [], pend or [], now, news)
+    # fresh tick at the synthetic "now" (SEC-05: a zero/old timestamp no longer reads as fresh)
+    return risk.check_order(r, a or acct(), i or info(), s or state(), c or ctx(time_ms=now),
+                            pos or [], pend or [], now, news)
 
 
 def test_sizing_gold_one_percent():

@@ -15,7 +15,10 @@ import logging
 import time
 from typing import Any, Optional
 
-from ..models import AccountInfo, Deal, Instrument, OrderResult, OrderType, PendingOrder, Position, Side, Tick
+from ..models import (
+    AccountInfo, Deal, Instrument, OrderResult, OrderType, PendingOrder, Position, Side, Tick,
+    account_mode_mismatch,
+)
 from .base import Bar, BrokerAdapter, BrokerError, BrokerOrder, normalize_timeframe
 
 RET_DONE = 10009
@@ -23,6 +26,11 @@ RET_PLACED = 10008
 RET_DONE_PARTIAL = 10010
 RET_INVALID_FILL = 10030
 OK_CODES = {RET_DONE, RET_PLACED, RET_DONE_PARTIAL}
+# Retcodes whose outcome cannot be proven either way (SEC-03): common error, timeout and
+# no-connection may mean the request reached the trade server. The engine records these
+# "unknown" and blocks the account until reconciliation; definite retcodes (requote, reject,
+# invalid stops, no money...) stay plain rejections.
+UNKNOWN_CODES = {10011, 10012, 10031}
 
 log = logging.getLogger(__name__)
 
@@ -49,10 +57,12 @@ class MT5Broker(BrokerAdapter):
         server_utc_offset_min: Optional[int] = None,
         timeout_ms: int = 60_000,
         mt5_module: Any = None,
+        account_kind: str = "",
     ) -> None:
         self.path = terminal_path
         self.login = login
         self.server = server
+        self.account_kind = account_kind  # configured kind for the SEC-02 demo/live lock ("" = not checked)
         self._password = password
         self._offset_min = server_utc_offset_min
         self._timeout = timeout_ms
@@ -81,6 +91,13 @@ class MT5Broker(BrokerAdapter):
         info = self.account_info()
         if self.login and info.login != int(self.login):
             raise BrokerError(f"terminal is logged into {info.login}, expected {self.login}")
+        # SEC-02 demo/live lock: refuse the connection itself when the terminal's real
+        # trade_mode/server contradicts the configured kind (risk.check_order re-checks on
+        # every preview in case the terminal is swapped later).
+        if self.account_kind:
+            mismatch = account_mode_mismatch(self.account_kind, info.trade_mode, self.server, info.server)
+            if mismatch:
+                raise BrokerError(mismatch)
         if not self._offset_fixed:
             found = self._detect_offset()
             if found is not None:
@@ -264,14 +281,18 @@ class MT5Broker(BrokerAdapter):
             req["type_filling"] = f
             res = m.order_send(req)
             if res is None:
+                # SEC-03: the call itself failed; we cannot prove the request never reached the
+                # trade server, so this is UNKNOWN, not a definite rejection.
                 code, msg = m.last_error()
-                return OrderResult(ok=False, retcode=code, message=f"order_send returned nothing: {msg}", t_engine_ms=t0)
+                return OrderResult(ok=False, unknown=True, retcode=code,
+                                   message=f"order_send returned nothing (outcome unknown): {msg}", t_engine_ms=t0)
             if res.retcode != RET_INVALID_FILL:
                 break
         assert res is not None
         t1 = int(time.time() * 1000)
         return OrderResult(
-            ok=res.retcode in OK_CODES, retcode=res.retcode, message=res.comment, order_ticket=res.order or None,
+            ok=res.retcode in OK_CODES, unknown=res.retcode in UNKNOWN_CODES,
+            retcode=res.retcode, message=res.comment, order_ticket=res.order or None,
             deal_id=res.deal or None, fill_price=res.price or None, volume=res.volume or None,
             t_engine_ms=t0, t_broker_ack_ms=t1,
         )

@@ -32,12 +32,19 @@ from .models import (
     RiskDecision,
     Side,
     Tick,
+    account_mode_mismatch,
 )
 from . import sizing
 
 _EPS = 1e-9
+# SEC-05: a market order is sized off the tick, so its price must be seconds-fresh; a pending
+# order's entry is the trader's own price, so it tolerates the older 30 s bound. A tick stamped
+# in the future (beyond small clock skew) means the broker server offset is unconfirmed — the
+# age maths cannot be trusted, so fail closed instead of reading it as "fresh".
+MARKET_STALE_TICK_MS = 5_000
 STALE_TICK_MS = 30_000
-WARN_TICK_MS = 5_000
+WARN_TICK_MS = 2_000
+FUTURE_TICK_MS = 2_000
 
 
 class RiskState(BaseModel):
@@ -212,11 +219,33 @@ def check_order(
         v for v in (req.sl, req.tp, req.price, req.stop_limit_price, req.volume, req.risk_pct, req.max_volume) if v is not None]
     if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in numbers):
         return RiskDecision(allowed=False, reasons=["invalid number in order (NaN or infinity)"])
-    tick_age = now_ms - ctx.tick.time_ms if ctx.tick.time_ms else 0
-    if tick_age > STALE_TICK_MS:
+    # SEC-02 demo/live lock (sim paper has no broker mode to contradict): checked on every
+    # preview, so even a terminal swapped after connect cannot trade under the wrong kind.
+    if account.platform in ("mt5", "exness_api"):
+        mismatch = account_mode_mismatch(account.kind, info.trade_mode,
+                                         account.server if account.platform == "mt5" else "", info.server)
+        if mismatch:
+            reasons.append(mismatch)
+    tick_age = now_ms - ctx.tick.time_ms
+    stale_ms = MARKET_STALE_TICK_MS if req.type is OrderType.MARKET else STALE_TICK_MS
+    if ctx.tick.time_ms <= 0 and now_ms > STALE_TICK_MS:
+        reasons.append("price has no timestamp (feed or terminal frozen); size can't be trusted")
+    elif tick_age < -FUTURE_TICK_MS:
+        reasons.append(f"price timestamp is {-tick_age / 1000:.0f}s in the future (broker clock/server "
+                       "offset unconfirmed); size can't be trusted")
+    elif tick_age > stale_ms:
         reasons.append(f"price is {tick_age / 1000:.0f}s old (market closed or terminal frozen); size can't be trusted")
     elif tick_age > WARN_TICK_MS:
         warnings.append(f"last price is {tick_age / 1000:.1f}s old")
+    # SEC-05 spread veto: spread as a share of the stop distance (only ever tightens; 0 = off
+    # in the profile, and the ceiling check stops the API turning a set cap off).
+    if rp.max_spread_pct_of_stop and req.sl is not None and abs(entry - req.sl) > 0:
+        spread = ctx.tick.ask - ctx.tick.bid
+        if spread > 0:
+            spread_pct = spread / abs(entry - req.sl) * 100.0
+            if spread_pct > rp.max_spread_pct_of_stop + _EPS:
+                reasons.append(f"spread is {spread_pct:.1f}% of the stop distance, above the "
+                               f"{rp.max_spread_pct_of_stop:g}% cap; wait for a tighter spread or a wider stop")
 
     if state.kill_switch:
         reasons.append("kill switch is on for this account")

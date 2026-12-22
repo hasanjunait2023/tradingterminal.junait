@@ -125,6 +125,27 @@ class AccountInfo(BaseModel):
     trade_mode: int = -1  # MT5: 0 demo, 1 contest, 2 real; -1 unknown (simulator)
 
 
+_TRADE_MODE_NAMES = {0: "demo", 1: "contest", 2: "REAL"}
+
+
+def account_mode_mismatch(kind: str, trade_mode: int, cfg_server: str = "", info_server: str = "") -> Optional[str]:
+    """SEC-02 demo/live lock: why the broker-reported account contradicts the configured kind,
+    or None when they agree. A real account labelled demo is the dangerous direction: it would
+    show blue, skip the LIVE confirm and allow one-click. Prop challenges legitimately run on
+    demo servers (trade_mode 0) or real ones (2); contest (1) and unknown (-1) never trade.
+    The server must also match the configured one when set, so a terminal folder repointed at
+    another server (same login number) cannot slip through."""
+    if cfg_server and info_server and cfg_server != info_server:
+        return (f"terminal is on server {info_server}, but this account is configured for server "
+                f"{cfg_server}: refusing to trade until they match")
+    allowed = {"demo": {0}, "live": {2}, "prop": {0, 2}}.get(kind, set())
+    if trade_mode not in allowed:
+        broker = _TRADE_MODE_NAMES.get(trade_mode, f"unknown (trade_mode {trade_mode})")
+        return (f"broker reports a {broker} account (trade_mode {trade_mode}) but this account is "
+                f"configured as kind '{kind}': refusing to trade until the kind is corrected in Settings")
+    return None
+
+
 class RiskProfile(BaseModel):
     """Junait's rules as defaults: 1%/trade, 5% daily, 20% max drawdown."""
 
@@ -135,6 +156,10 @@ class RiskProfile(BaseModel):
     max_dd_pct: float = Field(20.0, gt=0, le=100)
     max_open_risk_pct: float = Field(3.0, gt=0, le=100)
     require_sl: bool = True
+    # Spread veto (SEC-05): refuse when the current spread is more than this share of the stop
+    # distance — the spread alone would eat that much of the planned risk. 0 = off; the ceiling
+    # check below stops the API switching it off or loosening it past the settings ceiling.
+    max_spread_pct_of_stop: float = Field(12.0, ge=0, le=100)
     warn_at_fraction: float = Field(0.8, gt=0, le=1)
     close_positions_on_daily_limit: bool = False
     # Pause new orders after this many losing trades in a row (0 = off), for pause_minutes from
@@ -202,8 +227,11 @@ class RiskProfile(BaseModel):
     def is_not_looser_than(self, ceiling: "RiskProfile") -> bool:
         streak_ok = not ceiling.max_losses_in_row or (
             0 < self.max_losses_in_row <= ceiling.max_losses_in_row and self.pause_minutes >= ceiling.pause_minutes)
+        spread_ok = not ceiling.max_spread_pct_of_stop or (
+            0 < self.max_spread_pct_of_stop <= ceiling.max_spread_pct_of_stop)
         return (
             streak_ok
+            and spread_ok
             and self.symbol_cooldown_minutes >= ceiling.symbol_cooldown_minutes
             and self.risk_per_trade_pct <= ceiling.risk_per_trade_pct
             and self.daily_loss_pct <= ceiling.daily_loss_pct
@@ -351,6 +379,10 @@ class OrderRequest(BaseModel):
 
 class OrderResult(BaseModel):
     ok: bool
+    # True when the send outcome cannot be proven either way (order_send returned nothing, timeout,
+    # no connection): the engine records the order "unknown" and blocks new orders on the account
+    # until reconciliation, instead of "rejected" which would invite a blind re-send (SEC-03).
+    unknown: bool = False
     retcode: int = 0
     message: str = ""
     order_ticket: Optional[int] = None

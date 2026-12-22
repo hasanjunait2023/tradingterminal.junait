@@ -108,7 +108,7 @@ def default_worker_factory(cfg: AccountConfig) -> Any:
         return ProcessWorker({
             "platform": "mt5",
             "options": {"terminal_path": cfg.terminal_path, "login": cfg.login, "server": cfg.server,
-                        "credential_ref": cfg.credential_ref},
+                        "credential_ref": cfg.credential_ref, "account_kind": cfg.kind},
         })
     if cfg.platform == "exness_api":
         # child process like MT5: its own HTTP client and WebSocket threads, a stuck call never blocks the
@@ -717,7 +717,10 @@ class Engine:
                            "status": "unknown", "message": str(e)})
                 return {"ok": False, "status": "unknown", "message": str(e), "decision": decision.model_dump()}
             rt.latency_ms = (rt.latency_ms + [(time.perf_counter() - t0) * 1000])[-500:]
-            status = ("filled" if req.type is OrderType.MARKET else "placed") if res.ok else "rejected"
+            # SEC-03: an unproven send outcome is "unknown" (blocks new orders on the account
+            # until reconciliation), never a plain "rejected" that invites a blind re-send.
+            status = ("filled" if req.type is OrderType.MARKET else "placed") if res.ok else (
+                "unknown" if res.unknown else "rejected")
             self.store.execute(
                 "UPDATE orders SET status=?, broker_ticket=?, position_ticket=?, retcode=?, message=?, fill_price=?, "
                 "t_broker_ack=? WHERE client_order_id=?",
@@ -725,11 +728,17 @@ class Engine:
                  res.t_broker_ack_ms, req.client_order_id),
             )
             await self.refresh(rt.cfg.id)
+            if status == "unknown":
+                # the refresh may already have reconciled it by comment tag; report the truth
+                row = self.store.one("SELECT status FROM orders WHERE client_order_id=?", (req.client_order_id,))
+                if row:
+                    status = row["status"]
             ev = {"type": "order", "account_id": rt.cfg.id, "client_order_id": req.client_order_id, "status": status,
                   "result": res.model_dump(), "decision": decision.model_dump()}
             self.emit(ev)
             self._emit_account(rt)
-            return {"ok": res.ok, "status": status, "result": res.model_dump(), "decision": decision.model_dump()}
+            return {"ok": res.ok or status in ("filled", "placed"), "status": status,
+                    "result": res.model_dump(), "decision": decision.model_dump()}
 
     async def place_group(self, group: str, template: OrderRequest) -> list[dict[str, Any]]:
         members = self.settings.groups.get(group)
