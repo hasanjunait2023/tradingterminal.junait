@@ -5,6 +5,7 @@ import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
 import { entryMovedMeaningfully, levelsInputKey, levelsNeedEntry } from './tradeRules';
+import { SERVER_PREVIEW_DEBOUNCE_MS, localLevelPrice, localPreview, localVsServer, quoteStaleness, type PreviewSpecs } from './ticketPreview';
 
 type Side = 'buy' | 'sell';
 type OType = 'market' | 'limit' | 'stop';
@@ -12,7 +13,10 @@ type Unit = 'price' | 'pips' | 'money' | 'equity_pct' | 'r';
 type SizeBy = 'risk' | 'lots';
 
 interface Decision { allowed: boolean; volume: number; entry_price: number | null; risk_money: number; risk_pct: number; reward_risk: number | null; reasons: string[]; warnings: string[] }
-interface Inst { pip_size: number; point: number; instrument: { digits: number; lot_step: number; min_lot: number } }
+interface Inst {
+  pip_size: number; point: number; equity: number | null; leverage: number | null;
+  instrument: { digits: number; lot_step: number; min_lot: number; max_lot: number; tick_size: number; tick_value: number; contract_size: number };
+}
 
 const UNIT_LABEL: Record<Unit, string> = { price: 'Price', pips: 'Pips', money: 'Money', equity_pct: '% equity', r: 'R' };
 
@@ -123,8 +127,39 @@ export function OrderTicket() {
   // the converted levels' input key is part of the request key: a pending or stale conversion is a
   // different request, so nothing is previewed or sent until the levels match the inputs on screen
   const reqKey = JSON.stringify(req) + `#${levels.key}#${levelsFresh ? 'fresh' : 'stale'}`;
+
+  // Instant local preview (UX-01): lot/risk/margin from the last quote + instrument specs,
+  // computed synchronously on the keystroke. Preview only — it never enables Send; the server
+  // decision for these exact inputs (forKey === reqKey) is the authority and replaces it.
+  const specs: PreviewSpecs | null = inst ? { ...inst.instrument, pip_size: inst.pip_size } : null;
+  const equity = account?.equity ?? inst?.equity ?? null;
+  const localLevel = (val: string, unit: Unit, role: 'sl' | 'tp', slPrice: number | null): number | null => {
+    const v = Number(val);
+    if (!specs || val.trim() === '' || !(v > 0) || entryRef == null) return null;
+    if (unit === 'r') {
+      if (slPrice == null) return null;
+      return Number((entryRef + (side === 'buy' ? 1 : -1) * Math.abs(entryRef - slPrice) * v).toFixed(inst?.instrument.digits ?? 5));
+    }
+    return localLevelPrice({ side, entry: entryRef, kind: unit, value: v, volume: Number(lots) || 0, equity: equity ?? 0, role, specs });
+  };
+  const localSl = localLevel(sl, slUnit, 'sl', null);
+  const localTp = localLevel(tp, tpUnit, 'tp', localSl);
+  const local = specs && sl.trim() !== '' ? localPreview({
+    side, entry: entryRef, sl: localSl, tp: localTp, sizeBy,
+    lots: Number(lots) || 0, riskPct: Number(riskPct) || 0,
+    maxRiskPct: account?.risk.risk_per_trade_pct ?? null,
+    equity, leverage: account?.leverage ?? inst?.leverage ?? null, specs,
+  }) : null;
+  const serverFresh = !!decision && forKey === reqKey && levelsFresh;
+  // 1 s clock so a frozen feed flips the local preview to "stale" even with no new ticks
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNowMs(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const quoteAge = quoteStaleness(quote?.time_ms, nowMs);
+
   useEffect(() => {
-    setDecision(null); setExtra(null); // never show or send a lot computed for different inputs
+    // never show or send a server lot computed for different inputs; the local preview above
+    // fills the gap instantly (greyed, "checking…") instead of the old blank box
+    setDecision(null); setExtra(null);
     if (!levelsFresh || !accountId || (type !== 'market' && !req.price) || (sizeBy === 'lots' && !req.volume)) return;
     const my = ++seq.current;
     const t = setTimeout(async () => {
@@ -137,9 +172,9 @@ export function OrderTicket() {
           if (p?.ok && my === seq.current) setExtra({ margin: p.margin, pip_value: p.pip_value, sl_pips: p.sl_pips });
         }
       } catch (e: any) {
-        if (my === seq.current) setDecision({ allowed: false, volume: 0, entry_price: null, risk_money: 0, risk_pct: 0, reward_risk: null, reasons: [e.message], warnings: [] });
+        if (my === seq.current) { setDecision({ allowed: false, volume: 0, entry_price: null, risk_money: 0, risk_pct: 0, reward_risk: null, reasons: [e.message], warnings: [] }); setForKey(reqKey); }
       }
-    }, 250);
+    }, SERVER_PREVIEW_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [reqKey, accountId, type]);
 
@@ -217,24 +252,41 @@ export function OrderTicket() {
             ? <Field label="Risk %" value={riskPct} onChange={setRiskPct} onStep={(d) => setRiskPct(String(Math.max(0.05, Math.round(((Number(riskPct) || 0) + d * 0.25) * 100) / 100)))} />
             : <Field label="Lots" value={lots} onChange={setLots} onStep={(d) => setLots(Math.max(lotStep, Math.round(((Number(lots) || 0) + d * lotStep) / lotStep) * lotStep).toFixed(2))} />}
           <Field label="Stop loss" value={sl} onChange={setSl} placeholder="required" unit={slUnit} units={units} onUnit={setSlUnit}
-            hint={slUnit !== 'price' && levelsFresh && levels.sl ? levels.sl.toFixed(digits) : undefined}
+            hint={slUnit !== 'price' ? (levelsFresh && levels.sl ? levels.sl.toFixed(digits) : localSl ? `~${localSl.toFixed(digits)}` : undefined) : undefined}
             onStep={(d) => step(setSl, sl, slUnit, d, entryRef)} />
           <Field label="Take profit" value={tp} onChange={setTp} unit={tpUnit} units={[...units, 'r']} onUnit={setTpUnit}
-            hint={tpUnit !== 'price' && levelsFresh && levels.tp ? levels.tp.toFixed(digits) : undefined}
+            hint={tpUnit !== 'price' ? (levelsFresh && levels.tp ? levels.tp.toFixed(digits) : localTp ? `~${localTp.toFixed(digits)}` : undefined) : undefined}
             onStep={(d) => step(setTp, tp, tpUnit, d, entryRef)} />
           <div className="preview">
             {levelsFresh && levels.err && <div className="bad">✕ {levels.err}</div>}
-            {decision ? (
+            {serverFresh && decision ? (
               <>
                 <div>Lot <b>{decision.volume || '—'}</b> · Risk <b>{decision.risk_money}</b> ({decision.risk_pct}%){decision.reward_risk != null && <> · R:R <b>{decision.reward_risk}</b></>}</div>
-                {extra && <div className="muted">Margin ≈ {extra.margin} · pip {extra.pip_value} · SL {extra.sl_pips} pips</div>}
+                {extra
+                  ? <div className="muted">Margin ≈ {extra.margin} · pip {extra.pip_value} · SL {extra.sl_pips} pips</div>
+                  : local?.ok && <div className="muted">Margin ≈ {local.margin ?? '—'} · pip {local.pipValue} · SL {local.slPips} pips</div>}
+                {local?.ok && localVsServer(local, decision) === 'differs' && decision.volume > 0 &&
+                  <div className="muted">Server size differs from the instant estimate — server numbers shown</div>}
                 {decision.reasons.map((r) => <div key={r} className="bad">✕ {r}</div>)}
                 {decision.warnings.map((w) => <div key={w} className="warn">! {w}</div>)}
               </>
+            ) : local?.ok ? (
+              <div className="muted" aria-live="off">
+                <div>Lot <b>~{local.volume}</b> · Risk <b>~{local.riskMoney}</b> ({local.riskPct}%){local.rewardRisk != null && <> · R:R <b>{local.rewardRisk}</b></>}</div>
+                <div>Margin ≈ {local.margin ?? '—'} · pip {local.pipValue} · SL {local.slPips} pips</div>
+                {local.cappedRiskPct && <div className="warn">! sized at the {account?.risk.risk_per_trade_pct}% per-trade ceiling</div>}
+                {quoteAge.stale
+                  ? <div className="warn">! stale price{Number.isFinite(quoteAge.ageMs) ? ` (${Math.round(quoteAge.ageMs / 1000)}s old)` : ''} — estimate only, checking…</div>
+                  : quoteAge.warn
+                    ? <div className="warn">! last price {(quoteAge.ageMs / 1000).toFixed(1)}s old — checking…</div>
+                    : <div>checking…</div>}
+              </div>
+            ) : local && !local.ok && specs ? (
+              <div className="muted">{local.problem}{levelsFresh ? '' : ' · checking…'}</div>
             ) : <div className="muted">Enter a stop loss to see size and risk</div>}
           </div>
           <button className={`send ${side}`} disabled={!decision?.allowed || busy || forKey !== reqKey || !levelsFresh} onClick={send}>
-            {busy ? 'Sending…' : !levelsFresh ? 'Converting SL / TP…' : `${side === 'buy' ? 'Buy' : 'Sell'} ${decision?.volume || ''} ${symbol}`}
+            {busy ? 'Sending…' : !levelsFresh ? 'Converting SL / TP…' : `${side === 'buy' ? 'Buy' : 'Sell'} ${decision?.volume || (local?.ok ? `~${local.volume}` : '')} ${symbol}`}
           </button>
         </>
       )}
