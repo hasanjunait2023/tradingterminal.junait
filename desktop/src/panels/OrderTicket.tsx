@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, newOrderId } from '../lib/api';
-import { notify, setState, toast, useApp } from '../lib/store';
+import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
-import { entryMovedMeaningfully, levelsInputKey, levelsNeedEntry } from './tradeRules';
-import { SERVER_PREVIEW_DEBOUNCE_MS, localLevelPrice, localPreview, localVsServer, quoteStaleness, type PreviewSpecs } from './ticketPreview';
+import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, quoteStaleness, type PreviewSpecs } from './ticketPreview';
+import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 
 type Side = 'buy' | 'sell';
 type OType = 'market' | 'limit' | 'stop';
-type Unit = 'price' | 'pips' | 'money' | 'equity_pct' | 'r';
+type Unit = StableUnit;
 type SizeBy = 'risk' | 'lots';
 
 interface Decision { allowed: boolean; volume: number; entry_price: number | null; risk_money: number; risk_pct: number; reward_risk: number | null; reasons: string[]; warnings: string[] }
@@ -20,12 +20,33 @@ interface Inst {
 
 const UNIT_LABEL: Record<Unit, string> = { price: 'Price', pips: 'Pips', money: 'Money', equity_pct: '% equity', r: 'R' };
 
-/** Order form. Sizes by risk % (default) or by lots; SL/TP in price, pips, money, % of equity or R. */
+/**
+ * Order form — STABLE by design (Boss, 2026-12-22: no blinking; price moves separately,
+ * his inputs stay his, execution happens when he acts).
+ *
+ * Root causes of the old blinking, all removed here:
+ *  1. The whole ticket subscribed to the quote (and the account object), so every tick
+ *     re-rendered inputs, preview and buttons. Now only <QuoteButtons> subscribes to
+ *     ticks; this component subscribes to primitives that change rarely.
+ *  2. SL/TP conversions re-anchored whenever price moved >= 1 pip, which invalidated the
+ *     levels, blanked the server decision and disabled Send ("Converting SL / TP…")
+ *     until round-trips landed — on gold that cycle ran constantly. Now price-unit
+ *     SL/TP are anchored, distance units resolve locally/instantly and re-resolve from
+ *     the fresh quote at Send; nothing chases ticks while typing.
+ *  3. Send was gated on a fresh server preview for a tick-dependent key, so it flickered
+ *     disabled. Now the gate depends only on his inputs (ticketStable.sendGate); the
+ *     server risk check on the actual order remains the authority.
+ *  4. A 1 s clock re-rendered the panel; preview branches swapped heights. Both gone:
+ *     staleness lives in the quote strip, the preview box keeps a fixed shape.
+ */
 export function OrderTicket() {
   const accountId = useApp((s) => s.activeAccount);
-  const account = useApp((s) => s.accounts[s.activeAccount]);
   const symbol = useApp((s) => s.activeSymbol);
-  const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
+  const acctKind = useApp((s) => s.accounts[s.activeAccount]?.kind);
+  const acctName = useApp((s) => s.accounts[s.activeAccount]?.name);
+  const acctColor = useApp((s) => s.accounts[s.activeAccount]?.color);
+  const ceiling = useApp((s) => s.accounts[s.activeAccount]?.risk.risk_per_trade_pct);
+  const hasQuote = useApp((s) => !!s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
   const draft = useApp((s) => s.ticketDraft);
   const [mode, setMode] = useState<'regular' | 'oneclick' | 'hotkeys'>(() => (localStorage.getItem('tt.ticket.mode') as any) || 'regular');
   const [side, setSide] = useState<Side>('buy');
@@ -37,14 +58,9 @@ export function OrderTicket() {
   const [slUnit, setSlUnit] = useState<Unit>('price');
   const [tp, setTp] = useState('');
   const [tpUnit, setTpUnit] = useState<Unit>('price');
-  const [riskPct, setRiskPct] = useState(String(account?.risk.risk_per_trade_pct ?? 1));
+  const [riskPct, setRiskPct] = useState('1');
   const [decision, setDecision] = useState<Decision | null>(null);
   const [extra, setExtra] = useState<{ margin: number; pip_value: number; sl_pips: number } | null>(null);
-  // converted SL/TP prices, tagged with the inputs they were converted from (see levelsKey below)
-  const [levels, setLevels] = useState<{ sl: number | null; tp: number | null; err?: string; key: string }>({ sl: null, tp: null, key: '' });
-  // a market entry moves every tick: the price the levels were last converted at
-  const [anchor, setAnchor] = useState<{ entry: number; n: number; id: string } | null>(null);
-  const anchorSeq = useRef(0); // never reused, so an old conversion can't match a new anchor
   const [inst, setInst] = useState<Inst | null>(null);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
@@ -73,127 +89,95 @@ export function OrderTicket() {
   const units: Unit[] = sizeBy === 'lots' ? ['price', 'pips', 'money', 'equity_pct'] : ['price', 'pips'];
   useEffect(() => { if (!units.includes(slUnit)) setSlUnit('price'); if (![...units, 'r'].includes(tpUnit)) setTpUnit('price'); }, [sizeBy]);
 
-  const entryRef = type === 'market' ? (quote ? (side === 'buy' ? quote.ask : quote.bid) : null) : (Number(price) || null);
-  const needEntry = levelsNeedEntry(sl, slUnit, tp, tpUnit);
-  // market entry with SL/TP in pips, money, % or R: convert at an anchored price and redo it when the
-  // quote has moved meaningfully (>= 1 pip, or 5% of the stop distance); limit/stop use the typed price
-  // pip for the move threshold; until the instrument loads, one pip is guessed from the quote's digits
-  const pip = inst?.pip_size ?? (quote ? 10 ** -(Math.max(2, (String(quote.bid).split('.')[1] || '').length) - 1) : 0);
-  const anchorId = `${accountId}|${symbol}|${side}`;
-  const anchorOk = !!anchor && anchor.id === anchorId;
-  useEffect(() => {
-    if (type !== 'market' || !needEntry || entryRef == null) { if (anchor && (type !== 'market' || !needEntry)) setAnchor(null); return; }
-    if (!anchor || !anchorOk || entryMovedMeaningfully(anchor.entry, entryRef, pip, levels.sl)) setAnchor({ entry: entryRef, n: ++anchorSeq.current, id: anchorId });
-  }, [type, needEntry, entryRef, pip, levels.sl, anchorId]);
-  const convEntry = type === 'market' ? (needEntry ? (anchorOk ? anchor!.entry : null) : entryRef) : entryRef;
-  const entryKey = type === 'market' ? (needEntry ? `mkt#${anchorOk ? anchor!.n : 0}` : 'mkt') : `px:${price}`;
-  const levelsKey = levelsInputKey({ account: accountId, symbol, sl, slUnit, tp, tpUnit, side, lots, entryKey });
-  const levelsFresh = levels.key === levelsKey;
-  // turn SL/TP given in pips / money / % / R into prices (at convEntry); the answer is tagged with
-  // the inputs it was made for, so a slow answer can never be shown or sent for newer inputs
-  useEffect(() => {
-    let dead = false;
-    const myKey = levelsKey;
-    const entry = convEntry;
-    const conv = async (val: string, unit: Unit, role: 'sl' | 'tp', slPrice: number | null): Promise<number | null> => {
-      const v = Number(val);
-      if (val.trim() === '' || !(v > 0)) return null;
-      if (unit === 'price') return v;
-      if (entry == null) throw new Error('no price yet');
-      if (unit === 'r') {
-        if (slPrice == null) throw new Error('TP in R needs a stop loss');
-        return Number((entry + (side === 'buy' ? 1 : -1) * Math.abs(entry - slPrice) * v).toFixed(digitsRef.current));
-      }
-      const r = await api<{ price: number }>('/level_price', { json: { account_id: accountId, symbol, side, entry, kind: unit, value: v, volume: Number(lots) || 0, role } });
-      return r.price;
-    };
-    (async () => {
-      try {
-        const s = await conv(sl, slUnit, 'sl', null);
-        const t = await conv(tp, tpUnit, 'tp', s);
-        if (!dead) setLevels({ sl: s, tp: t, key: myKey });
-      } catch (e: any) { if (!dead) setLevels({ sl: null, tp: null, err: e.message, key: myKey }); }
-    })();
-    return () => { dead = true; };
-  }, [levelsKey, convEntry == null]);
-
-  const req = useMemo(() => {
-    const base: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : (Number(price) || null), sl: levels.sl, tp: levels.tp };
-    if (sizeBy === 'lots') base.volume = Number(lots) || undefined; else base.risk_pct = Number(riskPct) || undefined;
-    return base;
-  }, [accountId, symbol, side, type, price, levels, sizeBy, lots, riskPct]);
-
-  // live risk preview, debounced; stale answers are dropped
-  // the converted levels' input key is part of the request key: a pending or stale conversion is a
-  // different request, so nothing is previewed or sent until the levels match the inputs on screen
-  const reqKey = JSON.stringify(req) + `#${levels.key}#${levelsFresh ? 'fresh' : 'stale'}`;
-
-  // Instant local preview (UX-01): lot/risk/margin from the last quote + instrument specs,
-  // computed synchronously on the keystroke. Preview only — it never enables Send; the server
-  // decision for these exact inputs (forKey === reqKey) is the authority and replaces it.
+  const inputKey = ticketInputKey({ accountId, symbol, side, type, price, sizeBy, lots, riskPct, sl, slUnit, tp, tpUnit });
   const specs: PreviewSpecs | null = inst ? { ...inst.instrument, pip_size: inst.pip_size } : null;
-  const equity = account?.equity ?? inst?.equity ?? null;
-  const localLevel = (val: string, unit: Unit, role: 'sl' | 'tp', slPrice: number | null): number | null => {
-    const v = Number(val);
-    if (!specs || val.trim() === '' || !(v > 0) || entryRef == null) return null;
-    if (unit === 'r') {
-      if (slPrice == null) return null;
-      return Number((entryRef + (side === 'buy' ? 1 : -1) * Math.abs(entryRef - slPrice) * v).toFixed(inst?.instrument.digits ?? 5));
-    }
-    return localLevelPrice({ side, entry: entryRef, kind: unit, value: v, volume: Number(lots) || 0, equity: equity ?? 0, role, specs });
-  };
-  const localSl = localLevel(sl, slUnit, 'sl', null);
-  const localTp = localLevel(tp, tpUnit, 'tp', localSl);
-  const local = specs && sl.trim() !== '' ? localPreview({
-    side, entry: entryRef, sl: localSl, tp: localTp, sizeBy,
-    lots: Number(lots) || 0, riskPct: Number(riskPct) || 0,
-    maxRiskPct: account?.risk.risk_per_trade_pct ?? null,
-    equity, leverage: account?.leverage ?? inst?.leverage ?? null, specs,
-  }) : null;
-  const serverFresh = !!decision && forKey === reqKey && levelsFresh;
-  // 1 s clock so a frozen feed flips the local preview to "stale" even with no new ticks
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => { const t = setInterval(() => setNowMs(Date.now()), 1000); return () => clearInterval(t); }, []);
-  const quoteAge = quoteStaleness(quote?.time_ms, nowMs);
+  const digits = inst?.instrument.digits ?? 2;
 
+  // Snapshot (not subscription) of quote/equity/leverage, refreshed only when Boss changes
+  // an input or the instrument/account loads. Ticks never re-render this panel; the numbers
+  // he is looking at stay put while he types, and Send re-reads the fresh quote itself.
+  const snap = useMemo(() => {
+    const s = getState();
+    const q = s.quotes[`${accountId}|${symbol}`];
+    const a = s.accounts[accountId];
+    return {
+      entry: type === 'market' ? (q ? (side === 'buy' ? q.ask : q.bid) : null) : (Number(price) || null),
+      equity: a?.equity ?? inst?.equity ?? null,
+      leverage: a?.leverage ?? inst?.leverage ?? null,
+      quoteTimeMs: q?.time_ms ?? null,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inputKey, inst, hasQuote]);
+
+  const levels = resolveLevels({
+    side, entry: snap.entry, sl, slUnit, tp, tpUnit,
+    lots: Number(lots) || 0, equity: snap.equity ?? 0, specs, digits,
+  });
+  const local = specs && sl.trim() !== '' ? localPreview({
+    side, entry: snap.entry, sl: levels.sl, tp: levels.tp, sizeBy,
+    lots: Number(lots) || 0, riskPct: Number(riskPct) || 0,
+    maxRiskPct: ceiling ?? null, equity: snap.equity, leverage: snap.leverage, specs,
+  }) : null;
+  const serverFresh = !!decision && forKey === inputKey;
+  const gate = sendGate({
+    busy,
+    localOk: !!local?.ok,
+    localProblem: levels.err || (local && !local.ok ? local.problem : null),
+    serverForInputs: serverFresh && decision ? { allowed: decision.allowed, reasons: decision.reasons } : null,
+  });
+
+  // Server preview: asked once per input change, reconciles silently. The old decision is
+  // never blanked on a keystroke or a tick; it is simply not "for these inputs" until the
+  // new answer lands, and Send does not wait for it (server re-checks the actual order).
   useEffect(() => {
-    // never show or send a server lot computed for different inputs; the local preview above
-    // fills the gap instantly (greyed, "checking…") instead of the old blank box
-    setDecision(null); setExtra(null);
-    if (!levelsFresh || !accountId || (type !== 'market' && !req.price) || (sizeBy === 'lots' && !req.volume)) return;
+    if (!accountId || levels.sl == null || (type !== 'market' && !(Number(price) > 0)) || (sizeBy === 'lots' && !(Number(lots) > 0))) return;
     const my = ++seq.current;
+    const myKey = inputKey;
+    const req: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : Number(price), sl: levels.sl, tp: levels.tp };
+    if (sizeBy === 'lots') req.volume = Number(lots); else req.risk_pct = Number(riskPct) || undefined;
     const t = setTimeout(async () => {
       try {
         const d = await api<Decision>('/orders/preview', { json: { ...req, client_order_id: 'preview-00000000' } });
         if (my !== seq.current) return;
-        setDecision(d); setForKey(reqKey);
+        setDecision(d); setForKey(myKey);
         if (d.volume > 0 && req.sl && d.entry_price) {
           const p = await api('/plan', { json: { account_id: accountId, symbol, side, entry: d.entry_price, sl: req.sl, volume: d.volume } }).catch(() => null);
           if (p?.ok && my === seq.current) setExtra({ margin: p.margin, pip_value: p.pip_value, sl_pips: p.sl_pips });
         }
       } catch (e: any) {
-        if (my === seq.current) { setDecision({ allowed: false, volume: 0, entry_price: null, risk_money: 0, risk_pct: 0, reward_risk: null, reasons: [e.message], warnings: [] }); setForKey(reqKey); }
+        if (my === seq.current) { setDecision({ allowed: false, volume: 0, entry_price: null, risk_money: 0, risk_pct: 0, reward_risk: null, reasons: [e.message], warnings: [] }); setForKey(myKey); }
       }
     }, SERVER_PREVIEW_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [reqKey, accountId, type]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inputKey]);
 
   async function send() {
-    if (!decision?.allowed || busy || sending.current || forKey !== reqKey || !levelsFresh) return;
-    // the quote may have moved since the levels were converted: never send levels made for an old price
-    if (type === 'market' && needEntry && (!anchor || !anchorOk || entryRef == null || entryMovedMeaningfully(anchor.entry, entryRef, pip, levels.sl))) {
-      toast('Price moved: SL/TP are being recalculated, check and press again', 'info');
-      return;
-    }
+    if (!gate.canSend || sending.current) return;
     sending.current = true;
     try {
-      if (account?.kind === 'live' && !confirm(`LIVE account ${account.name}: ${side.toUpperCase()} ${decision.volume} ${symbol}, risk ${decision.risk_money} (${decision.risk_pct}%). Send?`)) return;
+      // Fresh quote at the moment Boss acts: price-unit SL/TP stay anchored at his price;
+      // distance units (pips/money/%/R) resolve from this entry, instantly and locally.
+      const s = getState();
+      const q = s.quotes[`${accountId}|${symbol}`];
+      const a = s.accounts[accountId];
+      const freshEntry = type === 'market' ? (q ? (side === 'buy' ? q.ask : q.bid) : null) : (Number(price) || null);
+      const sendLevels = resolveLevels({
+        side, entry: freshEntry, sl, slUnit, tp, tpUnit,
+        lots: Number(lots) || 0, equity: a?.equity ?? snap.equity ?? 0, specs, digits,
+      });
+      if (sendLevels.sl == null) { toast('Stop loss could not be converted — check it and press again', 'bad'); return; }
+      const seenVolume = local?.ok ? local.volume : null;
+      const serverVolume = serverFresh && decision?.allowed ? decision.volume : null;
+      const cap = volumeCap(seenVolume, serverVolume);
+      const body: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : Number(price), sl: sendLevels.sl, tp: sendLevels.tp };
+      if (sizeBy === 'lots') body.volume = Number(lots);
+      else { body.risk_pct = Number(riskPct) || undefined; if (cap) body.max_volume = cap; }
+      if (acctKind === 'live' && !confirm(`LIVE account ${acctName}: ${side.toUpperCase()} ${cap ?? lots} ${symbol}. Send?`)) return;
       setBusy(true);
-      // size by risk at the live price, but never above the lot the trader saw (it can only size down)
-      const body = sizeBy === 'risk' ? { ...req, max_volume: decision.volume } : req;
       const r = await api('/orders', { json: { ...body, client_order_id: newOrderId(), t_ui_ms: Date.now() } });
       if (r.ok) {
-        const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} ${r.status} at ${r.result.fill_price ?? req.price}`;
+        const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} ${r.status} at ${r.result.fill_price ?? body.price}`;
         toast(msg, 'good'); notify('fill', msg, 'good');
       } else if (r.status === 'unknown') toast(`Outcome unknown (${r.message}). Check Positions before sending again; new orders stay blocked until it is resolved.`, 'bad');
       else toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
@@ -205,34 +189,27 @@ export function OrderTicket() {
     }
   }
 
-  const frame = account?.kind === 'live' ? 'ticket live' : account?.kind === 'prop' ? 'ticket prop' : 'ticket demo';
-  const digits = inst?.instrument.digits ?? (quote ? Math.max(2, (String(quote.bid).split('.')[1] || '').length) : 2);
-  const digitsRef = useRef(digits);
-  digitsRef.current = digits;
-  const step = (setter: (v: string) => void, cur: string, unit: Unit, dir: 1 | -1, base?: number | null) => {
+  const frame = acctKind === 'live' ? 'ticket live' : acctKind === 'prop' ? 'ticket prop' : 'ticket demo';
+  const step = useCallback((setter: (v: string) => void, cur: string, unit: Unit, dir: 1 | -1, base?: number | null) => {
     const inc = unit === 'price' ? (inst?.pip_size ?? 10 ** -digits) : unit === 'pips' ? 1 : unit === 'r' ? 0.5 : unit === 'money' ? 5 : 0.1;
     const start = Number(cur) || (unit === 'price' ? (base ?? 0) : 0);
     const v = Math.max(0, start + dir * inc);
     setter(unit === 'price' ? v.toFixed(digits) : String(Math.round(v * 100) / 100));
-  };
+  }, [inst, digits]);
   const lotStep = inst?.instrument.lot_step ?? 0.01;
-  const spread = quote ? quote.ask - quote.bid : null;
+  const shownVolume = serverFresh && decision?.volume ? decision.volume : local?.ok ? local.volume : null;
   return (
     <div className={frame}>
       <div className="ticket-head">
         <span className="sym">{symbol}</span>
-        <span className="acct" style={{ color: account?.color }}>{account?.name ?? 'no account'} · {account?.kind}</span>
+        <span className="acct" style={{ color: acctColor }}>{acctName ?? 'no account'} · {acctKind}</span>
       </div>
       <div className="seg small">
         <button className={mode === 'regular' ? 'on' : ''} onClick={() => setMode('regular')}>Regular form</button>
         <button className={mode === 'oneclick' ? 'on' : ''} onClick={() => setMode('oneclick')}>One-click</button>
         <button className={mode === 'hotkeys' ? 'on' : ''} onClick={() => setMode('hotkeys')}>Hotkeys</button>
       </div>
-      <div className="quotes">
-        <button className={`q sell ${side === 'sell' ? 'on' : ''}`} onClick={() => setSide('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
-        <span className="spread" title="spread">{spread != null ? `${spread.toFixed(digits)}${inst ? ` · ${(spread / inst.pip_size).toFixed(1)} pips` : ''}` : ''}</span>
-        <button className={`q buy ${side === 'buy' ? 'on' : ''}`} onClick={() => setSide('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
-      </div>
+      <QuoteButtons side={side} onSide={setSide} digits={inst?.instrument.digits ?? null} pipSize={inst?.pip_size ?? null} />
       {mode === 'hotkeys' ? <HotkeySettings /> : mode === 'oneclick' ? <OneClickSettings /> : (
         <>
           <div className="seg">
@@ -242,7 +219,7 @@ export function OrderTicket() {
           </div>
           {type !== 'market' && (
             <Field label="Price" value={price} onChange={setPrice}
-              onStep={(d) => step(setPrice, price, 'price', d, quote ? (side === 'buy' ? quote.ask : quote.bid) : null)} />
+              onStep={(d) => step(setPrice, price, 'price', d, snap.entry)} />
           )}
           <div className="seg small">
             <button className={sizeBy === 'risk' ? 'on' : ''} onClick={() => setSizeBy('risk')}>Size by risk %</button>
@@ -252,13 +229,13 @@ export function OrderTicket() {
             ? <Field label="Risk %" value={riskPct} onChange={setRiskPct} onStep={(d) => setRiskPct(String(Math.max(0.05, Math.round(((Number(riskPct) || 0) + d * 0.25) * 100) / 100)))} />
             : <Field label="Lots" value={lots} onChange={setLots} onStep={(d) => setLots(Math.max(lotStep, Math.round(((Number(lots) || 0) + d * lotStep) / lotStep) * lotStep).toFixed(2))} />}
           <Field label="Stop loss" value={sl} onChange={setSl} placeholder="required" unit={slUnit} units={units} onUnit={setSlUnit}
-            hint={slUnit !== 'price' ? (levelsFresh && levels.sl ? levels.sl.toFixed(digits) : localSl ? `~${localSl.toFixed(digits)}` : undefined) : undefined}
-            onStep={(d) => step(setSl, sl, slUnit, d, entryRef)} />
+            hint={slUnit !== 'price' && levels.sl ? levels.sl.toFixed(digits) : undefined}
+            onStep={(d) => step(setSl, sl, slUnit, d, snap.entry)} />
           <Field label="Take profit" value={tp} onChange={setTp} unit={tpUnit} units={[...units, 'r']} onUnit={setTpUnit}
-            hint={tpUnit !== 'price' ? (levelsFresh && levels.tp ? levels.tp.toFixed(digits) : localTp ? `~${localTp.toFixed(digits)}` : undefined) : undefined}
-            onStep={(d) => step(setTp, tp, tpUnit, d, entryRef)} />
-          <div className="preview">
-            {levelsFresh && levels.err && <div className="bad">✕ {levels.err}</div>}
+            hint={tpUnit !== 'price' && levels.tp ? levels.tp.toFixed(digits) : undefined}
+            onStep={(d) => step(setTp, tp, tpUnit, d, snap.entry)} />
+          <div className="preview" aria-live="off">
+            {levels.err && <div className="bad">✕ {levels.err}</div>}
             {serverFresh && decision ? (
               <>
                 <div>Lot <b>{decision.volume || '—'}</b> · Risk <b>{decision.risk_money}</b> ({decision.risk_pct}%){decision.reward_risk != null && <> · R:R <b>{decision.reward_risk}</b></>}</div>
@@ -271,30 +248,45 @@ export function OrderTicket() {
                 {decision.warnings.map((w) => <div key={w} className="warn">! {w}</div>)}
               </>
             ) : local?.ok ? (
-              <div className="muted" aria-live="off">
+              <div className="muted">
                 <div>Lot <b>~{local.volume}</b> · Risk <b>~{local.riskMoney}</b> ({local.riskPct}%){local.rewardRisk != null && <> · R:R <b>{local.rewardRisk}</b></>}</div>
                 <div>Margin ≈ {local.margin ?? '—'} · pip {local.pipValue} · SL {local.slPips} pips</div>
-                {local.cappedRiskPct && <div className="warn">! sized at the {account?.risk.risk_per_trade_pct}% per-trade ceiling</div>}
-                {quoteAge.stale
-                  ? <div className="warn">! stale price{Number.isFinite(quoteAge.ageMs) ? ` (${Math.round(quoteAge.ageMs / 1000)}s old)` : ''} — estimate only, checking…</div>
-                  : quoteAge.warn
-                    ? <div className="warn">! last price {(quoteAge.ageMs / 1000).toFixed(1)}s old — checking…</div>
-                    : <div>checking…</div>}
+                {local.cappedRiskPct && <div className="warn">! sized at the {ceiling}% per-trade ceiling</div>}
               </div>
-            ) : local && !local.ok && specs ? (
-              <div className="muted">{local.problem}{levelsFresh ? '' : ' · checking…'}</div>
-            ) : <div className="muted">Enter a stop loss to see size and risk</div>}
+            ) : <div className="muted">{levels.err ? '' : local && !local.ok && specs ? local.problem : 'Enter a stop loss to see size and risk'}</div>}
           </div>
-          <button className={`send ${side}`} disabled={!decision?.allowed || busy || forKey !== reqKey || !levelsFresh} onClick={send}>
-            {busy ? 'Sending…' : !levelsFresh ? 'Converting SL / TP…' : `${side === 'buy' ? 'Buy' : 'Sell'} ${decision?.volume || (local?.ok ? `~${local.volume}` : '')} ${symbol}`}
+          <button className={`send ${side}`} disabled={!gate.canSend} onClick={send}>
+            {busy ? 'Sending…' : `${side === 'buy' ? 'Buy' : 'Sell'} ${shownVolume ?? ''} ${symbol}`}
           </button>
+          {!gate.canSend && !busy && gate.reason && sl.trim() !== '' && <div className="muted send-reason">{gate.reason}</div>}
         </>
       )}
     </div>
   );
 }
 
-function Field({ label, value, onChange, onStep, placeholder, unit, units, onUnit, hint }: {
+/** The ONLY part of the panel that moves with ticks: bid/ask text + spread, fixed-width
+ *  tabular figures so digits changing never shifts layout. Own store subscription. */
+const QuoteButtons = memo(function QuoteButtons({ side, onSide, digits: instDigits, pipSize }: {
+  side: Side; onSide: (s: Side) => void; digits: number | null; pipSize: number | null;
+}) {
+  const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
+  const digits = instDigits ?? (quote ? Math.max(2, (String(quote.bid).split('.')[1] || '').length) : 2);
+  const spread = quote ? quote.ask - quote.bid : null;
+  const stale = quote ? quoteStaleness(quote.time_ms, Date.now()).stale : false;
+  return (
+    <div className="quotes">
+      <button className={`q sell ${side === 'sell' ? 'on' : ''}`} onClick={() => onSide('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
+      <span className="spread" title={stale ? 'stale price' : 'spread'}>
+        {spread != null ? `${spread.toFixed(digits)}${pipSize ? ` · ${(spread / pipSize).toFixed(1)} pips` : ''}` : ''}
+        {stale && <span className="warn"> stale</span>}
+      </span>
+      <button className={`q buy ${side === 'buy' ? 'on' : ''}`} onClick={() => onSide('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
+    </div>
+  );
+});
+
+const Field = memo(function Field({ label, value, onChange, onStep, placeholder, unit, units, onUnit, hint }: {
   label: string; value: string; onChange: (v: string) => void; onStep: (d: 1 | -1) => void; placeholder?: string;
   unit?: Unit; units?: Unit[]; onUnit?: (u: Unit) => void; hint?: string;
 }) {
@@ -313,4 +305,4 @@ function Field({ label, value, onChange, onStep, placeholder, unit, units, onUni
       </span>
     </label>
   );
-}
+});

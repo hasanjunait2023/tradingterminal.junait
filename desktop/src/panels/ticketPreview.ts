@@ -2,9 +2,10 @@
 // from the last quote and the instrument specs already fetched, so typing shows numbers on the
 // keystroke instead of blanking for a debounced server round-trip.
 //
-// This is a PREVIEW ONLY. It mirrors the engine's maths (sizing.py, planner.py, risk.py) but it
-// can never enable Send: the server /orders/preview decision for the exact inputs on screen is
-// the authority, and when it arrives it replaces these numbers (see localVsServer). Pure module:
+// This is a PREVIEW. It mirrors the engine's maths (sizing.py, planner.py, risk.py). Since
+// 2026-12-22 (panel blinking fix) a sane local preview may enable Send without waiting for
+// the server preview round-trip — the server risk check on the actual order is the authority
+// and can still refuse; a server refusal for the exact inputs blocks stably. Pure module:
 // no React, no network, no storage, so it is unit-tested on its own.
 
 export interface PreviewSpecs {
