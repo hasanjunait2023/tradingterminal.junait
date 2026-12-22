@@ -175,6 +175,8 @@ ALWAYS_BLOCKED = [
     # a test (it runs a CLI or spends) and the fallback order: PC only
     ("POST", r"^/ai/providers(/.*)?$"), ("PUT", r"^/ai/providers(/.*)?$"), ("DELETE", r"^/ai/providers(/.*)?$"),
     ("PUT", r"^/ai/providers-fallback$"),
+    # Seating Time signals: injecting a result or triggering the n8n workflow is PC only (reads stay allowed)
+    ("POST", r"^/signals/(ingest|run)$"),
 ]
 # The AI's knowledge base and memory: pinned items go into every system prompt and act like instructions, so any
 # write (create, import, edit, pin, delete, restore) is PC only. Confirming a pending AI action from the phone would

@@ -111,6 +111,16 @@ export function OrderTicket() {
     toast('Plan loaded into the order form', 'info');
   }, [draft, symbol]);
 
+  // a GO item from the Seating Time strip prefills the side only; SL/TP and Confirm stay the trader's
+  useEffect(() => {
+    const onPrep = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d?.side === 'buy' || d?.side === 'sell') { setMode('regular'); setSide(d.side); setType('market'); }
+    };
+    window.addEventListener('tt-signal-prep', onPrep);
+    return () => window.removeEventListener('tt-signal-prep', onPrep);
+  }, []);
+
   // money and % of equity need a fixed lot, so they are offered only when sizing by lots
   const units: Unit[] = sizeBy === 'lots' ? ['price', 'pips', 'money', 'equity_pct'] : ['price', 'pips'];
   useEffect(() => { if (!units.includes(slUnit)) setSlUnit('price'); if (![...units, 'r'].includes(tpUnit)) setTpUnit('price'); }, [sizeBy]);

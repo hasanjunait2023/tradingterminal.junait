@@ -557,6 +557,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         for a in s["accounts"]:
             a["has_password"] = secrets.has_secret(a["credential_ref"]) if a["credential_ref"] else None
         s["rithmic"]["has_password"] = secrets.has_secret(s["rithmic"]["password_ref"])
+        s["signals"]["has_token"] = secrets.has_secret(s["signals"]["token_ref"])
         return s
 
     @app.put("/settings/accounts", dependencies=A)
@@ -968,4 +969,6 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     research2.register(app, engine, A, start_engine)
     from . import trade_side_routes  # exposure, prop presets / tracker / ledger, trade copier
     trade_side_routes.register(app, engine, A, settings_file)
+    from . import signals as signals_mod  # Seating Time results from n8n (top-bar strip)
+    signals_mod.register(app, engine, A, settings_file)
     return app

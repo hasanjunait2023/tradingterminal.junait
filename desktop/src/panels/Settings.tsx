@@ -205,6 +205,7 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
         <div className="muted">Base URL and model of each provider (OpenAI, OpenRouter, Ollama, your proxy, Claude CLI) are in settings.json in the data folder.</div>
         <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button></div>
         </section>
+        <section {...secProps('signals')}><SignalsSettings /></section>
         <section {...secProps('telegram')}><TelegramKey /></section>
         <section {...secProps('notifications')}><NotifySettings /></section>
         <section {...secProps('backups')}><BackupSettings /></section>
@@ -381,6 +382,36 @@ function RithmicSettings() {
         <label className="span2">Password (stored in Windows Credential Manager)<input type="password" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
       </div>
       <div className="modal-actions"><button onClick={save}>Save Rithmic</button></div>
+    </>
+  );
+}
+
+/** Seating Time signals: n8n is the brain, the terminal displays + triggers (top-bar strip). */
+function SignalsSettings() {
+  const [cfg, setCfg] = useState<any>(null);
+  const [token, setToken] = useState('');
+  useEffect(() => { api<any>('/settings').then((s) => setCfg(s.signals)).catch(() => {}); }, []);
+  if (!cfg) return null;
+  const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
+  const save = async () => {
+    try {
+      const { has_token, ...body } = cfg;
+      await api('/settings/signals', { method: 'PUT', json: { ...body, poll_seconds: Number(body.poll_seconds) || 5 } });
+      if (token) { await api('/secrets', { json: { ref: 'signals:relay', value: token } }); setToken(''); setCfg({ ...cfg, has_token: true }); }
+      toast('Signals settings saved', 'good');
+    } catch (e: any) { toast(e.message, 'bad'); }
+  };
+  return (
+    <>
+      <h4>Signals — Seating Time (n8n) {cfg.has_token && <span className="badge">token saved</span>}</h4>
+      <div className="muted">The n8n workflow stays the single brain. It posts each result to the relay; the engine polls the relay and shows GO / WAIT / SKIP in the top bar. “hi · Run now” in the strip triggers the workflow through the relay.</div>
+      <div className="form-grid">
+        <label className="span2">Relay base URL (e.g. https://n8n.ecomex.cloud/seating-relay)<input value={cfg.relay_url} autoComplete="off" onChange={(e) => set('relay_url', e.target.value)} /></label>
+        <label className="span2">Run URL override for “hi” (empty = relay base + /hi)<input value={cfg.run_url} autoComplete="off" onChange={(e) => set('run_url', e.target.value)} /></label>
+        <label>Poll every (seconds)<input inputMode="numeric" value={cfg.poll_seconds} onChange={(e) => set('poll_seconds', e.target.value)} /></label>
+        <label>Relay token (Windows Credential Manager)<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+      </div>
+      <div className="modal-actions"><button onClick={save}>Save signals</button></div>
     </>
   );
 }

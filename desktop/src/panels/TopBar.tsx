@@ -7,6 +7,7 @@ import { fmtMoney, guardMeters } from './manageRules';
 import { newsLockChip } from './newsLock';
 import { Icon } from './Icon';
 import { copierChip } from './copierRules';
+import { SignalsStrip } from './SignalsStrip';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -117,6 +118,8 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
         </>
       )}
       <CopierChip />
+      <div className="spacer" />
+      <SignalsStrip />
       <div className="spacer" />
       <nav className="ws-switch">
         {WORKSPACES.map(([w, label]) => (
