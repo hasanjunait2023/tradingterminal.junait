@@ -230,6 +230,8 @@ def test_exposure_route_shows_currency_and_class():
         c.portal.call(eng.start, False)
         r = OrderRequest(client_order_id=new_client_order_id(), account_id="a", symbol="EURUSD", side=Side.BUY,
                          risk_pct=1, sl=1.04400)
+        sim.set_time(now_ms())  # SEC-05: market orders need a tick fresher than 5 s
+        sim.set_price("EURUSD", 1.04500, 1.04506)  # re-stamp the quote at the fresh sim time
         assert c.portal.call(eng.place, r)["ok"]
         ex = c.get("/exposure/a", headers={"X-TT-Token": "e" * 32}).json()
         assert ex["currency"]["EUR"] == pytest.approx(1.0, abs=0.1)
