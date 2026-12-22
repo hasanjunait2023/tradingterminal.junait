@@ -6,7 +6,7 @@
 // a second, typed, session-only switch and are capped at "max lots". Every order still goes through
 // the engine's risk checks (stop loss required, 1% / 5% / 20% guards), so a click can be refused.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { api, newOrderId } from '../lib/api';
+import { contract, newOrderId } from '../lib/api';
 import { notify, toast, useApp } from '../lib/store';
 import {
   freshOneClickState, isRealMoney, mergeRemoteOneClick, oneClickBlocked, parseDecimal, parseOneClickStored,
@@ -82,15 +82,15 @@ export async function oneClickOrder(acc: string, symbol: string, side: 'buy' | '
   if (blocked) { toast(`Not sent: ${blocked}`, 'bad'); return; }
   const entry = side === 'buy' ? ref.ask : ref.bid;
   const level = async (role: 'sl' | 'tp', pips: number) => pips > 0
-    ? (await api<{ price: number }>('/level_price', { json: { account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume: cfg.lots, role } })).price
+    ? (await contract.levelPrice({ account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume: cfg.lots, role })).price
     : null;
   const [sl, tp] = await Promise.all([level('sl', cfg.slPips), level('tp', cfg.tpPips)]);
-  const r = await api('/orders', { json: { client_order_id: newOrderId('1c'), account_id: acc, symbol, side, type: 'market', volume: cfg.lots, sl, tp, t_ui_ms: Date.now(), comment: 'one-click' } });
+  const r = await contract.placeOrder({ client_order_id: newOrderId('1c'), account_id: acc, symbol, side, type: 'market', volume: cfg.lots, sl, tp, t_ui_ms: Date.now(), comment: 'one-click' });
   if (r.ok) {
-    const filledVol = r.filled_volume ?? r.result.filled_volume ?? r.decision.volume;
+    const filledVol = r.filled_volume ?? r.result?.filled_volume ?? r.decision?.volume ?? cfg.lots;
     const msg = r.partial
-      ? `${side.toUpperCase()} PARTIAL fill ${filledVol} of ${r.decision.volume} ${symbol} at ${r.result.fill_price ?? entry}`
-      : `${side.toUpperCase()} ${filledVol} ${symbol} filled at ${r.result.fill_price ?? entry}`;
+      ? `${side.toUpperCase()} PARTIAL fill ${filledVol} of ${r.requested_volume ?? r.decision?.volume} ${symbol} at ${r.result?.fill_price ?? entry}`
+      : `${side.toUpperCase()} ${filledVol} ${symbol} filled at ${r.result?.fill_price ?? entry}`;
     toast(msg, r.partial ? 'bad' : 'good'); notify('fill', msg, r.partial ? 'bad' : 'good');
   } else {
     toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');

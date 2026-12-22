@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../lib/api';
+import { contract } from '../lib/api';
 import { Settings } from './Settings';
 import { AppMenu, Bell } from './AppChrome';
 import { setState, toast, useApp, type AccountView } from '../lib/store';
@@ -66,7 +66,7 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
     const on = !a.kill_switch;
     if (on && !confirm(`Kill switch on ${a.name}: block new orders and close every position?`)) return;
     try {
-      const r = await api(`/accounts/${encodeURIComponent(a.id)}/kill`, { json: { on, close_positions: on } });
+      const r = await contract.killSwitch(a.id, { on, close_positions: on });
       if (on && r && r.ok === false) toast(r.message || `Kill switch ON for ${a.name}, but positions are still open`, 'bad');
       else toast(on ? `Kill switch ON for ${a.name}` : `Kill switch off for ${a.name}`, on ? 'bad' : 'good');
     } catch (e: any) { toast(e.message, 'bad'); }

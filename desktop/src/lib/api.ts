@@ -1,4 +1,20 @@
 // Engine client: REST with the per-start token, plus one WebSocket event stream with reconnect.
+// Core trading routes go through the typed `contract` helpers below, whose types are generated
+// from the engine's pydantic models (contract.generated.ts, scripts/gen_contract_types.py).
+import {
+  CONTRACT_VERSION, type AccountView, type CloseAllBody, type CloseBody, type GroupBody,
+  type GroupOrderResult, type HealthResponse, type InstrumentInfoResponse, type KillBody,
+  type KillResponse, type LevelBody, type LevelPriceResponse, type ModifyBody, type OkResponse,
+  type OrderRequest, type OrderResult, type PlaceOrderResponse, type PositionsResponse,
+  type RiskDecision,
+} from './contract.generated.ts';
+
+export type {
+  AccountView, CloseAllBody, GroupOrderResult, HealthResponse, Instrument, InstrumentInfoResponse,
+  KillResponse, OrderRequest, OrderResult, PendingOrder, PlaceOrderResponse, Position,
+  PositionsResponse, RiskDecision, RiskProfile, Side, Tick,
+} from './contract.generated.ts';
+
 export interface EngineInfo { port: number; token: string; data_dir?: string; error?: string }
 /** Sent by the Electron supervisor when the engine process dies (audit F1). */
 export interface EngineExitInfo {
@@ -45,8 +61,23 @@ export async function connectEngine(): Promise<EngineInfo> {
     const q = new URLSearchParams(location.search);
     info = { port: Number(q.get('port') || 8765), token: q.get('token') || 'dev' };
   }
+  await checkContract();
   openSocket();
   return info;
+}
+
+/** The desktop and engine ship together; a contract_version mismatch means one side is stale
+ *  (e.g. an old exe against a new engine) and order fields may not mean what the UI thinks. */
+async function checkContract(): Promise<void> {
+  try {
+    const h = await contract.health();
+    if (h.contract_version !== undefined && h.contract_version !== CONTRACT_VERSION) {
+      throw new Error(`engine contract v${h.contract_version}, this app expects v${CONTRACT_VERSION} — rebuild/restart so both sides match`);
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('contract v')) throw e;
+    console.warn('contract check skipped:', e); // health unreachable here; the socket/API will surface it
+  }
 }
 
 /** Served by the remote gateway (Tailscale), not by Electron (window.tt) or the dev server (?port=). */
@@ -80,6 +111,34 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   if (!r.ok) throw new Error(r.error);
   return r.data as T;
 }
+
+/** Typed core trading surface (audit A-2). No `any` on these paths: request and response
+ *  shapes come from the generated contract, so a renamed engine field fails typecheck. */
+export const contract = {
+  health: () => api<HealthResponse>('/health'),
+  accounts: () => api<AccountView[]>('/accounts'),
+  positions: (accountId: string) =>
+    api<PositionsResponse>(`/accounts/${encodeURIComponent(accountId)}/positions`),
+  previewOrder: (req: OrderRequest) => api<RiskDecision>('/orders/preview', { json: req }),
+  placeOrder: (req: OrderRequest) => api<PlaceOrderResponse>('/orders', { json: req }),
+  placeGroup: (body: GroupBody) => api<GroupOrderResult[]>('/orders/group', { json: body }),
+  modifyPosition: (accountId: string, ticket: number, body: ModifyBody) =>
+    api<OrderResult>(`/positions/${encodeURIComponent(accountId)}/${ticket}/modify`, { json: body }),
+  closePosition: (accountId: string, ticket: number, body: CloseBody = {}) =>
+    api<OrderResult>(`/positions/${encodeURIComponent(accountId)}/${ticket}/close`, { json: body }),
+  cancelOrder: (accountId: string, ticket: number) =>
+    api<OrderResult>(`/orders/${encodeURIComponent(accountId)}/${ticket}/cancel`, { method: 'POST' }),
+  closeAll: (accountId: string, body: CloseAllBody = {}) =>
+    api<OrderResult[]>(`/accounts/${encodeURIComponent(accountId)}/close_all`, { json: body }),
+  killSwitch: (accountId: string, body: KillBody) =>
+    api<KillResponse>(`/accounts/${encodeURIComponent(accountId)}/kill`, { json: body }),
+  symbols: (accountId: string) => api<string[]>(`/symbols/${encodeURIComponent(accountId)}`),
+  instrument: (accountId: string, symbol: string) =>
+    api<InstrumentInfoResponse>(`/instrument/${encodeURIComponent(accountId)}/${encodeURIComponent(symbol)}`),
+  levelPrice: (body: LevelBody) => api<LevelPriceResponse>('/level_price', { json: body }),
+  watch: (accountId: string, symbol: string, on = true) =>
+    api<OkResponse>('/watch', { json: { account_id: accountId, symbol, on } }),
+};
 
 /** Reads a response body. An error page that is not JSON (a 500 "Internal Server Error", a proxy page)
  *  gives "HTTP <status>: <start of the text>" instead of a JSON parse error. */

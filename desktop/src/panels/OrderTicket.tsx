@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, newOrderId } from '../lib/api';
+import { api, contract, newOrderId, type InstrumentInfoResponse, type OrderRequest, type RiskDecision } from '../lib/api';
 import { notify, setState, toast, useApp } from '../lib/store';
 import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
@@ -11,8 +11,8 @@ type OType = 'market' | 'limit' | 'stop';
 type Unit = 'price' | 'pips' | 'money' | 'equity_pct' | 'r';
 type SizeBy = 'risk' | 'lots';
 
-interface Decision { allowed: boolean; volume: number; entry_price: number | null; risk_money: number; risk_pct: number; reward_risk: number | null; reasons: string[]; warnings: string[] }
-interface Inst { pip_size: number; point: number; instrument: { digits: number; lot_step: number; min_lot: number } }
+type Decision = RiskDecision;
+type Inst = InstrumentInfoResponse;
 
 const UNIT_LABEL: Record<Unit, string> = { price: 'Price', pips: 'Pips', money: 'Money', equity_pct: '% equity', r: 'R' };
 
@@ -58,7 +58,7 @@ export function OrderTicket() {
   useEffect(() => { publishTicketLevels(accountId, symbol, { sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct }); }, [accountId, symbol, sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct]);
   useEffect(() => {
     setInst(null);
-    if (accountId && symbol) api<Inst>(`/instrument/${encodeURIComponent(accountId)}/${encodeURIComponent(symbol)}`).then(setInst).catch(() => {});
+    if (accountId && symbol) contract.instrument(accountId, symbol).then(setInst).catch(() => {});
   }, [accountId, symbol]);
 
   // a plan sent from the Calculator fills the form; the trader still reviews it and presses Buy/Sell
@@ -106,7 +106,7 @@ export function OrderTicket() {
         if (slPrice == null) throw new Error('TP in R needs a stop loss');
         return Number((entry + (side === 'buy' ? 1 : -1) * Math.abs(entry - slPrice) * v).toFixed(digitsRef.current));
       }
-      const r = await api<{ price: number }>('/level_price', { json: { account_id: accountId, symbol, side, entry, kind: unit, value: v, volume: Number(lots) || 0, role } });
+      const r = await contract.levelPrice({ account_id: accountId, symbol, side, entry, kind: unit, value: v, volume: Number(lots) || 0, role });
       return r.price;
     };
     (async () => {
@@ -120,7 +120,7 @@ export function OrderTicket() {
   }, [levelsKey, convEntry == null]);
 
   const req = useMemo(() => {
-    const base: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : (Number(price) || null), sl: levels.sl, tp: levels.tp };
+    const base: Omit<OrderRequest, 'client_order_id'> = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : (Number(price) || null), sl: levels.sl, tp: levels.tp };
     if (sizeBy === 'lots') base.volume = Number(lots) || undefined; else base.risk_pct = Number(riskPct) || undefined;
     return base;
   }, [accountId, symbol, side, type, price, levels, sizeBy, lots, riskPct]);
@@ -135,7 +135,7 @@ export function OrderTicket() {
     const my = ++seq.current;
     const t = setTimeout(async () => {
       try {
-        const d = await api<Decision>('/orders/preview', { json: { ...req, client_order_id: 'preview-00000000' } });
+        const d = await contract.previewOrder({ ...req, client_order_id: 'preview-00000000' });
         if (my !== seq.current) return;
         setDecision(d); setForKey(reqKey);
         if (d.volume > 0 && req.sl && d.entry_price) {
@@ -143,7 +143,7 @@ export function OrderTicket() {
           if (p?.ok && my === seq.current) setExtra({ margin: p.margin, pip_value: p.pip_value, sl_pips: p.sl_pips });
         }
       } catch (e: any) {
-        if (my === seq.current) setDecision({ allowed: false, volume: 0, entry_price: null, risk_money: 0, risk_pct: 0, reward_risk: null, reasons: [e.message], warnings: [] });
+        if (my === seq.current) setDecision({ allowed: false, volume: 0, entry_price: null, risk_money: 0, risk_pct: 0, reward_risk: null, reasons: [e.message], warnings: [], limits: {} });
       }
     }, 250);
     return () => clearTimeout(t);
@@ -163,10 +163,10 @@ export function OrderTicket() {
       // size by risk at the live price, but never above the lot the trader saw (it can only size down)
       const body = sizeBy === 'risk' ? { ...req, max_volume: decision.volume } : req;
       if (setup.trim()) localStorage.setItem(`tt.ticket.setup.${symbol}`, setup.trim());
-      const r = await api('/orders', { json: { ...body, client_order_id: newOrderId(), t_ui_ms: Date.now(),
-        journal_setup: setup.trim(), journal_note: planNote.trim() } });
+      const r = await contract.placeOrder({ ...body, client_order_id: newOrderId(), t_ui_ms: Date.now(),
+        journal_setup: setup.trim(), journal_note: planNote.trim() });
       if (r.ok) {
-        const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} ${r.status} at ${r.result.fill_price ?? req.price}`;
+        const msg = `${side.toUpperCase()} ${r.decision?.volume ?? decision.volume} ${symbol} ${r.status} at ${r.result?.fill_price ?? req.price}`;
         toast(msg, 'good'); notify('fill', msg, 'good');
       } else if (r.status === 'unknown') toast(`Outcome unknown (${r.message}). Check Positions before sending again; new orders stay blocked until it is resolved.`, 'bad');
       else toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');

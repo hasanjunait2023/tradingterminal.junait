@@ -1,7 +1,7 @@
 // Bridges the Vela workspace with the engine: AI chart commands, position lines you can drag to
 // move SL/TP, and screenshots for the AI. Only the active cell's chart is driven.
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
-import { api, onEvent } from './api';
+import { api, contract, onEvent } from './api';
 import { getState, setState, toast, type Position } from './store';
 
 let ws: VelaWorkspace | null = null;
@@ -116,7 +116,7 @@ async function onDrawingEdited(e: any) {
     const sl = price;
     const tp = price;
     try {
-      const r = await api(`/positions/${encodeURIComponent(activeAccount)}/${p.ticket}/modify`, { json: line.kind === 'sl' ? { sl } : { tp } });
+      const r = await contract.modifyPosition(activeAccount, p.ticket, line.kind === 'sl' ? { sl } : { tp });
       if (r.ok === false) throw new Error(r.message || 'refused');
       toast(`${line.kind.toUpperCase()} moved to ${price.toFixed(5).replace(/0+$/, '')}`, 'good');
     } catch (err: any) {

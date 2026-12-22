@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, watch } from '../lib/api';
+import { api, contract, watch } from '../lib/api';
 import { useApp } from '../lib/store';
 import { setChartSymbol } from '../lib/chartBridge';
 
@@ -14,7 +14,7 @@ export function Watchlist() {
   const [add, setAdd] = useState('');
   const [stats, setStats] = useState<Record<string, any>>({});
 
-  useEffect(() => { if (acc) api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setAll).catch(() => {}); }, [acc]);
+  useEffect(() => { if (acc) contract.symbols(acc).then(setAll).catch(() => {}); }, [acc]);
   useEffect(() => {
     if (!acc) return;
     list.forEach((s) => watch(acc, s, true));
