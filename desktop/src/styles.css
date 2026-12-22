@@ -111,6 +111,11 @@ tr.clickable { cursor:pointer; } tr.clickable:hover, tr.active { background:var(
 .toasts { position:fixed; right:12px; bottom:36px; display:flex; flex-direction:column; gap:8px; z-index:50; pointer-events:none; } /* text only: never block a click on what is under it */
 .toast { background:var(--raised); border:1px solid var(--line); border-left:3px solid var(--line-strong); padding:8px 12px; border-radius:var(--r-lg); max-width:420px; box-shadow:var(--shadow-pop); }
 .toast.good { border-left-color:var(--good); } .toast.bad { border-left-color:var(--bad); }
+.toast.critical { pointer-events:auto; display:flex; gap:8px; align-items:flex-start; border-color:color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.toast-x { flex:0 0 auto; margin-left:auto; }
+.chip.quote-age { margin-left:6px; font-variant-numeric:tabular-nums; }
+.q.stale b { color:var(--muted); opacity:.55; }
+tr.stale-row td:nth-child(2), tr.stale-row td:nth-child(3) { color:var(--muted); opacity:.6; }
 .vela-mark { position:fixed; left:8px; bottom:4px; font-size:10px; color:var(--muted); opacity:.7; text-decoration:none; z-index:40; }
 .modal, .cmdk { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-start; justify-content:center; padding-top:12vh; z-index:60; }
 .modal-card, .cmdk-card { background:var(--panel); border:1px solid var(--line); border-radius:var(--r-xl); padding:16px; width:min(520px, 94vw); display:flex; flex-direction:column; gap:8px; box-shadow:var(--shadow-pop); }

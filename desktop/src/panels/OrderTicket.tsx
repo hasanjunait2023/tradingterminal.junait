@@ -7,6 +7,8 @@ import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, quoteStaleness, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 import { TicketExtras } from './TicketExtras';
+import { QuoteAgeChip, useNow } from './QuoteAgeChip';
+import { pricesStale, quoteFreshness } from './quoteAge';
 import { DEFAULT_DEVIATION_POINTS, validateTicketExtras, type OrderPreset, type TicketExpiry } from './ticketRules';
 
 type Side = 'buy' | 'sell';
@@ -220,6 +222,7 @@ export function OrderTicket() {
       <div className="ticket-head">
         <span className="sym">{symbol}</span>
         <span className="acct" style={{ color: acctColor }}>{acctName ?? 'no account'} · {acctKind}</span>
+        <TicketQuoteAge />
       </div>
       <div className="seg small">
         <button className={mode === 'regular' ? 'on' : ''} onClick={() => setMode('regular')}>Regular form</button>
@@ -310,19 +313,28 @@ const QuoteButtons = memo(function QuoteButtons({ side, onSide, digits: instDigi
   side: Side; onSide: (s: Side) => void; digits: number | null; pipSize: number | null;
 }) {
   const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
+  const now = useNow();
   const digits = instDigits ?? (quote ? Math.max(2, (String(quote.bid).split('.')[1] || '').length) : 2);
   const spread = quote ? quote.ask - quote.bid : null;
-  const stale = quote ? quoteStaleness(quote.time_ms, Date.now()).stale : false;
+  const stale = pricesStale(quoteFreshness(quote?.time_ms, now));
   return (
     <div className="quotes">
-      <button className={`q sell ${side === 'sell' ? 'on' : ''}`} onClick={() => onSide('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
+      <button className={`q sell ${side === 'sell' ? 'on' : ''}${stale ? ' stale' : ''}`} onClick={() => onSide('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
       <span className="spread" title={stale ? 'stale price' : 'spread'}>
         {spread != null ? `${spread.toFixed(digits)}${pipSize ? ` · ${(spread / pipSize).toFixed(1)} pips` : ''}` : ''}
         {stale && <span className="warn"> stale</span>}
       </span>
-      <button className={`q buy ${side === 'buy' ? 'on' : ''}`} onClick={() => onSide('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
+      <button className={`q buy ${side === 'buy' ? 'on' : ''}${stale ? ' stale' : ''}`} onClick={() => onSide('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
     </div>
   );
+});
+
+/** Quote-age chip with its own subscription: the ticket body never re-renders per tick
+ *  or per timer (blinking fix); only this chip and QuoteButtons move. */
+const TicketQuoteAge = memo(function TicketQuoteAge() {
+  const timeMs = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]?.time_ms);
+  const symbol = useApp((s) => s.activeSymbol);
+  return <QuoteAgeChip timeMs={timeMs} symbol={symbol} />;
 });
 
 const Field = memo(function Field({ label, value, onChange, onStep, placeholder, unit, units, onUnit, hint }: {

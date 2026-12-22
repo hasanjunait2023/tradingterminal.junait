@@ -31,3 +31,18 @@ export function copierConfirmText(saved: CopierConfigLike, next: CopierConfigLik
   const money = real.length ? `\n\nREAL MONEY: ${real.map(label).join(', ')} will get orders without a click from you.` : '';
   return `${head} Each copy is checked by the follower's own risk rules.${money}`;
 }
+
+export type CopierStatusLike = { enabled?: boolean; last_error?: string | null; active_links?: number } | null | undefined;
+
+/** Top-bar copier chip (UX-20): null while off and healthy, so "is copying on?" is answered at a
+ * glance in every workspace; red when the last pass errored. */
+export function copierChip(status: CopierStatusLike, config: CopierConfigLike | null | undefined,
+  accounts: CopierAccountLike[]): { text: string; tone: 'good' | 'bad'; title: string } | null {
+  const err = status?.last_error || '';
+  if (!status?.enabled && !err) return null;
+  const master = accounts.find((a) => a.id === config?.master)?.name || config?.master || '?';
+  const followers = (config?.followers || []).filter((f) => !f.paused).length;
+  const links = status?.active_links ?? 0;
+  if (err) return { text: 'Copier error', tone: 'bad', title: `Trade copier ${status?.enabled ? 'on' : 'off'}: ${master} → ${followers} follower(s), ${links} active copies. Last error: ${err}` };
+  return { text: `Copier ${master} → ${followers}`, tone: 'good', title: `Trade copier on: ${master} copied to ${followers} follower(s), ${links} active copies. Open the Copier panel for detail.` };
+}

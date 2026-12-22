@@ -22,7 +22,7 @@ import { MultiVenuePanel } from './orderflow/MultiVenue';
 import { PropTracker } from './panels/PropTracker';
 import { Copier } from './panels/Copier';
 import { DataManager } from './panels/DataManager';
-import { answerRemote, useApp } from './lib/store';
+import { dismissToast, answerRemote, useApp } from './lib/store';
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
   chart: () => <ChartPanel />,
@@ -165,7 +165,11 @@ export function App() {
           <button className="danger" onClick={() => answerRemote(d.id, false)}>Refuse</button>
         </div>
       ))}
-      <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}</div>
+      <div className="toasts">{toasts.map((t) => (
+        <div key={t.id} className={`toast ${t.tone}${t.critical ? ' critical' : ''}`} role={t.critical ? 'alert' : undefined}>
+          <span>{t.text}</span>
+          {t.critical && <button className="x toast-x" aria-label="Dismiss" title="Dismiss" onClick={() => dismissToast(t.id)}>×</button>}
+        </div>))}</div>
       {narrow && <a className="vela-mark" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>}
     </div>
   );

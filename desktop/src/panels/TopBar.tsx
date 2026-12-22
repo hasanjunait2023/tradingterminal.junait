@@ -1,11 +1,12 @@
-import { useState } from 'react';
-import { contract } from '../lib/api';
+import { useEffect, useState } from 'react';
+import { api, contract, onEvent } from '../lib/api';
 import { Settings } from './Settings';
 import { AppMenu, Bell } from './AppChrome';
 import { setState, toast, useApp, type AccountView } from '../lib/store';
 import { fmtMoney, guardMeters } from './manageRules';
 import { newsLockChip } from './newsLock';
 import { Icon } from './Icon';
+import { copierChip } from './copierRules';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -52,6 +53,25 @@ function GuardBar({ a }: { a: AccountView }) {
   );
 }
 
+/** Copier state at a glance in every workspace (UX-20): chip only while copying or errored. */
+function CopierChip() {
+  const accounts = useApp((s) => s.accounts);
+  const [raw, setRaw] = useState<any>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => api('/copier').then((d) => { if (alive) setRaw(d); }).catch(() => {});
+    load();
+    const id = setInterval(load, 10_000);
+    const off = onEvent((e) => { if (e.type === 'copier') load(); });
+    return () => { alive = false; clearInterval(id); off(); };
+  }, []);
+  // label derived at render from the latest accounts, so a late-loading account list
+  // never leaves the chip stuck on a raw id (poll itself stays 10s, no tick churn)
+  const chip = raw ? copierChip(raw.status, raw.config, Object.values(accounts)) : null;
+  if (!chip) return null;
+  return <span className={`chip ${chip.tone}`} role="status" title={chip.title}>{chip.text}</span>;
+}
+
 const WORKSPACES: [string, string][] = [['chart', 'Chart'], ['market', 'Market'], ['quant', 'Quant'], ['flow', 'Order flow'], ['tech', 'Technicals']];
 
 export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: string; onWorkspace: (w: string) => void; onShortcuts: () => void }) {
@@ -90,6 +110,7 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
           {(a.locked || a.kill_switch) && <div className="locked" role="status" title={a.kill_switch ? 'Kill switch is on: new orders are blocked' : `Locked: ${a.lock_reason}. New orders are blocked until it clears.`}><Icon name="stop" />{a.kill_switch ? 'Kill switch' : a.lock_reason}</div>}
         </>
       )}
+      <CopierChip />
       <div className="spacer" />
       <nav className="ws-switch">
         {WORKSPACES.map(([w, label]) => (
