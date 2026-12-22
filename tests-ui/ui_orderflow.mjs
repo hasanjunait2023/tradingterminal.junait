@@ -1,12 +1,13 @@
 // Order flow workspace with the simulator source: heatmap + bubbles, then footprint mode.
 import { chromium } from 'playwright';
+const TT_PORT = process.env.TT_PORT || process.env.PORT || '8765'; // engine port (8765 = his dev engine)
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1700, height: 1000 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('Failed to load resource')) errors.push('console: ' + m.text()); });
-await page.addInitScript(() => { if (!sessionStorage.getItem('init')) { localStorage.clear(); localStorage.setItem('tt.of.src', 'sim'); localStorage.setItem('tt.of.sym', 'SIMBTC'); localStorage.setItem('tt.of.tf', '15000'); sessionStorage.setItem('init', '1'); } });
-await page.goto('http://localhost:5173/?port=8765&token=dev&workspace=flow', { waitUntil: 'domcontentloaded' });
+await page.addInitScript(() => { if (!sessionStorage.getItem('init')) { (localStorage.clear(), localStorage.setItem('tt.startupSeen', '9999999999999')); localStorage.setItem('tt.of.src', 'sim'); localStorage.setItem('tt.of.sym', 'SIMBTC'); localStorage.setItem('tt.of.tf', '15000'); sessionStorage.setItem('init', '1'); } });
+await page.goto(`http://localhost:5173/?port=${TT_PORT}&token=dev&workspace=flow`, { waitUntil: 'domcontentloaded' });
 await page.waitForSelector('.of-canvas canvas', { timeout: 20000 });
 await page.waitForTimeout(9000);
 // frame time: how long a redraw takes while streaming

@@ -2,6 +2,9 @@ fastapi>=0.115
 uvicorn[standard]>=0.30
 pydantic>=2.8
 httpx>=0.27
+cryptography>=42  # Ed25519 request signing (Exness Trader API)
+websockets>=13  # Exness Trader API streams (also comes with uvicorn[standard])
 keyring>=25
 numpy>=1.26
+sqlite-vec>=0.1.6  # optional vector index for knowledge embeddings (Apache-2.0/MIT); the app scans without it
 MetaTrader5>=5.0.45 ; sys_platform == "win32"

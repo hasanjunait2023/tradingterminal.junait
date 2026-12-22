@@ -1,5 +1,6 @@
 // Headless UI smoke test: loads the app against the dev engine, checks chart, ticket, order flow, timings.
 import { chromium } from 'playwright';
+const TT_PORT = process.env.TT_PORT || process.env.PORT || '8765'; // engine port (8765 = his dev engine)
 const exe = process.env.CHROME_PATH; // optional: a local Chrome; empty = Playwright's own
 const browser = await chromium.launch({ executablePath: exe, args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1600, height: 950 } });
@@ -7,7 +8,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 const t0 = Date.now();
-await page.goto('http://localhost:5173/?port=8765&token=dev', { waitUntil: 'domcontentloaded' });
+await page.goto(`http://localhost:5173/?port=${TT_PORT}&token=dev`, { waitUntil: 'domcontentloaded' });
 await page.waitForSelector('.topbar', { timeout: 20000 });
 await page.waitForSelector('canvas', { timeout: 30000 });
 const tChart = Date.now() - t0;
@@ -15,7 +16,7 @@ await page.waitForTimeout(3000);
 await page.screenshot({ path: process.argv[2] || '/tmp/ui1.png' });
 // ticket: enter SL below bid and check the preview sizes the order
 const bid = await page.$eval('.q.sell b', (el) => Number(el.textContent));
-await page.fill('.ticket label:nth-of-type(1) input', String((bid - 5).toFixed(2)));
+await page.fill('.ticket label.field:has-text("Stop loss") input', String((bid - 5).toFixed(2)));
 await page.waitForTimeout(900);
 const preview = await page.$eval('.preview', (el) => el.textContent);
 const disabled = await page.$eval('button.send', (b) => b.disabled);

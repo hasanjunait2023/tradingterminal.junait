@@ -8,6 +8,8 @@ A heavy backtest or an AI call in the engine can never delay another account's o
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import functools
 import multiprocessing as mp
 import threading
 import time
@@ -36,6 +38,18 @@ def build_adapter(spec: dict[str, Any]) -> BrokerAdapter:
             except Exception:  # pragma: no cover - backend specific
                 password = None
         return MT5Broker(password=password, **opts)
+    if kind == "exness_api":
+        from .. import secrets
+        from ..config import data_dir
+        from .exness_api import ExnessApiBroker, parse_credentials
+        opts = dict(spec.get("options", {}))
+        ref = opts.pop("credential_ref", "")
+        if ref != f"exness_api:{opts.get('terminal_account_id', '')}":
+            raise BrokerError("Exness API credentials must be stored under exness_api:<account id>")
+        opts.pop("terminal_account_id", None)
+        api_key, private_key = parse_credentials(secrets.get_secret(ref))  # OS credential store only
+        tags = data_dir() / f"exness_api_tags_{opts['account_id']}.json"
+        return ExnessApiBroker(api_key=api_key, private_key=private_key, tag_store_path=tags, **opts)
     raise BrokerError(f"platform {kind} is not supported yet")
 
 
@@ -82,6 +96,7 @@ class ProcessWorker:
         self._proc: Optional[Any] = None
         self._conn: Optional[Any] = None
         self._lock = threading.Lock()
+        self._exec = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="tt-broker")
         self._seq = 0
         self.healthy = False
         self.last_error = ""
@@ -149,7 +164,10 @@ class ProcessWorker:
             return payload
 
     async def acall(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        return await asyncio.to_thread(self.call, method, *args, **kwargs)
+        # each terminal has its own thread: its calls are serial anyway (one pipe), and a busy
+        # default thread pool (backtests, other accounts) can never delay this account's orders
+        return await asyncio.get_running_loop().run_in_executor(
+            self._exec, functools.partial(self.call, method, *args, **kwargs))
 
 
 class InProcessWorker:

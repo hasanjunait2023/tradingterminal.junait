@@ -7,37 +7,100 @@ place an order, even from this PC.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextlib
+import functools
+import math
 import json
+import logging
 import re
 import secrets as pysecrets
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import conditions as cnd, crypto, journal, secrets
-from .alerts import AlertRule
+from . import conditions as cnd, crypto, journal, planner, secrets
+from .alerts import AlertRule, NotifySettings
 from .backtest import StrategySpec
+from . import montecarlo, optimize as opt_mod, statement
 from .ai.agent import Agent, BudgetExceeded
 from .ai.providers import ProviderError
 from .config import RemoteConfig, RithmicConfig, Settings, save_settings
 from . import remote as rmt
 from .db import now_ms
-from .engine import Engine
-from .models import AccountConfig, OrderRequest, OrderSource, RiskProfile
+from .brokers.base import BrokerError
+from .engine import Engine, UnknownAccount
+from .trade_manager import ManageRules, OcoBody
+from .models import AccountConfig, OrderRequest, OrderSource, RiskProfile, Side
+
+
+def jsonable_errors(exc: RequestValidationError) -> list[dict[str, Any]]:
+    out = []
+    for e in exc.errors():
+        e = dict(e)
+        e.pop("ctx", None)  # may hold exception objects
+        if "input" in e and not isinstance(e["input"], (str, int, float, bool, type(None), list, dict)):
+            e["input"] = str(e["input"])
+        out.append(e)
+    return out
+
+
+def finite_json(x: Any) -> Any:
+    """NaN and infinity are not JSON: send them as null so one odd number never turns a
+    response (positions, journal, a 422 echoing the bad input) into a 500."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: finite_json(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [finite_json(v) for v in x]
+    return x
+
+
+class SafeJSONResponse(JSONResponse):
+    def render(self, content: Any) -> bytes:
+        return json.dumps(finite_json(content), ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+                          default=str).encode("utf-8")
+
+
+# Heavy research jobs (optimize, Monte Carlo, statement import) run one at a time in their own
+# worker threads, so they can never starve order sending; a second one gets 429 while one runs.
+HEAVY_JOBS: Optional[asyncio.Semaphore] = None
+_HEAVY_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="tt-heavy")
+
+
+@contextlib.asynccontextmanager
+async def heavy_slot() -> Any:
+    global HEAVY_JOBS
+    if HEAVY_JOBS is None:
+        HEAVY_JOBS = asyncio.Semaphore(1)
+    sem = HEAVY_JOBS
+    if sem.locked():
+        raise HTTPException(429, "another optimization, Monte Carlo or import is still running; try again when it ends")
+    async with sem:
+        yield
+
+
+async def heavy(fn: Any, *args: Any) -> Any:
+    async with heavy_slot():
+        return await asyncio.get_running_loop().run_in_executor(_HEAVY_POOL, functools.partial(fn, *args))
 
 
 class ModifyBody(BaseModel):
-    sl: Optional[float] = None
-    tp: Optional[float] = None
+    model_config = ConfigDict(allow_inf_nan=False)
+    sl: Optional[float] = Field(None, gt=0)  # a price: never 0 or negative (0 would read as "no level")
+    tp: Optional[float] = Field(None, gt=0)
 
 
 class CloseBody(BaseModel):
-    volume: Optional[float] = None
+    model_config = ConfigDict(allow_inf_nan=False)
+    volume: Optional[float] = Field(None, gt=0)
 
 
 class KillBody(BaseModel):
@@ -62,6 +125,7 @@ class SecretBody(BaseModel):
 
 
 class BacktestBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     account_id: str
     symbol: str
     timeframe: str = "15"
@@ -70,15 +134,64 @@ class BacktestBody(BaseModel):
     strategy: StrategySpec
 
 
+class ImportBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    label: str = Field(min_length=1, max_length=60)  # becomes the journal source "import:<label>"
+    content_b64: str = Field(max_length=21_000_000)
+    server_utc_offset_h: float = Field(0.0, ge=-12, le=14)
+
+
+class Playbook(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    rules: list[str] = Field(default_factory=list, max_length=20)
+    notes: str = Field("", max_length=2000)
+
+
+class OptimizeBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    account_id: str
+    symbol: str
+    timeframe: str = "15"
+    from_ms: int
+    to_ms: int
+    strategy: dict[str, Any]  # the base strategy; each variant is validated as a StrategySpec
+    optimize: opt_mod.OptimizeSpec
+
+
 class OrderFlowBody(BaseModel):
-    source: str = Field("binance-futures", pattern=r"^(binance-futures|binance-spot|rithmic|sim)$")
-    symbol: str = Field(..., pattern=r"^[A-Za-z0-9/_.-]{1,24}$")
+    source: str = Field("binance-futures", pattern=r"^(binance-futures|binance-spot|bybit-linear|bybit-spot|okx-swap|okx-spot|rithmic|replay|sim)$")
+    symbol: str = Field(..., pattern=r"^[A-Za-z0-9/_.-]{1,64}$")
     bar_ms: int = Field(60_000, ge=1000, le=86_400_000)
     step: Optional[float] = Field(None, gt=0)
     backfill_min: int = Field(30, ge=0, le=240)
 
 
+class CloseAllBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    which: Literal["all", "profitable", "losing", "buys", "sells", "symbol", "pendings"] = "all"
+    symbol: Optional[str] = None
+
+
+class PlanBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra="allow")
+    account_id: str
+    symbol: str
+
+
+class LevelBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    account_id: str
+    symbol: str
+    side: Side
+    entry: float = Field(gt=0)
+    kind: Literal["price", "pips", "money", "equity_pct"]
+    value: float = Field(gt=0)
+    volume: float = Field(0.0, ge=0)
+    role: Literal["sl", "tp"]
+
+
 class ScreenBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     account_id: str
     symbols: list[str]
     timeframe: str = "60"
@@ -98,6 +211,37 @@ class ChatBody(BaseModel):
 ALLOWED_ORIGINS = ["app://local", "null", "file://", "http://localhost:5173", "http://127.0.0.1:5173"]
 
 
+class CatchAllErrors:
+    """Pure ASGI: an exception no route handled is written to engine.log (uvicorn alone prints it to
+    stderr, which the app keeps only 4 kB of) and answered as JSON 500 from inside the CORS layer, so the
+    app sees "internal error" instead of a blocked response ("Failed to fetch"). The exception text is
+    not sent (it may hold a URL with a key); engine.log has it, redacted."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def send2(msg: Any) -> None:
+            nonlocal started
+            if msg.get("type") == "http.response.start":
+                started = True
+            await send(msg)
+
+        try:
+            await self.app(scope, receive, send2)
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("tt_engine.server").exception("unhandled error in %s %s", scope.get("method"), scope.get("path"))
+            if started:
+                raise
+            resp = SafeJSONResponse(status_code=500, content={"detail": f"internal error ({type(e).__name__}); see engine.log"})
+            await resp(scope, receive, send)
+
+
 def create_app(engine: Engine, token: str, settings_file: Any = None, start_engine: bool = True) -> FastAPI:
     ui_waiters: dict[str, asyncio.Future] = {}
     agents: dict[str, Agent] = {}
@@ -110,7 +254,25 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         if start_engine:
             await engine.stop()
 
-    app = FastAPI(title="Trading Terminal engine", lifespan=lifespan)
+    global HEAVY_JOBS
+    HEAVY_JOBS = asyncio.Semaphore(1)
+    app = FastAPI(title="Trading Terminal engine", lifespan=lifespan, default_response_class=SafeJSONResponse)
+
+    @app.exception_handler(RequestValidationError)
+    async def _bad_request(_request: Any, exc: RequestValidationError) -> SafeJSONResponse:
+        return SafeJSONResponse(status_code=422, content={"detail": finite_json(jsonable_errors(exc))})
+
+    # an unknown account or a broker refusal (unknown symbol, unsupported timeframe, terminal down) is an
+    # answer with its reason, not a bare 500 the app can only show as "HTTP 500"
+    @app.exception_handler(UnknownAccount)
+    async def _unknown_account(_request: Any, exc: UnknownAccount) -> SafeJSONResponse:
+        return SafeJSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(BrokerError)
+    async def _broker_error(_request: Any, exc: BrokerError) -> SafeJSONResponse:
+        return SafeJSONResponse(status_code=502, content={"detail": f"broker: {str(exc)[:300]}"})
+
+    app.add_middleware(CatchAllErrors)  # inside CORS, so even a 500 reaches the app with its reason
     app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS,
                        allow_methods=["*"], allow_headers=["*"])
 
@@ -180,8 +342,11 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         return await engine.cancel(account_id, ticket)
 
     @app.post("/accounts/{account_id}/close_all", dependencies=A)
-    async def close_all(account_id: str):
-        return await engine.close_all(account_id)
+    async def close_all(account_id: str, body: CloseAllBody = Body(default=CloseAllBody())):
+        try:
+            return await engine.close_all(account_id, which=body.which, symbol=body.symbol)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.post("/accounts/{account_id}/kill", dependencies=A)
     async def kill(account_id: str, body: KillBody):
@@ -209,7 +374,42 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     @app.put("/journal/{account_id}/{position_id}", dependencies=A)
     async def journal_entry(account_id: str, position_id: int, fields: dict[str, Any]):
+        # the screenshot list belongs to /journal/media (journal_media.py): set here, it could point a trade at
+        # another trade's files (then deleted through it) or wipe a picture taken while the editor was open
+        fields = {k: v for k, v in fields.items() if k != "screenshots"}
         journal.upsert_entry(engine.store, account_id, position_id, fields)
+        return {"ok": True}
+
+    @app.get("/journal/sources", dependencies=A)
+    async def journal_sources():
+        rows = engine.store.query("SELECT account_id, COUNT(*) AS n FROM trades GROUP BY account_id ORDER BY account_id")
+        return [{"id": r["account_id"], "trades": r["n"], "imported": r["account_id"].startswith("import:")} for r in rows]
+
+    @app.get("/journal/calendar", dependencies=A)
+    async def journal_calendar(from_ms: int, to_ms: int, account_id: Optional[str] = None, tz_min: int = 0):
+        trades = journal.closed_between(engine.store, account_id, from_ms, to_ms)
+        return journal.calendar(trades, max(-840, min(840, tz_min)))
+
+    @app.get("/journal/breakdown", dependencies=A)
+    async def journal_breakdown(from_ms: int, to_ms: int, account_id: Optional[str] = None, tz_min: int = 0):
+        trades = journal.closed_between(engine.store, account_id, from_ms, to_ms)
+        return journal.breakdown(trades, max(-840, min(840, tz_min)))
+
+    @app.post("/journal/import", dependencies=A)
+    async def journal_import(body: ImportBody):
+        try:
+            return await heavy(statement.import_report, engine.store, statement.source_id(body.label),
+                                           body.content_b64, body.server_utc_offset_h)
+        except (ValueError, UnicodeError, OverflowError) as e:
+            raise HTTPException(400, str(e)[:300]) from e
+
+    @app.get("/journal/playbooks", dependencies=A)
+    async def get_playbooks():
+        return engine.store.kv_get("journal.playbooks", [])
+
+    @app.put("/journal/playbooks", dependencies=A)
+    async def put_playbooks(books: Annotated[list[Playbook], Field(max_length=50)]):
+        engine.store.kv_set("journal.playbooks", [b.model_dump() for b in books])
         return {"ok": True}
 
     @app.post("/journal/sync", dependencies=A)
@@ -251,22 +451,31 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     # ----- AI chat (NDJSON stream) ----------------------------------------------------------
     @app.post("/ai/chat", dependencies=A)
-    async def ai_chat(body: ChatBody):
+    async def ai_chat(body: ChatBody, x_tt_remote: str = Header(default="")):
+        # the remote gateway sets X-TT-Remote: 1 on every call it forwards (remote.py): from the phone, alerts, notes and
+        # memories the AI asks for only ever become cards, confirmed later on the PC
+        remote = x_tt_remote == "1"
         cfg = engine.settings.ai
         agent = agents.get(body.session_id or "")
         if agent is None:
-            pid = body.provider_id or cfg.default_provider
-            pcfg = next((p for p in cfg.providers if p.id == pid), None)
+            note = ""
+            if body.provider_id:  # the provider he picked in the chat; none: the chat route (ai/model_routes.py)
+                pcfg = next((p for p in cfg.providers if p.id == body.provider_id), None)
+            else:
+                from .ai.model_routes import resolve_chat
+                r = resolve_chat(engine.store, cfg)
+                pcfg, note = r.cfg, r.note
             if pcfg is None:
-                raise HTTPException(400, f"no AI provider {pid}")
-            agent = Agent(engine, cfg, pcfg, ui_call=ui_call, account_id=body.account_id or "", chart=body.chart)
+                raise HTTPException(400, f"no AI provider {body.provider_id or note or '(chat route)'}")
+            agent = Agent(engine, cfg, pcfg, ui_call=ui_call, account_id=body.account_id or "", chart=body.chart,
+                          route_note=note)
             agents[agent.session_id] = agent
         else:
             agent.tools.chart.update(body.chart)
 
         async def stream():
             try:
-                async for ev in agent.ask(body.text, body.image_b64):
+                async for ev in agent.ask(body.text, body.image_b64, remote=remote):
                     yield json.dumps({**ev, "session_id": agent.session_id}, default=str) + "\n"
             except (ProviderError, BudgetExceeded) as e:
                 yield json.dumps({"type": "error", "message": str(e), "session_id": agent.session_id}) + "\n"
@@ -293,8 +502,9 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     @app.put("/settings/accounts", dependencies=A)
     async def put_account(acc: AccountConfig):
-        if acc.credential_ref and acc.credential_ref != f"mt5:{acc.id}":
-            raise HTTPException(400, f"credential_ref must be mt5:{acc.id}")
+        want_ref = f"exness_api:{acc.id}" if acc.platform == "exness_api" else f"mt5:{acc.id}"
+        if acc.credential_ref and acc.credential_ref != want_ref:
+            raise HTTPException(400, f"credential_ref must be {want_ref}")
         ceiling: RiskProfile = engine.settings.risk_ceiling
         if not acc.risk.is_not_looser_than(ceiling):
             raise HTTPException(400, "risk settings above the ceiling in settings.json can only be changed in that file")
@@ -303,6 +513,24 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
         return {"ok": True, "note": "restart the engine to connect a new or changed account"}
+
+    @app.put("/settings/accounts/{account_id}/risk", dependencies=A)
+    async def put_account_risk(account_id: str, prof: RiskProfile):
+        """Change one account's risk rules live (no restart). Only tighter than the ceiling."""
+        if not prof.is_not_looser_than(engine.settings.risk_ceiling):
+            raise HTTPException(400, "risk settings above the ceiling in settings.json can only be changed in that file")
+        try:
+            rt = engine.rt(account_id)
+        except KeyError:
+            raise HTTPException(404, "no such account")
+        rt.cfg = rt.cfg.model_copy(update={"risk": prof})
+        # change only the risk of the saved entry, so an edit saved for the next restart is kept
+        engine.settings.accounts = [a.model_copy(update={"risk": prof}) if a.id == account_id else a
+                                    for a in engine.settings.accounts]
+        if settings_file is not None:
+            save_settings(engine.settings, settings_file)
+        engine._emit_account(rt)
+        return {"ok": True, "risk": prof.model_dump()}
 
     @app.put("/settings/rithmic", dependencies=A)
     async def put_rithmic(cfg: RithmicConfig):
@@ -395,6 +623,74 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     async def alert_log(limit: int = 100):
         return engine.alerts.log(min(limit, 500))
 
+    # ----- account notifications and trade management ----------------------------------------------------
+    def _known(account_id: str) -> None:
+        if account_id not in engine.accounts:
+            raise HTTPException(404, f"no account {account_id}")
+
+    @app.get("/settings/notify", dependencies=A)
+    async def get_notify():
+        return engine.notifier.settings().model_dump()
+
+    @app.put("/settings/notify", dependencies=A)
+    async def put_notify(body: NotifySettings):
+        return engine.notifier.save_settings(body).model_dump()
+
+    @app.get("/manage", dependencies=A)
+    async def manage_all():
+        return {"positions": engine.manager.list_active(), "oco": engine.manager.list_oco()}
+
+    @app.get("/positions/{account_id}/{ticket}/manage", dependencies=A)
+    async def manage_get(account_id: str, ticket: int):
+        _known(account_id)
+        return engine.manager.get(account_id, ticket) or {"account_id": account_id, "ticket": ticket, "active": False,
+                                                          "rules": None}
+
+    @app.put("/positions/{account_id}/{ticket}/manage", dependencies=A)
+    async def manage_put(account_id: str, ticket: int, rules: ManageRules):
+        _known(account_id)
+        try:
+            return await engine.manager.set_rules(account_id, ticket, rules)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/positions/{account_id}/{ticket}/manage", dependencies=A)
+    async def manage_delete(account_id: str, ticket: int):
+        _known(account_id)
+        return {"ok": await engine.manager.remove(account_id, ticket)}
+
+    @app.get("/manage/defaults/{account_id}", dependencies=A)
+    async def manage_defaults_get(account_id: str):
+        _known(account_id)
+        return engine.manager.get_defaults(account_id)
+
+    @app.put("/manage/defaults/{account_id}", dependencies=A)
+    async def manage_defaults_put(account_id: str, rules: ManageRules):
+        _known(account_id)
+        return engine.manager.set_defaults(account_id, rules)
+
+    @app.delete("/manage/defaults/{account_id}", dependencies=A)
+    async def manage_defaults_delete(account_id: str):
+        _known(account_id)
+        engine.manager.set_defaults(account_id, None)
+        return {"ok": True}
+
+    @app.post("/orders/oco", dependencies=A)
+    async def oco_add(body: OcoBody):
+        _known(body.account)
+        try:
+            return await engine.manager.add_oco(body.account, body.ticket_a, body.ticket_b)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/orders/oco", dependencies=A)
+    async def oco_list(all: bool = False):
+        return engine.manager.list_oco(active_only=not all)
+
+    @app.delete("/orders/oco/{oco_id}", dependencies=A)
+    async def oco_delete(oco_id: str):
+        return {"ok": engine.manager.remove_oco(oco_id)}
+
     # ----- research ----------------------------------------------------------------------------
     @app.post("/backtest", dependencies=A)
     async def run_backtest(body: BacktestBody):
@@ -404,6 +700,21 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
             return await engine.backtest(body.account_id, body.symbol, body.timeframe, body.strategy, body.from_ms, body.to_ms)
         except cnd.ConditionError as e:
             raise HTTPException(400, str(e)) from e
+
+    @app.post("/backtest/optimize", dependencies=A)
+    async def run_optimize(body: OptimizeBody):
+        if body.to_ms <= body.from_ms:
+            raise HTTPException(400, "to must be after from")
+        try:
+            async with heavy_slot():
+                return await engine.optimize(body.account_id, body.symbol, body.timeframe, body.strategy, body.optimize,
+                                         body.from_ms, body.to_ms)
+        except (cnd.ConditionError, ValueError) as e:
+            raise HTTPException(400, str(e)[:400]) from e
+
+    @app.post("/backtest/montecarlo", dependencies=A)
+    async def run_montecarlo(body: montecarlo.MonteCarloRequest):
+        return await heavy(montecarlo.simulate, body)
 
     @app.post("/screener", dependencies=A)
     async def screener(body: ScreenBody):
@@ -415,6 +726,45 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     @app.get("/strength/{account_id}", dependencies=A)
     async def strength(account_id: str, timeframe: str = "1D"):
         return await engine.strength(account_id, timeframe)
+
+    @app.get("/technicals", dependencies=A)
+    async def get_technicals(account_id: str, symbol: str, timeframe: str = "60"):
+        return await engine.technicals(account_id, symbol, timeframe)
+
+    @app.get("/technicals/mtf", dependencies=A)
+    async def get_technicals_mtf(account_id: str, symbol: str):
+        return await engine.technicals_mtf(account_id, symbol)
+
+    @app.get("/dashboard/fx_strength", dependencies=A)
+    async def get_fx_strength(account_id: str, timeframe: str = "60", length: int = Query(200, ge=5, le=500)):
+        return await engine.fx_strength(account_id, timeframe, length)
+
+    @app.get("/dashboard/mtf_trend", dependencies=A)
+    async def get_mtf_trend(account_id: str, symbol: str, length: int = Query(200, ge=5, le=500)):
+        return await engine.mtf_trend(account_id, symbol, length=length)
+
+    @app.get("/instrument/{account_id}/{symbol}", dependencies=A)
+    async def get_instrument(account_id: str, symbol: str):
+        return await engine.instrument_info(account_id, symbol)
+
+    @app.post("/plan", dependencies=A)
+    async def post_plan(body: PlanBody):
+        try:
+            req = planner.PlanRequest.model_validate(body.model_dump(exclude={"account_id", "symbol"}))
+            return await engine.plan(body.account_id, body.symbol, req)
+        except ValidationError as e:
+            raise HTTPException(400, "; ".join(err["msg"].removeprefix("Value error, ") for err in e.errors())) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/level_price", dependencies=A)
+    async def post_level_price(body: LevelBody):
+        try:
+            price = await engine.level_price(body.account_id, body.symbol, body.side, body.entry, body.kind,
+                                             body.value, body.volume, body.role)
+            return {"price": price}
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.get("/calendar", dependencies=A)
     async def calendar(force: bool = False):
@@ -494,4 +844,18 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
             for k in of_watched:
                 engine.orderflow.watch(k, False)
 
+    from .ai import routes as ai_routes  # knowledge base, skills, memory, evals
+    ai_routes.register(app, engine, A, start_engine)
+    from . import reliability  # backups, restore, start-up reconciliation, no-SL watch
+    reliability.register(app, engine, A, settings_file, start_engine)
+    from . import order_resolve  # resolve an order whose send result is unknown, by hand
+    order_resolve.register(app, engine, A)
+    from . import journal_routes  # screenshots, tilt, missed trades, replay, weekly reviews
+    journal_routes.register(app, engine, A)
+    from .orderflow import routes as of_routes  # recorder, replay, backfill, footprint analytics, multi-venue
+    of_routes.register(app, engine, A)
+    from . import research2  # local market-data store, repaint checker, paper forward tests
+    research2.register(app, engine, A, start_engine)
+    from . import trade_side_routes  # exposure, prop presets / tracker / ledger, trade copier
+    trade_side_routes.register(app, engine, A, settings_file)
     return app

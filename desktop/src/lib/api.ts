@@ -65,10 +65,25 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
     body: json !== undefined ? JSON.stringify(json) : rest.body,
   });
   checkSignedIn(res);
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new Error(data?.detail ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : `HTTP ${res.status}`);
-  return data as T;
+  const r = readBody(res.status, await res.text());
+  if (!r.ok) throw new Error(r.error);
+  return r.data as T;
+}
+
+/** Reads a response body. An error page that is not JSON (a 500 "Internal Server Error", a proxy page)
+ *  gives "HTTP <status>: <start of the text>" instead of a JSON parse error. */
+export function readBody(status: number, text: string): { ok: true; data: any } | { ok: false; error: string } {
+  const good = status >= 200 && status < 300;
+  let data: any = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch {
+      const snippet = text.trim().slice(0, 200);
+      return { ok: false, error: good ? `the engine answered with something that is not JSON: ${snippet}` : `HTTP ${status}: ${snippet}` };
+    }
+  }
+  if (good) return { ok: true, data };
+  const d = data?.detail;
+  return { ok: false, error: d ? (typeof d === 'string' ? d : JSON.stringify(d)) : `HTTP ${status}` };
 }
 
 export async function* apiStream(path: string, json: unknown): AsyncGenerator<EngineEvent> {
@@ -76,7 +91,11 @@ export async function* apiStream(path: string, json: unknown): AsyncGenerator<En
     method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(json),
   });
   checkSignedIn(res);
-  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  if (!res.ok) {
+    const r = readBody(res.status, await res.text()); // the engine's own detail, not raw JSON
+    throw new Error(r.ok ? `HTTP ${res.status}` : r.error);
+  }
+  if (!res.body) throw new Error('the engine sent no answer stream');
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';

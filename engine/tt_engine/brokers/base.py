@@ -10,7 +10,7 @@ import re
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..models import AccountInfo, Deal, Instrument, OrderResult, OrderType, PendingOrder, Position, Side, Tick
 
@@ -18,11 +18,13 @@ from ..models import AccountInfo, Deal, Instrument, OrderResult, OrderType, Pend
 class BrokerOrder(BaseModel):
     """An order already checked by the risk engine, in the broker's own symbol."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     client_order_id: str
     symbol: str
     side: Side
     type: OrderType
-    volume: float
+    volume: float = Field(gt=0)
     price: Optional[float] = None
     stop_limit_price: Optional[float] = None
     sl: Optional[float] = None
@@ -137,7 +139,10 @@ class BrokerAdapter(ABC):
     def modify_position(self, ticket: int, sl: Optional[float], tp: Optional[float]) -> OrderResult: ...
 
     @abstractmethod
-    def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20) -> OrderResult: ...
+    def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20,
+                       idempotency_key: Optional[str] = None) -> OrderResult:
+        """idempotency_key: the same key for a re-send of the same close (an unknown outcome); a broker
+        that honours keys executes it at most once. Adapters without keys ignore it."""
 
     @abstractmethod
     def cancel_order(self, ticket: int) -> OrderResult: ...

@@ -7,8 +7,9 @@ import { OSCILLATOR_SPECS } from './oscillators.ts';
 import { AUTO_SPECS } from './auto.ts';
 import { SESSION_SPECS } from './sessions.ts';
 import { STAT_SPECS } from './stats.ts';
+import { TRADER_SPECS } from './trader.ts';
 
-export const ALL_SPECS: Spec[] = [...OSCILLATOR_SPECS, ...AUTO_SPECS, ...SESSION_SPECS, ...STAT_SPECS];
+export const ALL_SPECS: Spec[] = [...OSCILLATOR_SPECS, ...AUTO_SPECS, ...SESSION_SPECS, ...STAT_SPECS, ...TRADER_SPECS];
 
 const DASH = (s?: string) => (s === 'dashed' || s === 'dotted' ? s : 'solid') as 'solid' | 'dashed' | 'dotted';
 
@@ -86,6 +87,7 @@ function register(spec: Spec) {
       let visible: ComputeEnv['visible'];
       let fetchToken = 0;
       let queued = false;
+      let timer: ReturnType<typeof setInterval> | null = null;
       const run = () => {
         if (!ctx) return;
         try {
@@ -112,7 +114,12 @@ function register(spec: Spec) {
         run();
       };
       return {
-        start: (c: any, i: Record<string, InputVal>) => { ctx = c; inputs = { ...defaults(spec), ...i }; void fetchExtra(); },
+        start: (c: any, i: Record<string, InputVal>) => {
+          if (timer) clearInterval(timer); // a second start() without stop() must not leak the first interval
+          timer = null;
+          ctx = c; inputs = { ...defaults(spec), ...i }; void fetchExtra();
+          if (spec.refreshMs && spec.series) timer = setInterval(() => { if (ctx) void fetchExtra(); }, spec.refreshMs);
+        },
         onBars: schedule,
         onViewport: (r: any) => {
           if (!spec.viewport || !ctx) return;
@@ -126,7 +133,7 @@ function register(spec: Spec) {
         setInputs: (i: Record<string, InputVal>) => { inputs = { ...defaults(spec), ...i }; void fetchExtra(); },
         suspend: () => {},
         resume: run,
-        stop: () => { ctx = null; fetchToken++; },
+        stop: () => { ctx = null; fetchToken++; if (timer) clearInterval(timer); timer = null; },
       };
     },
   } as any);

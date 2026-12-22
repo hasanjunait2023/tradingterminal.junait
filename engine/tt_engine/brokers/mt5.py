@@ -181,9 +181,25 @@ class MT5Broker(BrokerAdapter):
         self._recheck_offset(float(t.time))
         return Tick(symbol=symbol, bid=t.bid, ask=t.ask, time_ms=int(t.time_msc) - self.offset_ms)
 
+    RES_S_OK = 1
+
+    def _list_or_raise(self, got: Any, what: str) -> Any:
+        """positions_get/orders_get answer None on a failed call (terminal busy, IPC lost) and an empty tuple when
+        there is nothing. None must never read as "no positions": the copier would close every copy, the risk
+        check would see no open risk and the exposure file would say all is flat. VERIFY-ON-PC."""
+        if got is not None:
+            return got
+        try:
+            code, msg = self.mt5.last_error()
+        except Exception:  # noqa: BLE001
+            code, msg = -1, "unknown"
+        if code == self.RES_S_OK:
+            return ()
+        raise BrokerError(f"MT5 could not read {what}: {code} {msg}")
+
     def positions(self) -> list[Position]:
         out = []
-        for p in self.mt5.positions_get() or []:
+        for p in self._list_or_raise(self.mt5.positions_get(), "positions"):
             out.append(Position(
                 ticket=p.ticket, symbol=p.symbol, side=Side.BUY if p.type == 0 else Side.SELL, volume=p.volume,
                 open_price=p.price_open, sl=p.sl or None, tp=p.tp or None, profit=p.profit + p.swap,
@@ -199,7 +215,7 @@ class MT5Broker(BrokerAdapter):
 
     def pending_orders(self) -> list[PendingOrder]:
         out = []
-        for o in self.mt5.orders_get() or []:
+        for o in self._list_or_raise(self.mt5.orders_get(), "pending orders"):
             if o.type not in self._PENDING_TYPES:
                 continue
             side, typ = self._PENDING_TYPES[o.type]
@@ -312,7 +328,8 @@ class MT5Broker(BrokerAdapter):
             return self._send(req)
         return OrderResult(ok=False, message="no such position or order")
 
-    def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20) -> OrderResult:
+    def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20,
+                       idempotency_key: Optional[str] = None) -> OrderResult:  # MT5 has no idempotency keys
         m = self.mt5
         pos = m.positions_get(ticket=ticket)
         if not pos:
@@ -351,6 +368,19 @@ class MT5Broker(BrokerAdapter):
         if rows is None:
             return []
         out = [(int(r["time_msc"]) - self.offset_ms, float(r["bid"])) for r in rows if float(r["bid"]) > 0]
+        return out[-max_count:] if max_count else out
+
+    def quote_ticks(self, symbol: str, from_ms: int, to_ms: int, max_count: int) -> list[tuple[int, float, float]]:
+        """Ticks with bid and ask (copy_ticks_range ALL), for the local data store's spread history."""
+        m = self.mt5
+        m.symbol_select(symbol, True)
+        start = dt.datetime.fromtimestamp((from_ms + self.offset_ms) / 1000, dt.timezone.utc)
+        end = dt.datetime.fromtimestamp((to_ms + self.offset_ms) / 1000, dt.timezone.utc)
+        rows = m.copy_ticks_range(symbol, start, end, getattr(m, "COPY_TICKS_ALL", -1))
+        if rows is None:
+            return []
+        out = [(int(r["time_msc"]) - self.offset_ms, float(r["bid"]), float(r["ask"])) for r in rows
+               if float(r["bid"]) > 0 and float(r["ask"]) >= float(r["bid"])]
         return out[-max_count:] if max_count else out
 
     def bars(self, symbol: str, timeframe: str, from_ms: Optional[int], to_ms: Optional[int], limit: int) -> list[Bar]:

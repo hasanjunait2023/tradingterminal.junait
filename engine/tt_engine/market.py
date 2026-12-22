@@ -34,9 +34,12 @@ def parse_calendar(raw: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for e in raw:
         try:
-            t = dt.datetime.fromisoformat(str(e.get("date"))).astimezone(dt.timezone.utc)
+            t = dt.datetime.fromisoformat(str(e.get("date")))
         except ValueError:
             continue
+        if t.tzinfo is None:  # no offset: the time zone is unknown, so the event can't drive a news lock window
+            continue
+        t = t.astimezone(dt.timezone.utc)
         out.append({
             "time_ms": int(t.timestamp() * 1000), "currency": str(e.get("country", "")).upper(), "title": str(e.get("title", "")),
             "impact": str(e.get("impact", "")), "forecast": e.get("forecast", ""), "previous": e.get("previous", ""), "actual": e.get("actual", ""),
@@ -53,7 +56,22 @@ def news_events(calendar: Sequence[dict[str, Any]], symbols: Sequence[str]) -> l
         cur = e["currency"]
         hit = [s for s in symbols if cur in s.upper() or (cur == "USD" and any(k in s.upper() for k in ("XAU", "XAG", "US30", "NAS", "SPX", "OIL", "BTC")))]
         if hit:
-            out.append(NewsEvent(time_ms=e["time_ms"], title=f"{cur} {e['title']}", symbols=hit))
+            out.append(NewsEvent(time_ms=e["time_ms"], title=f"{cur} {e['title']}", symbols=hit, currency=cur, impact="high"))
+    return out
+
+
+def lock_events(calendar: Sequence[dict[str, Any]], symbols: Sequence[str] = ()) -> list[NewsEvent]:
+    """Every high- and medium-impact item as a news-lock event with its currency and impact, whatever the
+    symbols watched now (the own news lock matches by currency, so an order on any symbol is covered).
+    symbols, when given, fill NewsEvent.symbols for display; the prop lock takes only "high" ones."""
+    out = []
+    for e in calendar:
+        imp = str(e.get("impact", "")).lower()
+        cur = str(e.get("currency", "")).upper()
+        if imp not in ("high", "medium") or not cur:
+            continue
+        hit = [s for s in symbols if cur in s.upper() or (cur == "USD" and any(k in s.upper() for k in ("XAU", "XAG", "US30", "NAS", "SPX", "OIL", "BTC")))]
+        out.append(NewsEvent(time_ms=e["time_ms"], title=f"{cur} {e['title']}", symbols=hit, currency=cur, impact=imp))
     return out
 
 
@@ -84,6 +102,7 @@ class MarketData:
     def __init__(self, feeds: Optional[list[str]] = None) -> None:
         self.feeds = feeds or DEFAULT_FEEDS
         self._cal: tuple[float, list[dict[str, Any]]] = (0.0, [])
+        self._cal_ok_at = 0.0  # time.time() of the last successful calendar fetch (0 = never)
         self._news: tuple[float, list[dict[str, Any]]] = (0.0, [])
 
     async def calendar(self, force: bool = False) -> list[dict[str, Any]]:
@@ -94,10 +113,17 @@ class MarketData:
                 r = await c.get(CALENDAR_URL)
                 r.raise_for_status()
                 self._cal = (time.time(), parse_calendar(r.json()))
+                self._cal_ok_at = self._cal[0]
         except Exception as e:  # noqa: BLE001 - keep the last good copy
             log.warning("calendar fetch failed: %s", e)
             self._cal = (time.time() - 1500, self._cal[1])  # retry in 5 minutes
         return self._cal[1]
+
+    CALENDAR_MAX_AGE_S = 12 * 3600
+
+    def calendar_ok(self, now: Optional[float] = None) -> bool:
+        """True while the last good copy is recent enough to drive the news lock (it fails open otherwise)."""
+        return bool(self._cal_ok_at) and ((now or time.time()) - self._cal_ok_at) < self.CALENDAR_MAX_AGE_S
 
     async def news(self, force: bool = False) -> list[dict[str, Any]]:
         if not force and time.time() - self._news[0] < 300:

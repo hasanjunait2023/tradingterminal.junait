@@ -192,3 +192,54 @@ def test_profile_ceiling():
     assert RiskProfile(risk_per_trade_pct=0.5).is_not_looser_than(ceiling)
     assert not RiskProfile(risk_per_trade_pct=2).is_not_looser_than(ceiling)
     assert not RiskProfile(require_sl=False).is_not_looser_than(ceiling)
+
+
+# ----- loss streak pause and per-symbol cooldown (off by default) ------------------------------
+MIN = 60_000
+
+
+def test_streak_and_cooldown_are_off_by_default():
+    s = state()
+    for k in range(6):
+        s = risk.record_close(s, acct(), "XAUUSD", -50.0, close_ms=k * MIN)
+    assert s.loss_streak == 6 and s.pause_until_ms == 0
+    assert check(req(), s=s, now=7 * MIN).allowed
+
+
+def test_loss_streak_pauses_then_resumes():
+    a = acct(risk=RiskProfile(max_losses_in_row=3, pause_minutes=60))
+    s = state()
+    s = risk.record_close(s, a, "XAUUSD", -50.0, close_ms=0)
+    s = risk.record_close(s, a, "EURUSD", -20.0, close_ms=MIN)
+    assert check(req(), a=a, s=s, now=2 * MIN).allowed
+    s = risk.record_close(s, a, "XAUUSD", -10.0, close_ms=2 * MIN)
+    d = check(req(), a=a, s=s, now=3 * MIN)
+    assert not d.allowed and any("3 losing trades in a row" in r for r in d.reasons)
+    assert check(req(), a=a, s=s, now=2 * MIN + 61 * MIN).allowed  # pause is over
+    s2 = risk.record_close(s, a, "XAUUSD", +30.0, close_ms=70 * MIN)
+    assert s2.loss_streak == 0
+
+
+def test_win_resets_streak_and_old_history_does_not_lock():
+    a = acct(risk=RiskProfile(max_losses_in_row=2, pause_minutes=30))
+    s = state()
+    s = risk.record_close(s, a, "XAUUSD", -5.0, close_ms=0)
+    s = risk.record_close(s, a, "XAUUSD", +5.0, close_ms=MIN)
+    s = risk.record_close(s, a, "XAUUSD", -5.0, close_ms=2 * MIN)
+    assert s.loss_streak == 1 and s.pause_until_ms == 0
+    # replaying the same close again (a second deal sync) changes nothing
+    assert risk.record_close(s, a, "XAUUSD", -5.0, close_ms=2 * MIN) == s
+    # a streak from last week shows in history but its pause is long over
+    s = risk.record_close(s, a, "XAUUSD", -5.0, close_ms=3 * MIN)
+    assert not check(req(), a=a, s=s, now=4 * MIN).allowed
+    assert check(req(), a=a, s=s, now=10_000 * MIN).allowed
+
+
+def test_symbol_cooldown_after_a_loss_blocks_only_that_symbol():
+    a = acct(risk=RiskProfile(symbol_cooldown_minutes=15))
+    s = risk.record_close(state(), a, "XAUUSD", -40.0, close_ms=0)
+    d = check(req(), a=a, s=s, now=5 * MIN)
+    assert not d.allowed and any("XAUUSD" in r and "cooldown" in r for r in d.reasons)
+    assert check(req(), a=a, s=s, now=16 * MIN).allowed
+    s = risk.record_close(state(), a, "XAUUSD", +40.0, close_ms=0)
+    assert check(req(), a=a, s=s, now=1 * MIN).allowed  # a win sets no cooldown

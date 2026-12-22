@@ -12,7 +12,15 @@ import { CommandBar } from './panels/CommandBar';
 import { Alerts } from './panels/Alerts';
 import { StrategyTester } from './panels/StrategyTester';
 import { Calendar, CryptoDerivs, News, Screener, Strength } from './panels/MarketPanels';
+import { Technicals } from './panels/Technicals';
+import { Calculator } from './panels/Calculator';
+import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
+import { TradeHotkeysHost } from './panels/TradeHotkeys';
 import { OrderFlowPanel } from './orderflow/OrderFlow';
+import { MultiVenuePanel } from './orderflow/MultiVenue';
+import { PropTracker } from './panels/PropTracker';
+import { Copier } from './panels/Copier';
+import { DataManager } from './panels/DataManager';
 import { answerRemote, useApp } from './lib/store';
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
@@ -30,7 +38,13 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   screener: () => <Screener />,
   strength: () => <Strength />,
   orderflow: () => <OrderFlowPanel />,
+  venues: () => <MultiVenuePanel />,
   derivs: () => <CryptoDerivs />,
+  technicals: () => <Technicals />,
+  calculator: () => <Calculator />,
+  prop: () => <PropTracker />,
+  copier: () => <Copier />,
+  data: () => <DataManager />,
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -54,8 +68,19 @@ function preset(api: DockviewApi, ws: string) {
     api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'backtest', direction: 'right' } });
     api.addPanel({ id: 'screener', component: 'screener', title: 'Screener', position: { referencePanel: 'backtest', direction: 'below' }, initialHeight: 260 });
     api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'screener', direction: 'within' } });
+    api.addPanel({ id: 'data', component: 'data', title: 'Data manager', position: { referencePanel: 'screener', direction: 'within' } });
     api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 380 });
     api.getPanel('screener')?.api.setActive();
+    return;
+  }
+  if (ws === 'tech') {
+    // Pravex-style analysis desk: technicals summary, the trade calculator and the chart side by side
+    api.addPanel({ id: 'technicals', component: 'technicals', title: 'Technicals' });
+    api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'technicals', direction: 'right' } });
+    api.addPanel({ id: 'calculator', component: 'calculator', title: 'Calculator', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 560 });
+    api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'calculator', direction: 'within' } });
+    api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 220 });
+    api.getPanel('calculator')?.api.setActive();
     return;
   }
   if (ws === 'flow') {
@@ -65,6 +90,8 @@ function preset(api: DockviewApi, ws: string) {
     api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 360 });
     api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'ticket', direction: 'within' } });
     api.addPanel({ id: 'derivs', component: 'derivs', title: 'Crypto derivatives', position: { referencePanel: 'orderflow', direction: 'below' }, initialHeight: 220 });
+    api.addPanel({ id: 'venues', component: 'venues', title: 'Multi-venue', position: { referencePanel: 'derivs', direction: 'within' } });
+    api.getPanel('derivs')?.api.setActive();
     api.getPanel('ticket')?.api.setActive();
     return;
   }
@@ -73,9 +100,12 @@ function preset(api: DockviewApi, ws: string) {
   api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'ticket', direction: 'within' } });
+  api.addPanel({ id: 'calculator', component: 'calculator', title: 'Calculator', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 220 });
   api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
+  api.addPanel({ id: 'prop', component: 'prop', title: 'Prop firm', position: { referencePanel: 'positions', direction: 'within' } });
+  api.addPanel({ id: 'copier', component: 'copier', title: 'Copier', position: { referencePanel: 'positions', direction: 'within' } });
   api.getPanel('ticket')?.api.setActive();
   api.getPanel('positions')?.api.setActive();
 }
@@ -86,6 +116,7 @@ export function App() {
   const toasts = useApp((s) => s.toasts);
   const remotePending = useApp((s) => s.remotePending);
   const narrow = useNarrow();
+  const theme = useApp((s) => s.theme);
 
   const load = useCallback((ws: string) => {
     const api = apiRef.current;
@@ -98,24 +129,32 @@ export function App() {
 
   const onReady = (e: DockviewReadyEvent) => {
     apiRef.current = e.api;
+    // open a panel that a saved layout does not have yet (command bar: "Open …")
+    window.addEventListener('tt:open-panel', (ev: any) => { const { id, title } = ev.detail || {}; if (!components[id]) return; const p = e.api.getPanel(id); if (p) p.api.setActive(); else e.api.addPanel({ id, component: id, title }); });
     load(workspace);
     e.api.onDidLayoutChange(() => localStorage.setItem(`tt.layout.${workspaceRef.current}`, JSON.stringify(e.api.toJSON())));
   };
   const workspaceRef = useRef(workspace);
   useEffect(() => { workspaceRef.current = workspace; localStorage.setItem('tt.ws', workspace); }, [workspace]);
 
-  const switchWs = (w: string) => { if (w !== workspace) { setWorkspace(w); queueMicrotask(() => load(w)); } };
+  const switchWs = useCallback((w: string) => { if (w !== workspaceRef.current) { setWorkspace(w); queueMicrotask(() => load(w)); } }, [load]);
+  const [shortcuts, setShortcuts] = useState(false);
+  const openShortcuts = useCallback(() => setShortcuts(true), []);
+  useGlobalKeys(switchWs, openShortcuts);
   const resetLayout = () => { localStorage.removeItem(`tt.layout.${workspace}`); if (apiRef.current) preset(apiRef.current, workspace); };
 
   return (
     <div className={`app ${narrow ? 'narrow' : ''}`}>
-      <TopBar workspace={workspace} onWorkspace={switchWs} />
+      <TopBar workspace={workspace} onWorkspace={switchWs} onShortcuts={openShortcuts} />
       {narrow ? <MobileView /> : (
         <div className="dock">
-          <DockviewReact className="dockview-theme-abyss" components={components} onReady={onReady} />
+          <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} />
         </div>
       )}
+      {!narrow && <StatusBar />}
       <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
+      <TradeHotkeysHost />
+      {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
       {remotePending.map((d) => (
         <div key={d.id} className="remote-ask">
           <b>New remote sign-in</b> {d.name.slice(0, 80)} from {d.ip} at {new Date(d.at).toLocaleTimeString()}.
@@ -125,7 +164,7 @@ export function App() {
         </div>
       ))}
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={`toast ${t.tone}`}>{t.text}</div>)}</div>
-      <a className="vela-mark" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
+      {narrow && <a className="vela-mark" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>}
     </div>
   );
 }
@@ -135,6 +174,7 @@ function MobileView() {
   const [tab, setTab] = useState('chart');
   const tabs: [string, string, React.ReactNode][] = [
     ['chart', 'Chart', <ChartPanel />], ['ticket', 'Order', <OrderTicket />], ['positions', 'Positions', <Positions />],
+    ['tech', 'Technicals', <Technicals />], ['calc', 'Calc', <Calculator />],
     ['ai', 'AI', <AIChat />], ['alerts', 'Alerts', <Alerts />], ['calendar', 'News', <Calendar />], ['journal', 'Journal', <Journal />],
   ];
   return (

@@ -207,8 +207,114 @@ class AlertService:
             res = await client.post(url, json=body)
             return res.status_code < 300
         except Exception as e:  # noqa: BLE001
-            log.warning("alert delivery to %s failed: %s", url.split("/bot")[0], e)  # never log a bot token
+            msg = str(e)
+            if "/bot" in url:  # never log a bot token: not in the address, not inside the error text either
+                tok = url.split("/bot", 1)[1].split("/", 1)[0]
+                if tok:
+                    msg = msg.replace(tok, "***")
+            log.warning("alert delivery to %s failed: %s", url.split("/bot")[0], msg)
             return False
         finally:
             if self.http is None:
                 await client.aclose()
+
+
+# ----- account notifications (away from the desk) -------------------------------------------------------
+NOTIFY_KEY = "notify.settings"
+NOTIFY_SENT_KEY = "notify.sent"
+NOTIFY_KINDS = ("margin", "drawdown", "lock", "disconnect", "no_sl", "guard", "manage", "news")
+
+
+class NotifySettings(BaseModel):
+    """Account alerts to the app and Telegram. The bot token is the same one price alerts use
+    (credential store, telegram:bot); only the chat id is kept here."""
+
+    enabled: bool = True
+    telegram: bool = True
+    telegram_chat_id: str = Field("", max_length=40)
+    app: bool = True
+    margin_level_pct: float = Field(150.0, ge=0, le=100_000)  # alert below this margin level (0 = off)
+    disconnect_s: int = Field(60, ge=5, le=86_400)  # broker down this long
+    no_sl_grace_s: int = Field(30, ge=0, le=3_600)  # a position this old without a stop loss
+    cooldown_min: int = Field(30, ge=1, le=1_440)  # the same condition at most once per cooldown
+    kinds: dict[str, bool] = Field(default_factory=lambda: {k: True for k in NOTIFY_KINDS})
+
+    @field_validator("kinds")
+    @classmethod
+    def _kinds(cls, v: dict[str, bool]) -> dict[str, bool]:
+        bad = [k for k in v if k not in NOTIFY_KINDS]
+        if bad:
+            raise ValueError(f"unknown notification kind {bad}")
+        return {k: bool(v.get(k, True)) for k in NOTIFY_KINDS}
+
+
+class AccountNotifier:
+    """Deduplicated account notifications: one message per condition key per cooldown, whatever how
+    often the engine reports it. Telegram delivery runs in the background so a slow network never
+    holds up the poll loop or the equity guard."""
+
+    def __init__(self, store: Store, emit: Callable[[dict[str, Any]], None],
+                 post: Callable[[str, dict[str, Any]], Awaitable[bool]],
+                 token: Callable[[], Optional[str]] = lambda: get_secret(TELEGRAM_REF)) -> None:
+        self.store = store
+        self.emit = emit
+        self.post = post
+        self.token = token
+        self._sent: dict[str, int] = dict(store.kv_get(NOTIFY_SENT_KEY, {}) or {})
+        self._tasks: set[Any] = set()
+
+    def settings(self) -> NotifySettings:
+        return NotifySettings.model_validate(self.store.kv_get(NOTIFY_KEY, {}) or {})
+
+    def save_settings(self, s: NotifySettings) -> NotifySettings:
+        self.store.kv_set(NOTIFY_KEY, s.model_dump())
+        return s
+
+    def was_sent(self, key: str) -> bool:
+        return key in self._sent
+
+    def clear(self, key: str) -> None:
+        """The condition ended (margin back up, broker back): the next occurrence may notify at once."""
+        if self._sent.pop(key, None) is not None:
+            self.store.kv_set(NOTIFY_SENT_KEY, self._sent)
+
+    def notify(self, kind: str, key: str, text: str, account_id: str = "", severity: str = "warning",
+               now: Optional[int] = None, force: bool = False) -> bool:
+        """Send unless the same key went out within the cooldown. Returns True when it was sent."""
+        s = self.settings()
+        if not s.enabled or not s.kinds.get(kind, True):
+            return False
+        now = now or now_ms()
+        last = self._sent.get(key)
+        if not force and last is not None and now - last < s.cooldown_min * 60_000:
+            return False
+        self._sent[key] = now
+        self._sent = {k: v for k, v in self._sent.items() if now - v < 7 * 86_400_000}
+        self.store.kv_set(NOTIFY_SENT_KEY, self._sent)
+        delivered = []
+        if s.app:
+            self.emit({"type": "notify", "kind": kind, "key": key, "account_id": account_id, "severity": severity,
+                       "message": text, "time": now})
+            delivered.append("app")
+        if s.telegram and s.telegram_chat_id:
+            tok = self.token()
+            if tok:
+                import asyncio
+                body = {"chat_id": s.telegram_chat_id, "text": f"[{account_id or 'terminal'}] {text}"}
+                try:
+                    task = asyncio.get_running_loop().create_task(
+                        self.post(f"https://api.telegram.org/bot{tok}/sendMessage", body))
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
+                    delivered.append("telegram")
+                except RuntimeError:  # no loop (sync caller): skip Telegram, the app event still went out
+                    log.info("notify %s: no event loop for Telegram", key)
+        self.store.execute("INSERT INTO alert_log(alert_id, time_ms, price, message, delivered) VALUES (?,?,?,?,?)",
+                           (f"notify:{kind}", now, None, f"[{account_id}] {text}", ",".join(delivered)))
+        return True
+
+    async def drain(self) -> None:
+        """Tests and shutdown: wait for Telegram posts in flight."""
+        import asyncio
+        if self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)

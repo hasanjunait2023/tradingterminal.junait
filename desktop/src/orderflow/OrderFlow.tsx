@@ -1,16 +1,19 @@
 // Order flow panel: depth heatmap with trade bubbles, footprint (bid x ask) bars, DOM ladder,
 // session volume at price and cumulative delta. One canvas, redrawn on animation frames only when
 // something changed, so it stays smooth with a fast stream.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, onEvent, watchOrderFlow } from '../lib/api';
 import { toast } from '../lib/store';
 import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, imbalances, percentile, tpoProfiles, type FpBar } from './model';
+import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
+import { FlowTools, useFx } from './FlowTools';
+import { ReplayBar } from './ReplayBar';
 
 type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
 const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 34, RIGHT_PAD = 36;
 const LUT = heatPalette();
-const C = { bg: '#0b0e14', grid: '#161d27', text: '#d7dde8', muted: '#7d8899', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
+const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
 interface View { rowH: number; center: number; follow: boolean; msPerPx: number; timeOff: number; barW: number; barOff: number }
 
@@ -25,13 +28,25 @@ export function OrderFlowPanel() {
   const [sources, setSources] = useState<{ id: string; label: string }[]>([]);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [streamKey, setStreamKey] = useState('');
+  const [fx, setFx] = useFx();
 
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const model = useRef(new OrderFlowModel());
   const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0 });
-  const ui = useRef({ mode, showDom, dirty: true, hover: null as null | { x: number; y: number } });
-  ui.current.mode = mode; ui.current.showDom = showDom; ui.current.dirty = true;
+  const ui = useRef({ mode, showDom, dirty: true, hover: null as null | { x: number; y: number }, fx });
+  ui.current.mode = mode; ui.current.showDom = showDom; ui.current.fx = fx; ui.current.dirty = true;
+  const markDirty = useCallback(() => { ui.current.dirty = true; }, []);
+  const openReplay = (sid: string) => {
+    if (source !== 'replay') localStorage.setItem('tt.of.prev', JSON.stringify({ source, symbol }));
+    setSource('replay'); setSymbol(sid); setSymInput(sid);
+  };
+  const exitReplay = () => {
+    let prev = { source: 'binance-futures', symbol: 'BTCUSDT' };
+    try { prev = { ...prev, ...JSON.parse(localStorage.getItem('tt.of.prev') || '{}') }; } catch { /* keep the default */ }
+    setSource(prev.source === 'replay' ? 'binance-futures' : prev.source); setSymbol(prev.symbol); setSymInput(prev.symbol);
+  };
 
   useEffect(() => {
     localStorage.setItem('tt.of.src', source); localStorage.setItem('tt.of.sym', symbol);
@@ -52,6 +67,7 @@ export function OrderFlowPanel() {
         if (cancelled) return;
         model.current.load(st);
         key = st.key;
+        setStreamKey(st.key);
         watchOrderFlow(key, true);
         view.current.center = NaN; view.current.follow = true;
         view.current.msPerPx = Math.max(50, (st.heat_every_ms || 500) / 2);
@@ -68,7 +84,7 @@ export function OrderFlowPanel() {
         api('/orderflow/open', { json: { source, symbol, bar_ms: tf, step: stepNum } }).then((st) => { model.current.load(st); }).catch(() => {});
       }
     });
-    return () => { cancelled = true; off(); if (key) watchOrderFlow(key, false); };
+    return () => { cancelled = true; off(); if (key) watchOrderFlow(key, false); setStreamKey(''); };
   }, [source, symbol, tf, step]);
 
   // Render loop.
@@ -95,7 +111,7 @@ export function OrderFlowPanel() {
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw(ctx, off, offCtx, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.hover);
+      draw(ctx, off, offCtx, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.hover, ui.current.fx);
     };
     raf = requestAnimationFrame(loop);
 
@@ -159,10 +175,12 @@ export function OrderFlowPanel() {
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
           <button className={mode === 'tpo' ? 'on' : ''} onClick={() => setMode('tpo')} title="Market profile: one letter per 30 minutes at each price traded">TPO</button>
         </div>
+        <FlowTools fx={fx} setFx={setFx} streamKey={streamKey} model={model.current} markDirty={markDirty} />
         <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder">DOM</button>
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan · double-click: follow</span>
       </div>
+      <ReplayBar source={source} symbol={symbol} streamKey={streamKey} model={model.current} onReplay={openReplay} onExit={exitReplay} markDirty={markDirty} />
       <div className="of-canvas" ref={host}><canvas ref={canvas} /></div>
     </div>
   );
@@ -170,7 +188,8 @@ export function OrderFlowPanel() {
 
 // ------------------------------------------------------------------------------------------------
 function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
-  w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, hover: { x: number; y: number } | null) {
+  w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, hover: { x: number; y: number } | null,
+  fx: FxSettings = FX_DEFAULT) {
   const domW = showDom ? DOM_W : 0;
   const mainW = w - AXIS_W - domW;
   const statsH = mode === 'footprint' ? STATS_H : 0;
@@ -211,6 +230,12 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, mainW, mainH, m, v, topRow, nRows, rowY);
   else if (mode === 'tpo') drawTpo(ctx, mainW, mainH, m, v, rowY);
   else drawFootprint(ctx, mainW, mainH, m, v, rowY, dec);
+  if (mode === 'footprint') {
+    const n = m.bars.length, first = Math.floor(v.barOff), bw = v.barW;
+    const xOfIndex = (i: number) => mainW - RIGHT_PAD / 2 - (n - first - i) * bw + (v.barOff - first) * bw;
+    drawFootprintOverlay(ctx, { mainW, mainH, rowH: v.rowH, barW: bw, xOfIndex, rowY }, m.bars, m.analytics, fx);
+  }
+  if (fx.walls && m.analytics && mode !== 'tpo') drawWalls(ctx, mainW, mainH, rowY, v.rowH, m.analytics.walls, fmtQty);
   // last price line
   const ly = Math.round(yOf(m.last)) + 0.5;
   ctx.strokeStyle = C.last; ctx.setLineDash([4, 3]);
@@ -236,7 +261,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
 
 function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
   mainW: number, mainH: number, m: OrderFlowModel, v: View, topRow: number, nRows: number, rowY: (p: number) => number) {
-  const now = Date.now() - v.timeOff;
+  const now = m.nowMs() - v.timeOff;
   const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
   const step = m.step;
   // visible columns
@@ -400,7 +425,7 @@ function drawTpo(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m:
 
 function drawAxis(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View, nRows: number,
   rowPrice: (i: number) => number, rowY: (p: number) => number, yOf: (p: number) => number, dec: number, every: number) {
-  ctx.fillStyle = '#0e131b'; ctx.fillRect(mainW, 0, AXIS_W, mainH);
+  ctx.fillStyle = '#1a1b1e'; ctx.fillRect(mainW, 0, AXIS_W, mainH);
   ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.fillStyle = C.muted;
   const y = Math.min(mainH - 9, Math.max(9, yOf(m.last)));
   for (let i = 0; i < nRows; i++) {
@@ -415,7 +440,7 @@ function drawAxis(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m
 
 function drawDom(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: number, m: OrderFlowModel, v: View, nRows: number,
   rowPrice: (i: number) => number, rowY: (p: number) => number) {
-  ctx.fillStyle = '#0d1219'; ctx.fillRect(x0, 0, w, mainH);
+  ctx.fillStyle = '#18191c'; ctx.fillRect(x0, 0, w, mainH);
   const g = m.groupedBook();
   const colW = Math.floor(w / 3);
   let maxBook = 1, maxVol = 1;
@@ -452,13 +477,13 @@ function drawDom(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: nu
       if (text) { ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.fillText(fmtQty(r.vol), x0 + 2 * colW + 4, r.y + v.rowH / 2); }
     }
   }
-  ctx.fillStyle = '#0e131b'; ctx.fillRect(x0, 0, w, 16);
+  ctx.fillStyle = '#1a1b1e'; ctx.fillRect(x0, 0, w, 16);
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = C.muted; ctx.textAlign = 'center';
   ctx.fillText('Bids', x0 + colW / 2, 8); ctx.fillText('Asks', x0 + colW * 1.5, 8); ctx.fillText('Traded', x0 + colW * 2.5, 8);
 }
 
 function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View) {
-  ctx.fillStyle = '#0e131b'; ctx.fillRect(0, y0, mainW + AXIS_W, STATS_H);
+  ctx.fillStyle = '#1a1b1e'; ctx.fillRect(0, y0, mainW + AXIS_W, STATS_H);
   ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.textAlign = 'center';
   const n = m.bars.length, first = Math.floor(v.barOff);
   for (let k = 0; ; k++) {
@@ -477,11 +502,11 @@ function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: 
 }
 
 function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View, mode: Mode) {
-  ctx.fillStyle = '#0d1118'; ctx.fillRect(0, y0, mainW + AXIS_W, CVD_H);
-  ctx.strokeStyle = '#1f2733'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
+  ctx.fillStyle = '#18191c'; ctx.fillRect(0, y0, mainW + AXIS_W, CVD_H);
+  ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
   const pts: [number, number][] = [];
   if (mode === 'heatmap') {
-    const now = Date.now() - v.timeOff;
+    const now = m.nowMs() - v.timeOff;
     for (const [t, c] of m.cvdLine) { const x = mainW - RIGHT_PAD - (now - t) / v.msPerPx; if (x >= -2 && x <= mainW) pts.push([x, c]); }
   } else {
     const n = m.bars.length, first = Math.floor(v.barOff);

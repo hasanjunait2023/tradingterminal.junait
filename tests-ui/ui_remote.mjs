@@ -1,6 +1,10 @@
 // Remote gateway end to end: login with TOTP, approve on the "PC" (engine API), app loads, trading blocked.
 import { chromium } from 'playwright';
 import crypto from 'node:crypto';
+// Env: REMOTE_URL (the gateway, default http://localhost:8790), ENGINE_PORT (default 8766), TOKEN (default dev2).
+const REMOTE = (process.env.REMOTE_URL || 'http://localhost:8790').replace(/\/$/, '');
+const ENGINE = `http://127.0.0.1:${process.env.ENGINE_PORT || '8766'}`;
+const TOKEN = process.env.TOKEN || 'dev2';
 function totp(secretAscii, t = Date.now() / 1000) {
   const buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(Math.floor(t / 30)));
   const h = crypto.createHmac('sha1', Buffer.from(secretAscii)).update(buf).digest();
@@ -13,16 +17,16 @@ const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('Failed to load resource') && !m.text().includes('403')) errors.push('console: ' + m.text()); });
-await page.goto('http://localhost:8790/');
+await page.goto(`${REMOTE}/`);
 const out = { loginUrl: page.url() };
 await page.fill('#c', totp('12345678901234567890'));
 await page.click('button');
 await page.waitForTimeout(1200);
 out.pendingMsg = await page.textContent('#m');
-const devices = await (await fetch('http://127.0.0.1:8766/remote/status', { headers: { 'X-TT-Token': 'dev2' } })).json();
+const devices = await (await fetch(`${ENGINE}/remote/status`, { headers: { 'X-TT-Token': TOKEN } })).json();
 const id = devices.devices[0].id;
-await fetch(`http://127.0.0.1:8766/remote/devices/${id}/approve`, { method: 'POST', headers: { 'X-TT-Token': 'dev2' } });
-await page.waitForURL('http://localhost:8790/', { timeout: 10000 });
+await fetch(`${ENGINE}/remote/devices/${id}/approve`, { method: 'POST', headers: { 'X-TT-Token': TOKEN } });
+await page.waitForURL(`${REMOTE}/`, { timeout: 10000 });
 await page.waitForSelector('.topbar', { timeout: 20000 });
 await page.waitForTimeout(5000);
 out.topbar = (await page.textContent('.topbar')).slice(0, 60);

@@ -1,16 +1,17 @@
 // Places every tt.* drawing tool on the live chart from code and checks each paints without errors.
 import { chromium } from 'playwright';
+const TT_PORT = process.env.TT_PORT || process.env.PORT || '8765'; // engine port (8765 = his dev engine)
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.type() + ': ' + m.text()); });
-await page.goto('http://localhost:5173/?port=8765&token=dev', { waitUntil: 'domcontentloaded' });
+page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('GL Driver Message')) errors.push(m.type() + ': ' + m.text()); }); // GL Driver Message: headless software-GL noise
+await page.goto(`http://localhost:5173/?port=${TT_PORT}&token=dev`, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.__ttWorkspace?.chart, null, { timeout: 30000 });
 await page.waitForTimeout(3000);
-const res = await page.evaluate(async () => {
+const res = await page.evaluate(async (TT_PORT) => {
   const chart = window.__ttWorkspace.chart;
-  const r = await fetch('http://127.0.0.1:8765/bars?account_id=paper&symbol=XAUUSD&timeframe=15&limit=300', { headers: { 'X-TT-Token': 'dev' } });
+  const r = await fetch(`http://127.0.0.1:${TT_PORT}/bars?account_id=paper&symbol=XAUUSD&timeframe=15&limit=300`, { headers: { 'X-TT-Token': 'dev' } });
   const bars = (await r.json()).map((b) => ({ ...b, time: b.time ?? b.t }));
   const n = bars.length;
   const at = (k, f) => ({ time: bars[Math.max(0, n - 1 - k)].time, price: bars[Math.max(0, n - 1 - k)][f] });
@@ -30,7 +31,7 @@ const res = await page.evaluate(async () => {
   }
   await new Promise((r) => setTimeout(r, 800));
   return { n, out, count: chart.drawings.all().length };
-});
+}, TT_PORT);
 console.log(JSON.stringify(res));
 await page.screenshot({ path: process.argv[2] || '/tmp/ui-draw.png' });
 console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'NO ERRORS');

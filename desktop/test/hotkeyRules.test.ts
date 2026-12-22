@@ -1,0 +1,155 @@
+// Safety rules of armed trading hotkeys and click-to-place: key-combo names, conflicts with the app's
+// shortcuts, typing detection, arming / lot cap / stop-loss checks, reverse sizing, pending order types.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  HOTKEYS_OFF, actionFor, bindingConflict, clickStopSource, comboOf, hotkeyBlocked, isTypingTarget, normalizeCombo,
+  nothingToDo, parseBindings, pendingTypeFor, reversePlan, roundToDigits, stopOnRightSide, tpFromR,
+} from '../src/panels/hotkeyRules.ts';
+import { workspaceImportEntries, workspaceKeyAllowed } from '../src/panels/tradeRules.ts';
+
+const prefs = { lots: 0.1, slPips: 20, tpPips: 0, maxLots: 0.5 };
+const ARMED = { on: true, allowLive: false };
+const ARMED_LIVE = { on: true, allowLive: true };
+
+test('comboOf names keys by their physical key, modifiers in a fixed order', () => {
+  assert.equal(comboOf({ key: 'b', code: 'KeyB', altKey: true }), 'Alt+B');
+  assert.equal(comboOf({ key: '∫', code: 'KeyB', altKey: true }), 'Alt+B'); // Mac option letter
+  assert.equal(comboOf({ key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true, altKey: true }), 'Ctrl+Alt+Shift+B');
+  assert.equal(comboOf({ key: '1', code: 'Digit1', ctrlKey: true }), 'Ctrl+1');
+  assert.equal(comboOf({ key: 'F2', code: 'F2' }), 'F2');
+  assert.equal(comboOf({ key: 'ArrowUp', code: 'ArrowUp', ctrlKey: true }), 'Ctrl+Up');
+  assert.equal(comboOf({ key: 'Alt', code: 'AltLeft', altKey: true }), null);
+  assert.equal(comboOf({ key: 'Shift', code: 'ShiftLeft', shiftKey: true }), null);
+  assert.equal(comboOf({ key: 'x', code: 'KeyX', metaKey: true }), 'Ctrl+X');
+});
+
+test('normalizeCombo reads typed and stored forms', () => {
+  assert.equal(normalizeCombo('alt + b'), 'Alt+B');
+  assert.equal(normalizeCombo('Shift+Control+F2'), 'Ctrl+Shift+F2');
+  assert.equal(normalizeCombo('Alt+B+C'), null);
+  assert.equal(normalizeCombo('Ctrl+'), null);
+  assert.equal(normalizeCombo(''), null);
+});
+
+test('bindings that clash with app, chart or browser keys are refused', () => {
+  assert.match(bindingConflict('Ctrl+K', 'buy', {})!, /Command bar/);
+  assert.match(bindingConflict('Alt+T', 'buy', {})!, /theme/);
+  assert.match(bindingConflict('Alt+3', 'buy', {})!, /workspace/i);
+  assert.match(bindingConflict('Ctrl+Z', 'buy', {})!, /Undo/);
+  assert.match(bindingConflict('F5', 'buy', {})!, /Reload/);
+  assert.match(bindingConflict('B', 'buy', {})!, /Ctrl or Alt/); // plain letters change the chart symbol
+  assert.match(bindingConflict('Shift+B', 'buy', {})!, /Ctrl or Alt/);
+  assert.match(bindingConflict('5', 'buy', {})!, /Ctrl or Alt/);
+  assert.match(bindingConflict('Alt+Shift+B', 'sell', { buy: 'Alt+Shift+B' })!, /already bound/);
+  assert.equal(bindingConflict('Alt+Shift+B', 'buy', { buy: 'Alt+Shift+B' }), null); // rebinding itself
+  assert.equal(bindingConflict('Alt+B', 'buy', {}), null);
+  assert.equal(bindingConflict('F2', 'flatten', {}), null);
+  assert.equal(bindingConflict('Ctrl+Alt+B', 'buy', {}), null);
+  assert.ok(bindingConflict('nonsense+', 'buy', {}));
+});
+
+test('parseBindings keeps only usable, distinct bindings and drops junk', () => {
+  assert.deepEqual(parseBindings(null), {});
+  assert.deepEqual(parseBindings('not json'), {});
+  assert.deepEqual(parseBindings('[1,2]'), {});
+  const b = parseBindings(JSON.stringify({ buy: 'alt+b', sell: 'Alt+B', flatten: 'Ctrl+K', reverse: 'F2', armed: true, bogus: 'Alt+Q' }));
+  assert.deepEqual(b, { buy: 'Alt+B', reverse: 'F2' }); // sell duplicates buy, flatten clashes with the command bar
+});
+
+test('actionFor matches bindings and never fires on auto-repeat', () => {
+  const b = { buy: 'Alt+B', sell: 'Alt+S' };
+  assert.equal(actionFor({ key: 'b', code: 'KeyB', altKey: true }, b), 'buy');
+  assert.equal(actionFor({ key: 's', code: 'KeyS', altKey: true }, b), 'sell');
+  assert.equal(actionFor({ key: 'b', code: 'KeyB', altKey: true, repeat: true }, b), null);
+  assert.equal(actionFor({ key: 'b', code: 'KeyB' }, b), null);
+  assert.equal(actionFor({ key: 'b', code: 'KeyB', altKey: true }, {}), null); // default: nothing bound
+});
+
+test('isTypingTarget: fields, editors and dialogs keep the keys', () => {
+  const el = (tagName: string, extra: any = {}) => ({ tagName, getAttribute: (n: string) => extra.attrs?.[n] ?? null, closest: (s: string) => (extra.inside && s.includes(extra.inside) ? {} : null), ...extra });
+  assert.ok(isTypingTarget(el('INPUT')));
+  assert.ok(isTypingTarget(el('INPUT', { type: 'number' })));
+  assert.ok(!isTypingTarget(el('INPUT', { type: 'checkbox' })));
+  assert.ok(isTypingTarget(el('TEXTAREA')));
+  assert.ok(isTypingTarget(el('SELECT')));
+  assert.ok(isTypingTarget(el('DIV', { isContentEditable: true })));
+  assert.ok(isTypingTarget(el('DIV', { inside: '.cm-editor' })));
+  assert.ok(isTypingTarget(el('BUTTON', { inside: '.modal' })));
+  assert.ok(isTypingTarget(el('DIV', { attrs: { role: 'textbox' } })));
+  assert.ok(!isTypingTarget(el('CANVAS')));
+  assert.ok(!isTypingTarget(el('BODY')));
+  assert.ok(!isTypingTarget(null));
+});
+
+test('hotkeyBlocked: armed per account, real money needs the typed switch and the cap', () => {
+  assert.match(hotkeyBlocked('buy', HOTKEYS_OFF, prefs, 'demo')!, /not armed/);
+  assert.match(hotkeyBlocked('flatten', HOTKEYS_OFF, prefs, 'demo')!, /not armed/);
+  assert.equal(hotkeyBlocked('buy', ARMED, prefs, 'demo'), null);
+  assert.match(hotkeyBlocked('buy', ARMED, prefs, undefined)!, /not loaded/);
+  for (const k of ['live', 'prop']) {
+    assert.match(hotkeyBlocked('buy', ARMED, prefs, k)!, new RegExp(`not allowed on this ${k.toUpperCase()}`));
+    assert.match(hotkeyBlocked('flatten', ARMED, prefs, k)!, /not allowed/);
+    assert.equal(hotkeyBlocked('buy', ARMED_LIVE, prefs, k), null);
+    assert.match(hotkeyBlocked('buy', ARMED_LIVE, { ...prefs, lots: 0.6 }, k)!, /above the cap of 0.5/);
+    assert.match(hotkeyBlocked('reverse', ARMED_LIVE, prefs, k, 2)!, /2 lots is above the cap/);
+    assert.match(hotkeyBlocked('buy', ARMED_LIVE, { ...prefs, maxLots: 0 }, k)!, /lot cap/);
+  }
+  assert.equal(hotkeyBlocked('buy', ARMED, { ...prefs, lots: 5 }, 'demo'), null); // the cap is for real money
+});
+
+test('an order hotkey without a stop loss is refused before anything is sent', () => {
+  assert.match(hotkeyBlocked('buy', ARMED, { ...prefs, slPips: 0 }, 'demo')!, /stop loss/);
+  assert.match(hotkeyBlocked('reverse', ARMED, { ...prefs, slPips: 0 }, 'demo', 0.1)!, /stop loss/);
+  assert.equal(hotkeyBlocked('flatten', ARMED, { ...prefs, slPips: 0 }, 'demo'), null); // closing needs no SL
+  assert.match(hotkeyBlocked('sell', ARMED, { ...prefs, lots: 0 }, 'demo')!, /lots/);
+});
+
+test('reversePlan nets the symbol and nothingToDo explains empty actions', () => {
+  const pos = [
+    { symbol: 'XAUUSD', side: 'buy', volume: 0.3 }, { symbol: 'XAUUSD', side: 'sell', volume: 0.1 }, { symbol: 'EURUSD', side: 'sell', volume: 1 },
+  ];
+  assert.deepEqual(reversePlan(pos, 'XAUUSD'), { close: 2, side: 'sell', volume: 0.2 });
+  assert.deepEqual(reversePlan(pos, 'EURUSD'), { close: 1, side: 'buy', volume: 1 });
+  assert.equal(reversePlan(pos, 'GBPUSD'), null);
+  assert.equal(reversePlan([{ symbol: 'X', side: 'buy', volume: 0.1 }, { symbol: 'X', side: 'sell', volume: 0.1 }], 'X'), null); // hedged flat
+  assert.match(nothingToDo('flatten', pos, [], 'GBPUSD')!, /no open position/);
+  assert.match(nothingToDo('cancelPendings', pos, [{ symbol: 'EURUSD' }], 'XAUUSD')!, /no pending/);
+  assert.equal(nothingToDo('cancelPendings', pos, [{ symbol: 'XAUUSD' }], 'XAUUSD'), null);
+  assert.equal(nothingToDo('buy', [], [], 'XAUUSD'), null);
+});
+
+test('pendingTypeFor: limit on the better side of the market, stop on the other', () => {
+  const q = { bid: 2650, ask: 2650.2 };
+  assert.equal(pendingTypeFor('buy', 2640, q), 'limit');
+  assert.equal(pendingTypeFor('buy', 2660, q), 'stop');
+  assert.equal(pendingTypeFor('sell', 2660, q), 'limit');
+  assert.equal(pendingTypeFor('sell', 2640, q), 'stop');
+  assert.equal(pendingTypeFor('buy', 2650.2, q), null);
+  assert.equal(pendingTypeFor('buy', 0, q), null);
+  assert.equal(pendingTypeFor('buy', 2640, { bid: 0, ask: 0 }), null);
+});
+
+test('click-to-place levels: stop source, side check, R targets, rounding', () => {
+  const t = { sl: '30', slUnit: 'pips' as const, tp: '2', tpUnit: 'r' as const, sizeBy: 'risk' as const, lots: '0.01', riskPct: '1' };
+  assert.deepEqual(clickStopSource(t, 15), { value: 30, unit: 'pips', from: 'ticket' });
+  assert.deepEqual(clickStopSource({ ...t, sl: '' }, 15), { value: 15, unit: 'pips', from: 'oneclick' });
+  assert.deepEqual(clickStopSource(null, 15), { value: 15, unit: 'pips', from: 'oneclick' });
+  assert.equal(clickStopSource({ ...t, sl: '' }, 0), null); // no stop anywhere: nothing can be placed
+  assert.equal(clickStopSource({ ...t, sl: '-3' }, 0), null);
+  assert.deepEqual(clickStopSource({ ...t, sl: '2630,5', slUnit: 'price' }, 0), { value: 2630.5, unit: 'price', from: 'ticket' });
+  assert.ok(stopOnRightSide('buy', 2640, 2635));
+  assert.ok(!stopOnRightSide('buy', 2640, 2645));
+  assert.ok(stopOnRightSide('sell', 2640, 2645));
+  assert.ok(!stopOnRightSide('sell', 2640, 2640));
+  assert.equal(tpFromR('buy', 2640, 2635, 2, 2), 2650);
+  assert.equal(tpFromR('sell', 1.1, 1.101, 1.5, 5), 1.0985);
+  assert.equal(roundToDigits(2640.123456, 2), 2640.12);
+  assert.equal(roundToDigits(1.234567, 5), 1.23457);
+});
+
+test('arming never travels in a workspace file; bindings are only preferences', () => {
+  assert.equal(workspaceKeyAllowed('tt.hotkeys.armed-off'), false);
+  assert.equal(workspaceKeyAllowed('tt.hotkeys.bindings'), true); // a binding does nothing until armed in this window
+  assert.deepEqual(workspaceImportEntries({ 'tt.hotkeys.armed-off': '1', 'tt.hotkeys.bindings': '{"buy":"Alt+B"}' }), [['tt.hotkeys.bindings', '{"buy":"Alt+B"}']]);
+});

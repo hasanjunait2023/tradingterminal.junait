@@ -181,3 +181,28 @@ def test_currency_strength_and_rating():
     assert s["USD"] < 0 < s["EUR"]
     up = bars_from([100 + i for i in range(250)])
     assert market.technical_rating(up) > 0  # every MA votes buy; flat oscillators may not
+
+
+TUE = 1_699_920_000_000  # 2023-11-14 00:00 UTC, a Tuesday
+
+
+def _hold_spec(**kw):
+    return bt.StrategySpec(long={"left": {"src": "close"}, "op": "crosses_above", "right": {"value": 100.5}},
+                           exit_long={"left": {"src": "close"}, "op": "crosses_below", "right": {"value": 100.5}},
+                           stop={"points": 2}, magnifier=False, **kw)
+
+
+def test_swap_charged_per_night_with_triple_wednesday():
+    b = bars_from([100] * 3 + [101] * 64 + [100] * 3, t0=TUE)
+    t = bt.run(_hold_spec(swap_long=-7.0), b, INST).trades[0]
+    # in Tue 04:00, out Thu 20:00: Tue->Wed rollover once, Wed->Thu three times = 4 nights
+    assert t.nights == 4 and t.swap == pytest.approx(-14.0)
+    assert t.pnl == pytest.approx(-50.0 - 14.0)
+    assert bt.run(_hold_spec(swap_long=-7.0, triple_swap_weekday=4), b, INST).trades[0].nights == 2
+
+
+def test_slippage_hits_market_entry_and_exit_not_targets():
+    b = bars_from([100] * 3 + [101] * 64 + [100] * 3, t0=TUE)
+    t = bt.run(_hold_spec(slippage=0.1), b, INST).trades[0]
+    assert t.entry == pytest.approx(101.1) and t.exit == pytest.approx(99.9)
+    assert t.pnl == pytest.approx((99.9 - 101.1) * 100 * t.volume)
