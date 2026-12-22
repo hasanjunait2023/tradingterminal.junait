@@ -102,7 +102,10 @@ class WorkerQueueTimeout(BrokerError):
 # F2 priority lanes: trade calls jump ahead of polls, ticks and history on the one serial
 # pipe per account (MT5 is serial per terminal, so this is scheduling, not parallelism).
 TRADE_METHODS = frozenset({"send", "modify_position", "close_position", "cancel_order"})
-BULK_METHODS = frozenset({"bars", "ticks"})  # history pages: slowest, least urgent
+BULK_METHODS = frozenset({"ticks"})  # tick-history pages: slowest, least urgent
+# "bars" is NOT bulk: it is the chart Boss is looking at. In the bulk lane it queued
+# behind 45 watchlist tick polls, hit the 15s queue timeout, and the chart stayed
+# blank forever (2026-12-22). Chart history rides the normal lane, trade still jumps.
 
 
 def method_priority(method: str) -> int:
@@ -184,7 +187,9 @@ class _PriorityLane:
 
     # ----- submission --------------------------------------------------------------
     def submit(self, method: str, args: tuple, kwargs: dict) -> _Job:
-        timeout = self.tick_queue_timeout_s if method == "tick" else self.queue_timeout_s
+        timeout = (self.tick_queue_timeout_s if method == "tick"
+                   else max(self.queue_timeout_s, 60.0) if method == "bars"  # MT5 history sync can be slow first time
+                   else self.queue_timeout_s)
         with self._cond:
             if not self._accepting:
                 raise WorkerDown(f"account worker is not running; {method} not executed")

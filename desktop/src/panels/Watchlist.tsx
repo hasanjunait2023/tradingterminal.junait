@@ -5,7 +5,7 @@ import { setChartSymbol } from '../lib/chartBridge';
 import {
   FLAG_COLORS, activeList, dayChange, digitsFor, filterByFlag, formatChange, formatPct,
   formatPrice, formatSpreadPips, groupSymbols, moveWithinGroup, nextListName, parseState,
-  resolveSymbol, sortSymbols, splitSup, type FlagColor, type WatchState,
+  resolveDeduped, resolveSymbol, sortSymbols, splitSup, type FlagColor, type WatchState,
 } from './watchlistRules';
 import './watchlist.css';
 
@@ -41,7 +41,7 @@ export function Watchlist() {
 
   const list = activeList(st);
   const available = useMemo(() => (all ? new Set(all.map((s) => s.toUpperCase())) : null), [all]);
-  const resolved = useMemo(() => list.symbols.map((s) => resolveSymbol(s, available)), [list.symbols, available]);
+  const resolved = useMemo(() => resolveDeduped(list.symbols, available), [list.symbols, available]);
   const visible = useMemo(() => {
     const pct: Record<string, number | null> = {};
     for (const s of resolved) pct[s] = stats[s]?.change_pct ?? null;
