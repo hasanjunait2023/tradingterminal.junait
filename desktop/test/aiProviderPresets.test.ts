@@ -2,7 +2,7 @@
 // which never carries the API key.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addPayload, detectedLine, formErrors, formFor, groupPresets, move, pickModel, priceLine, type Preset } from '../src/panels/aiProviders.ts';
+import { addPayload, detectedLine, formErrors, formFor, groupPresets, move, pickModel, priceLine, type Preset } from '../src/panels/aiProviderPresets.ts';
 
 const base = { base_url: '', model: '', models: [], needs_key: false, key_url: '', install_url: '', install_cmd: '', login_cmd: '',
   cli_kind: '', url_mode: 'fixed', native_tools: true, price_note: '', steps_en: ['a'], steps_bn: ['ক'], extra: {},
@@ -71,7 +71,7 @@ test('fallback moves and price lines', () => {
 });
 
 // ----- 2026-12-22: the free-tier router (FreeLLMAPI) and the Antigravity CLI -------------------------------------------
-import { keyHint, presetWarning, servedByNote } from '../src/panels/aiProviders.ts';
+import { keyHint, presetWarning, servedByNote } from '../src/panels/aiProviderPresets.ts';
 
 const router: Preset = { ...base, id: 'freellmapi', group: 'router', label: 'FreeLLMAPI', kind: 'openai_compatible', url_mode: 'local',
   needs_key: true, base_url: 'http://127.0.0.1:31415/v1', model: 'auto',

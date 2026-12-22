@@ -6,7 +6,7 @@ PC setup/verify handover (what was installed on Junait's PC, problems, fixes, op
 
 ## 2026-12-22 evening: AI provider presets (any AI without getting stuck)
 
-AI settings > Providers (`desktop/src/panels/AIProviders.tsx`, `aiProviders.ts`): ready cards grouped Subscriptions /
+AI settings > Providers (`desktop/src/panels/AIProviders.tsx`, `aiProviderPresets.ts`): ready cards grouped Subscriptions /
 API key / Local, each with Bangla setup steps, what was found on the PC (CLI on PATH, local server answering, key
 saved), model picker with prices, key field (password, straight to the credential store), Test connection with a
 Bangla + English reason, fallback order (up/down/save), remove.
@@ -23,7 +23,7 @@ Bangla + English reason, fallback order (up/down/save), remove.
   never run or shown, the model gets one correction note, then a clear error. The fallback chain now records which
   provider failed and why (`fallbacks` in the usage event, `code` on each fallback event).
 - Tests: `engine/tests/test_ai_presets.py` (37, fake CLI scripts incl. not logged in, timeout, missing program, bad
-  tool blocks, Windows paths and shims as pure functions); `desktop/test/aiProviders.test.ts` (5);
+  tool blocks, Windows paths and shims as pure functions); `desktop/test/aiProviderPresets.test.ts` (5);
   `tests-ui/ui_ai_presets.mjs` (21 checks, mock OpenAI-compatible server + fake `claude`, zero page errors).
   Engine 643 passed, desktop 122 passed, `ui_ai_presets`, `ui_ai_settings`, `ui_ai` pass.
 - Not verified here (needs his PC and accounts): the real CLIs' logins and outputs, Windows `.cmd` shims on disk,
@@ -55,7 +55,7 @@ Bangla + English reason, fallback order (up/down/save), remove.
   - Tests: `engine/tests/test_ai_presets_router_agy.py` (31: mock router with X-Routed-Via, 401/429/5xx, fallback,
     usage/audit, detection on both ports with and without the key, routes; argv, settings, stdin, env, Windows dir,
     stream-json parsing and failures, fake `agy` checking stdin, settings outside the cwd and no keys);
-    `desktop/test/aiProviders.test.ts` (+6); `tests-ui/ui_ai_presets.mjs` (now 45 checks incl. both cards, the warning
+    `desktop/test/aiProviderPresets.test.ts` (+6); `tests-ui/ui_ai_presets.mjs` (now 45 checks incl. both cards, the warning
     badge and the served model). Engine 674 passed, desktop 128 passed, browser test passes (engine on 8801).
 
 ## 2026-12-22 afternoon: bug hunt and UI unslop
