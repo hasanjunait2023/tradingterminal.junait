@@ -8,8 +8,25 @@ import { hotkeySheetGroup } from './TradeHotkeys';
 import { workspaceExportEntries, workspaceImportEntries } from './tradeRules';
 import { TiltMeter } from './Journal2';
 import { Icon } from './Icon';
+import { api } from '../lib/api';
 
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
+export function DiskGuard() {
+  const [disk, setDisk] = useState<{ free_bytes: number; level: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => api('/disk').then((d) => { if (alive) setDisk(d); }).catch(() => {});
+    load();
+    const t = setInterval(load, 60_000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  if (!disk || disk.level === 'ok' || disk.level === 'unknown') return null;
+  const gib = (disk.free_bytes / 1073741824).toFixed(1);
+  return <span className={disk.level === 'critical' ? 'bad' : 'warn'}
+    title="Free space on the data drive. Below 2 GiB, recording and history downloads stop to protect the journal; orders are never blocked.">
+    Disk {gib} GiB free{disk.level === 'critical' ? ' — recording stopped' : ''}</span>;
+}
+
 export function StatusBar() {
   const a = useApp((s) => s.accounts[s.activeAccount]);
   const positions = useApp((s) => s.positions[s.activeAccount]);
@@ -30,6 +47,7 @@ export function StatusBar() {
       {a.paused_until_ms ? <span className="bad" title="Set in Settings, Risk rules">Paused after {a.loss_streak} losses until {new Date(a.paused_until_ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}
       {a.cooldowns && Object.keys(a.cooldowns).length ? <span className="warn" title="No new order on these symbols until the time shown">Cooldown: {Object.entries(a.cooldowns).map(([k, v]) => `${k} ${new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`).join(', ')}</span> : null}
       <TiltMeter />
+      <DiskGuard />
       <span className="spacer" />
       <a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>
       <span>Total P/L <b className={pl >= 0 ? 'good' : 'bad'}>{pl >= 0 ? '+' : ''}{f(pl)}</b></span>

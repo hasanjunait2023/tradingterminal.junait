@@ -422,6 +422,32 @@ def bitlocker_check(path: str, run: Callable[..., "object"] | None = None, platf
                  "localized Windows or no BitLocker tools); run as admin to see: manage-bde -status " + drive)
 
 
+def disk_space_check(path, usage=shutil.disk_usage) -> Check:
+    """F4: free space on the data drive. WARN < 5 GiB, FAIL < 2 GiB (recording/backfill refused there)."""
+    from . import diskguard as dg
+
+    st = dg.disk_status(path, usage)
+    free = st["free_bytes"]
+    fix = ("Free space on this drive, or move the data folder / order-flow recordings to a drive with room "
+           "(e.g. D:). Recording and history downloads stop below 2 GiB free; orders are never blocked")
+    if st["level"] == "critical":
+        return Check("disk-space", "FAIL",
+                     f"only {dg.gib(free)} free where the data folder lives: recording/backfill are refused "
+                     "and a full disk would break journal writes mid-trading; orders are never blocked", fix)
+    if st["level"] == "warn":
+        return Check("disk-space", "WARN", f"{dg.gib(free)} free where the data folder lives (warn below 5 GiB)", fix)
+    if st["level"] == "unknown":
+        return Check("disk-space", "INFO", "couldn't read free space for the data drive")
+    return Check("disk-space", "OK", f"{dg.gib(free)} free where the data folder lives")
+
+
+def _disk_space() -> Check:
+    try:
+        return disk_space_check(data_dir())
+    except Exception as e:  # noqa: BLE001 - a health check must never crash doctor
+        return Check("disk-space", "INFO", f"couldn't check free space: {e}")
+
+
 def _bitlocker() -> Check:
     try:
         return bitlocker_check(str(data_dir()))
@@ -441,6 +467,7 @@ def run() -> list[Check]:
         pass
     checks += _tools()
     checks += _mt5_ai()
+    checks.append(_disk_space())
     checks.append(_bitlocker())
     return checks
 

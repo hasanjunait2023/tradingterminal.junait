@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from .. import diskguard as dg
 from .core import Book, Trade
 
 log = logging.getLogger(__name__)
@@ -366,7 +367,8 @@ class Recorder:
     def __init__(self, root: Path, source_factory: Callable[[str, str], Any], emit: Callable[[dict], None] = lambda e: None,
                  session_cap: int = DEFAULT_SESSION_CAP, total_cap: int = DEFAULT_TOTAL_CAP,
                  retention_days: float = DEFAULT_RETENTION_DAYS, clock: Callable[[], float] = time.time,
-                 protect: Callable[[], set[str]] = set) -> None:
+                 protect: Callable[[], set[str]] = set,
+                 disk_free: Callable[[Any], int] = dg.disk_free) -> None:
         self.root = root
         self.factory = source_factory
         self.emit = emit
@@ -376,15 +378,25 @@ class Recorder:
         self.clock = clock
         self.active: dict[str, Recording] = {}
         self.protect = protect  # sessions open in replay, never pruned
+        self.disk_free = disk_free  # injectable for tests; F4 disk guard
         self.custom: dict[str, Any] = {}  # settings the user changed; the rest follow the defaults of this version
         self.state_file = root / "recorder.json"
 
     def _now_ms(self) -> int:
         return int(self.clock() * 1000)
 
+    def free_bytes(self) -> int:
+        return self.disk_free(self.root)
+
+    def effective_total_cap(self) -> int:
+        """Configured cap, but never more than 25% of the free space actually on the disk (F4)."""
+        return dg.effective_total_cap(self.total_cap, self.free_bytes())
+
     def settings(self) -> dict[str, Any]:
+        free = self.free_bytes()
         return {"session_cap": self.session_cap, "total_cap": self.total_cap, "retention_days": self.retention_days,
-                "root": str(self.root)}
+                "root": str(self.root), "effective_total_cap": dg.effective_total_cap(self.total_cap, free),
+                "disk_free_bytes": free, "disk_level": dg.disk_level(free)}
 
     def configure(self, session_cap: Optional[int] = None, total_cap: Optional[int] = None,
                   retention_days: Optional[float] = None) -> dict[str, Any]:
@@ -445,8 +457,11 @@ class Recorder:
         existing = self.find(source, symbol)
         if existing:
             return existing.info()
+        free = self.free_bytes()
+        if not dg.recording_allowed(free):
+            raise ValueError(dg.block_message("order-flow recording", free))
         src = self.factory(source, symbol)  # raises ValueError for an unknown source
-        await asyncio.to_thread(prune, self.root, self.retention_days, self.total_cap,
+        await asyncio.to_thread(prune, self.root, self.retention_days, self.effective_total_cap(),
                                 set(self.active) | set(self.protect()))
         now = self._now_ms()
         sid = make_session_id(source, symbol, now)
@@ -544,12 +559,16 @@ class Recorder:
                 log.info("recording %s write failed: %s", rec.sid, e)
                 asyncio.create_task(self.stop(rec.sid, "error", f"write failed: {e}"[:200]))
                 return
+            if time.monotonic() - last_prune > 60 and not dg.recording_allowed(self.free_bytes()):
+                asyncio.create_task(self.stop(rec.sid, "capped",
+                                              "disk guard: free space fell below 2 GiB; recording stopped, orders unaffected"))
+                return
             if rec.bytes >= rec.writer.max_bytes:
                 asyncio.create_task(self.stop(rec.sid, "capped", f"reached the {rec.writer.max_bytes // 1048576} MB session cap"))
                 return
             if time.monotonic() - last_prune > 600:
                 last_prune = time.monotonic()
-                await asyncio.to_thread(prune, self.root, self.retention_days, self.total_cap,
+                await asyncio.to_thread(prune, self.root, self.retention_days, self.effective_total_cap(),
                                         set(self.active) | set(self.protect()))
             if time.monotonic() - last_emit > 2:
                 last_emit = time.monotonic()

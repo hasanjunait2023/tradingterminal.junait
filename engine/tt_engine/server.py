@@ -25,7 +25,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import conditions as cnd, crypto, journal, planner, secrets
+from . import conditions as cnd, crypto, diskguard, journal, planner, secrets
 from .alerts import AlertRule, NotifySettings
 from .backtest import StrategySpec
 from . import montecarlo, optimize as opt_mod, statement
@@ -297,6 +297,13 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     @app.get("/health")
     async def health():
         return {"ok": True, "time_ms": now_ms()}
+
+    @app.get("/disk", dependencies=A)
+    async def disk():
+        """F4 disk guard for the status bar: free space where the data folder lives."""
+        from pathlib import Path
+        base = Path(str(getattr(engine.store, "path", ":memory:")))
+        return diskguard.disk_status(base.parent if str(base) != ":memory:" else ".")
 
     @app.get("/accounts", dependencies=A)
     async def accounts():
