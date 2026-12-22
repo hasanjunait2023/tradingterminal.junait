@@ -53,3 +53,9 @@ button.rec-on .rec-dot { animation: rec-blink 1s steps(2, start) infinite; }
 .of-book-badge { padding:2px 7px; border-radius:var(--r); font-size:11px; font-weight:600; white-space:nowrap; }
 .of-book-real { background:color-mix(in srgb, var(--good) 18%, var(--panel)); color:var(--good); }
 .of-book-proxy, .of-book-sim, .of-book-replay, .of-book-unknown { background:color-mix(in srgb, var(--warn) 20%, var(--panel)); color:var(--warn); }
+
+/* Smart Tape filter bar (the tape itself is canvas, painted with the order-flow panel) */
+.of-tape-bar { display:flex; align-items:center; gap:10px; padding:4px 8px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; font-size:12px; }
+.of-tape-bar label { display:inline-flex; align-items:center; gap:4px; color:var(--muted); }
+.of-tape-bar select { padding:2px 4px; }
+.of-tape-label { color:var(--warn); max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

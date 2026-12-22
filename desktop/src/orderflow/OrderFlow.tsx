@@ -12,10 +12,11 @@ import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './
 import { FlowTools, useFx } from './FlowTools';
 import { classifyBook, depthSeries, heatScale, rasterizeHeat, thinDepth, uniformCols, visibleRange, type BookInfo, type HeatRaster } from './bookmap';
 import { ReplayBar } from './ReplayBar';
+import { parseTapeSettings, tapeLabel, type TapeEntry, type TapeSettings } from './smartTape';
 
 type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
-const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 48, DEPTH_H = 46, RIGHT_PAD = 36;
+const AXIS_W = 66, DOM_W = 210, TAPE_W = 248, CVD_H = 60, STATS_H = 48, DEPTH_H = 46, RIGHT_PAD = 36;
 const LUT = heatPalette();
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
@@ -30,6 +31,9 @@ export function OrderFlowPanel() {
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('tt.of.mode') as Mode) || 'heatmap');
   const [showDom, setShowDom] = useState(true);
   const [showDepth, setShowDepth] = useState(() => localStorage.getItem('tt.of.depth') !== '0');
+  const [showTape, setShowTape] = useState(() => localStorage.getItem('tt.of.tape.on') !== '0');
+  const [tapeCfg, setTapeCfg] = useState<TapeSettings>(() => parseTapeSettings(localStorage.getItem('tt.of.tape')));
+  const [tapePaused, setTapePaused] = useState(false);
   const [sources, setSources] = useState<{ id: string; label: string }[]>([]);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,9 +69,22 @@ export function OrderFlowPanel() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const model = useRef(new OrderFlowModel());
   const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0 });
-  const ui = useRef({ mode, showDom, showDepth, book, dirty: true, hover: null as null | { x: number; y: number }, fx, cluster });
+  const tapeProxyFor = following && resolution.kind === 'mapped' && resolution.mapping.proxy ? resolution.chart : null;
+  const tapeHead = tapeLabel(effSource || source, effSymbol || symbol, tapeProxyFor);
+  const ui = useRef({
+    mode, showDom, showDepth, book, showTape, tapeHead, dirty: true,
+    hover: null as null | { x: number; y: number }, fx, cluster,
+    tapeFrozen: null as TapeEntry[] | null,
+  });
   ui.current.mode = mode; ui.current.showDom = showDom; ui.current.showDepth = showDepth; ui.current.book = book;
+  ui.current.showTape = showTape; ui.current.tapeHead = tapeHead;
   ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
+  model.current.tape.settings = tapeCfg;
+  const toggleTapePause = () => {
+    if (tapePaused) { ui.current.tapeFrozen = null; setTapePaused(false); }
+    else { ui.current.tapeFrozen = model.current.tape.visible(200); setTapePaused(true); }
+    ui.current.dirty = true;
+  };
   const markDirty = useCallback(() => { ui.current.dirty = true; }, []);
   const openReplay = (sid: string) => {
     if (source !== 'replay') localStorage.setItem('tt.of.prev', JSON.stringify({ source, symbol }));
@@ -84,7 +101,9 @@ export function OrderFlowPanel() {
     localStorage.setItem('tt.of.tf', String(tf)); localStorage.setItem('tt.of.step', step); localStorage.setItem('tt.of.mode', mode);
     localStorage.setItem('tt.of.follow', follow ? '1' : '0'); localStorage.setItem('tt.of.cluster', cluster);
     localStorage.setItem('tt.of.depth', showDepth ? '1' : '0');
-  }, [source, symbol, tf, step, mode, follow, cluster, showDepth]);
+    localStorage.setItem('tt.of.tape.on', showTape ? '1' : '0');
+    localStorage.setItem('tt.of.tape', JSON.stringify(tapeCfg));
+  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg]);
 
   useEffect(() => { api('/orderflow/sources').then(setSources).catch(() => {}); }, []);
 
@@ -146,11 +165,12 @@ export function OrderFlowPanel() {
     const loop = (ts: number) => {
       raf = requestAnimationFrame(loop);
       if (w < 50 || h < 50) return;
-      const live = ui.current.mode === 'heatmap' && ts - lastDraw > 100; // time axis moves on its own
+      const live = (ui.current.mode === 'heatmap' && ts - lastDraw > 100) // time axis moves on its own
+        || (ui.current.showTape && !ui.current.tapeFrozen && ts - lastDraw > 250); // tape speed decays
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster);
+      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster, ui.current.showTape, ui.current.tapeHead, ui.current.tapeFrozen);
     };
     raf = requestAnimationFrame(loop);
 
@@ -231,6 +251,7 @@ export function OrderFlowPanel() {
         <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder (display only — clicking it never places an order)">DOM · display only</button>
         <button className={showDepth ? 'on' : ''} onClick={() => setShowDepth(!showDepth)} title="Depth-history strip under the heatmap: total resting bid vs ask size in the visible band over time">Depth history</button>
         {book ? <span className={`of-book-badge of-book-${book.kind}`} title={book.detail}>{book.badge}</span> : null}
+        <button className={showTape ? 'on' : ''} onClick={() => setShowTape(!showTape)} title="Smart Tape: filtered time & sales — clustered big prints, absorption hints, tape speed (ATAS-style)">Smart tape</button>
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan · double-click: follow</span>
       </div>
@@ -239,6 +260,32 @@ export function OrderFlowPanel() {
       {following && resolution.kind === 'unmapped'
         ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
       {showMap ? <MappingTable mappings={mappings} onChange={saveMappings} /> : null}
+      {showTape ? (
+        <div className="of-tape-bar">
+          <b>Smart tape</b>
+          <span className="of-tape-label" title={tapeHead}>{tapeHead}</span>
+          <label>Min
+            <select value={tapeCfg.minMult} onChange={(e) => setTapeCfg({ ...tapeCfg, minMult: Number(e.target.value) })} title="Minimum size as a multiple of the stream's big-trade size (p99.5 of seed history). Absorption prints always show.">
+              {[0, 0.5, 1, 2, 3, 5, 10].map((x) => <option key={x} value={x}>{x === 0 ? 'all' : `${x}× big`}</option>)}
+            </select>
+          </label>
+          <label>Side
+            <select value={tapeCfg.side} onChange={(e) => setTapeCfg({ ...tapeCfg, side: e.target.value as TapeSettings['side'] })}>
+              <option value="all">both</option><option value="buy">buys</option><option value="sell">sells</option>
+            </select>
+          </label>
+          <label>Cluster
+            <select value={tapeCfg.clusterMs} onChange={(e) => setTapeCfg({ ...tapeCfg, clusterMs: Number(e.target.value) })} title="Merge consecutive same-side prints at the same price row within this window">
+              {[0, 100, 250, 500, 1000].map((x) => <option key={x} value={x}>{x === 0 ? 'off' : `${x}ms`}</option>)}
+            </select>
+          </label>
+          <label className="inline" title="Only prints flagged as possible absorption (heavy aggressive volume, price held)">
+            <input type="checkbox" checked={tapeCfg.absorptionOnly} onChange={(e) => setTapeCfg({ ...tapeCfg, absorptionOnly: e.target.checked })} /> absorption only
+          </label>
+          <button className={tapePaused ? 'on' : ''} onClick={toggleTapePause} title="Freeze the tape display (the stream keeps recording underneath)">{tapePaused ? '▶ live' : '❚❚ pause'}</button>
+          {tapePaused ? <span className="warn">paused — display frozen</span> : null}
+        </div>
+      ) : null}
       <ReplayBar source={effSource} symbol={effSymbol} streamKey={streamKey} model={model.current} onReplay={openReplay} onExit={exitReplay} markDirty={markDirty} />
       <div className="of-canvas" ref={host}><canvas ref={canvas} /></div>
     </div>
@@ -251,9 +298,11 @@ interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | n
 function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D, cache: HeatCache,
   w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, showDepth: boolean,
   book: BookInfo | null, hover: { x: number; y: number } | null,
-  fx: FxSettings = FX_DEFAULT, cluster: ClusterMode = 'bidask') {
+  fx: FxSettings = FX_DEFAULT, cluster: ClusterMode = 'bidask',
+  showTape = false, tapeHead = '', tapeFrozen: TapeEntry[] | null = null) {
   const domW = showDom ? DOM_W : 0;
-  const mainW = w - AXIS_W - domW;
+  const tapeW = showTape && w > 760 ? TAPE_W : 0; // never squeeze the chart out for the tape
+  const mainW = w - AXIS_W - domW - tapeW;
   const statsH = mode === 'footprint' ? STATS_H : 0;
   const depthH = mode === 'heatmap' && showDepth ? DEPTH_H : 0;
   const mainH = h - CVD_H - statsH - depthH;
@@ -262,7 +311,8 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   ctx.textBaseline = 'middle';
   if (!isFinite(m.last) || mainW < 40 || mainH < 40) {
     ctx.fillStyle = C.muted; ctx.textAlign = 'center';
-    ctx.fillText(m.status ? `${m.status} ${m.detail}` : 'Waiting for data…', w / 2, h / 2);
+    ctx.fillText(m.status ? `${m.status} ${m.detail}` : 'Waiting for data…', (w - tapeW) / 2, h / 2);
+    if (tapeW) drawTape(ctx, w - tapeW, tapeW, h, m, tapeHead, tapeFrozen);
     return;
   }
   const step = m.step, dec = decimalsFor(step);
@@ -307,6 +357,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
 
   drawAxis(ctx, mainW, mainH, m, v, nRows, rowPrice, rowY, yOf, dec, every);
   if (showDom) drawDom(ctx, mainW + AXIS_W, domW, mainH, m, v, nRows, rowPrice, rowY);
+  if (tapeW) drawTape(ctx, w - tapeW, tapeW, h, m, tapeHead, tapeFrozen);
   if (mode === 'footprint') drawStats(ctx, mainW, mainH, m, v);
   if (depthH) drawDepthHistory(ctx, mainW, mainH, depthH, m, v, book);
   drawCvd(ctx, mainW, mainH + statsH + depthH, m, v, mode);
@@ -709,4 +760,89 @@ function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: Or
 function niceTime(ms: number) {
   const steps = [1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000];
   return steps.find((s) => s >= ms) ?? 3600000;
+}
+
+/** Smart Tape column: provenance + speed gauge + newest filtered prints. Canvas only, bounded rows. */
+function drawTape(ctx: CanvasRenderingContext2D, x0: number, w: number, h: number, m: OrderFlowModel,
+  head: string, frozen: TapeEntry[] | null) {
+  ctx.save();
+  ctx.fillStyle = '#17181b'; ctx.fillRect(x0, 0, w, h);
+  ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(x0 + 0.5, 0); ctx.lineTo(x0 + 0.5, h); ctx.stroke();
+  ctx.textBaseline = 'middle';
+  const pad = 8, innerW = w - pad * 2;
+  // header: provenance first — real venue prints, proxy named, never broker flow
+  ctx.fillStyle = '#1d1e22'; ctx.fillRect(x0, 0, w, 52);
+  ctx.font = 'bold 11px Inter, system-ui, sans-serif'; ctx.fillStyle = C.text; ctx.textAlign = 'left';
+  ctx.fillText(frozen ? 'SMART TAPE ❚❚ paused' : 'SMART TAPE', x0 + pad, 11);
+  ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = '#f0c040';
+  const words = head.split(' ');
+  let line = '', ly = 26;
+  for (const word of words) {
+    if (ctx.measureText(`${line} ${word}`).width > innerW && line) {
+      ctx.fillText(line, x0 + pad, ly); ly += 12; line = word;
+      if (ly > 46) break;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  if (line && ly <= 46) ctx.fillText(line, x0 + pad, ly);
+  // speed gauge
+  const sp = m.tape.speed(m.nowMs());
+  const gy = 62;
+  ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.fillStyle = C.muted;
+  ctx.fillText(`speed ${sp.tps1}/s · avg5 ${sp.tps5.toFixed(1)}/s · qty5 ${fmtQty(sp.qps5)}/s`, x0 + pad, gy);
+  const ratio = sp.ratio > 0 ? sp.ratio : 0;
+  ctx.fillStyle = '#26282d'; ctx.fillRect(x0 + pad, gy + 8, innerW, 6);
+  const fill = Math.min(1, ratio / 4);
+  ctx.fillStyle = sp.burst ? '#ff9800' : ratio >= 1.5 ? '#f0c040' : C.buy;
+  ctx.fillRect(x0 + pad, gy + 8, innerW * fill, 6);
+  ctx.fillStyle = sp.burst ? '#ff9800' : C.muted; ctx.textAlign = 'right';
+  ctx.fillText(sp.burst ? `BURST ×${ratio.toFixed(1)}` : ratio > 0 ? `×${ratio.toFixed(1)} normal` : 'warming up', x0 + w - pad, gy);
+  ctx.textAlign = 'left';
+  const bigTxt = m.bigTrade > 0 ? `big ≥ ${fmtQty(m.bigTrade)} · huge ≥ ${fmtQty(m.bigTrade * 3)}` : 'big size unknown yet — showing clustered prints';
+  ctx.fillStyle = C.muted; ctx.fillText(bigTxt, x0 + pad, gy + 24);
+  // column heads
+  const top = gy + 38, rowH = 17;
+  ctx.fillStyle = C.muted; ctx.font = '10px Inter, system-ui, sans-serif';
+  ctx.fillText('time', x0 + pad, top - 8);
+  ctx.textAlign = 'right';
+  ctx.fillText('price', x0 + w - 118, top - 8);
+  ctx.fillText('qty', x0 + w - 52, top - 8);
+  ctx.fillText('×big', x0 + w - pad, top - 8);
+  ctx.textAlign = 'left';
+  const dec = decimalsFor(m.step);
+  const rows = frozen ?? m.tape.visible(Math.ceil((h - top) / rowH) + 2);
+  if (!rows.length) {
+    ctx.fillStyle = C.muted; ctx.font = '11px Inter, system-ui, sans-serif';
+    ctx.fillText('No prints pass the filter yet.', x0 + pad, top + 12);
+    ctx.fillText('Lower Min, or wait for a big print.', x0 + pad, top + 28);
+  }
+  ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+  rows.forEach((e, i) => {
+    const y = top + i * rowH;
+    if (y + rowH > h) return;
+    const c = e.buy ? C.buy : C.sell;
+    // intensity by size multiple; absorption gets a gold frame, huge a solid side bar
+    const a = e.huge ? 0.34 : e.big ? 0.2 : 0.07;
+    ctx.fillStyle = e.buy ? `rgba(38,166,154,${a})` : `rgba(239,83,80,${a})`;
+    ctx.fillRect(x0 + 2, y, w - 4, rowH - 2);
+    ctx.fillStyle = c; ctx.fillRect(x0 + 2, y, e.huge ? 4 : 2, rowH - 2);
+    if (e.absorption) { ctx.strokeStyle = '#f0c040'; ctx.strokeRect(x0 + 2.5, y + 0.5, w - 5, rowH - 3); }
+    const cy = y + rowH / 2 - 1;
+    ctx.fillStyle = C.muted; ctx.textAlign = 'left';
+    ctx.fillText(new Date(e.t).toTimeString().slice(0, 8), x0 + pad + 2, cy);
+    ctx.textAlign = 'right'; ctx.fillStyle = C.text;
+    ctx.fillText(e.price.toFixed(dec), x0 + w - 118, cy);
+    ctx.fillStyle = c;
+    ctx.font = `${e.big ? 'bold ' : ''}11px "JetBrains Mono", Consolas, monospace`;
+    ctx.fillText(fmtQty(e.qty) + (e.n > 1 ? ` ×${e.n}` : ''), x0 + w - 52, cy);
+    ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+    ctx.fillStyle = e.huge ? '#ff9800' : e.big ? C.text : C.muted;
+    ctx.fillText(e.mult > 0 ? e.mult.toFixed(1) : '—', x0 + w - pad, cy);
+    if (e.absorption || e.huge) {
+      ctx.textAlign = 'left'; ctx.font = 'bold 9px Inter, system-ui, sans-serif';
+      ctx.fillStyle = e.absorption ? '#f0c040' : '#ff9800';
+      ctx.fillText(e.absorption ? 'ABS?' : 'HUGE', x0 + pad + 62, cy);
+      ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+    }
+  });
+  ctx.restore();
 }

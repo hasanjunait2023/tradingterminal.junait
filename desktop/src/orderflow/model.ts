@@ -1,5 +1,6 @@
 // Order-flow state on the UI side: merges the engine's snapshot and pushes. Pure, so it is unit-tested.
 import type { Analytics } from './analytics.ts';
+import { SmartTape } from './smartTape.ts';
 
 export interface FpBar {
   t: number; o: number; h: number; l: number; c: number;
@@ -37,6 +38,8 @@ export class OrderFlowModel {
   clock: ReplayClockView | null = null;
   /** Footprint analytics from the engine (stacked imbalances, naked POCs, walls, absorption). */
   analytics: Analytics | null = null;
+  /** Smart Tape: clustered/filtered prints + speed, fed from the same trade pushes (bounded). */
+  tape = new SmartTape();
 
   /** "Now" for the time axis: wall time live, session time in a replay. */
   nowMs(wall = Date.now()): number {
@@ -68,6 +71,7 @@ export class OrderFlowModel {
     this.heat = (st.heatmap || []).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: c[3], depth: c[4] }));
     this.setBook(st.book);
     this.dots = [];
+    this.tape.reset(this.bigTrade, this.step);
     this.liqs = (st.liquidations || []).map((l: any[]) => ({ t: l[0], price: l[1], qty: l[2], side: l[3] }));
     this.version++;
   }
@@ -115,6 +119,10 @@ export class OrderFlowModel {
   }
 
   private addTrades(trades: number[][]) {
+    if (this.tape.bigTrade !== this.bigTrade || this.tape.step !== this.step) {
+      this.tape.bigTrade = this.bigTrade; this.tape.step = this.step;
+    }
+    this.tape.ingest(trades);
     // One dot per side per push, at the volume-weighted price: readable and cheap to draw.
     const agg = [{ q: 0, pq: 0, t: 0 }, { q: 0, pq: 0, t: 0 }];
     for (const [t, p, q, b] of trades) {
