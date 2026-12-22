@@ -3,6 +3,7 @@ import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
 import { pendingView, type PendingAction } from './aiPending.ts';
+import { servedByNote } from './aiProviders.ts';
 import './ai.css';
 import { Icon } from './Icon';
 
@@ -249,8 +250,11 @@ export function AIChat() {
     else if (ev.type === 'usage') {
       patchLastAi({ usage: ev });
       for (const n of ev.route_notes || []) push({ role: 'note', text: `Model routing: ${String(n).slice(0, 240)}` });
+      const served = servedByNote(ev);
+      if (served) push({ role: 'note', text: served });
     }
     else if (ev.type === 'fallback') push({ role: 'note', text: `${ev.from} did not answer (${String(ev.reason || '').slice(0, 120)}). Using ${ev.label || ev.to} instead.` });
+    else if (ev.type === 'tool_format') push({ role: 'note', text: `The model's tool call could not be read (${(ev.errors || []).slice(0, 2).join('; ')}). Asking it to send it again…` });
     else if (ev.type === 'analysis') push({ role: 'analysis', text: '', analysis: ev.analysis });
     else if (ev.type === 'pending_action') push({ role: 'pending', text: ev.action.summary, action: ev.action, status: 'pending' });
     else if (ev.type === 'deep_stage') push({ role: 'note', text: `Deep analysis · ${ev.label}…` });

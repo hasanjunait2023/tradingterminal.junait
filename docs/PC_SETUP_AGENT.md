@@ -35,7 +35,8 @@ around the step. Everything else you do without asking.
    result "executed" or "not executed": that is Junait's call after he looks in MT5. Never run `scripts\update.ps1`
    or `update.sh` without his yes in this session.
 9. **PC-only routes:** the remote gateway refuses settings (including exposure caps and prop rules), copier config,
-   prop ledger writes, order resolve, the AI morning brief settings and "run now", and confirming AI memory/notes.
+   prop ledger writes, order resolve, the AI morning brief settings and "run now", confirming AI memory/notes, and
+   AI providers (add, edit, remove, keys, Test connection, fallback order).
    Do these only in the app on the PC (or not at all where rule 8 says so); never try to reach them another way.
 
 ## 1. Start the log
@@ -420,12 +421,42 @@ every position keeps its broker-side stop loss for that reason.
 ## 14. Optional modules (each needs Junait)
 | ID | 🛑 Ask Junait | Then check |
 | --- | --- | --- |
-| V-AI | "কোন AI ব্যবহার করবে? key-টা ⚙ > AI keys-এ নিজে paste করো (Ollama হলে install করব?)" | AI panel: ask "XAUUSD H1 bias?"; an answer with levels appears, the cost per answer shows, no number is marked unverified (or the mark shows on one that is), and no order is sent. Then AI settings > Evals: run the live cases on that provider (it costs a little; say so first) and log the pass count. Deep: press Deep, ask once; the cost estimate shows before it runs; Junait decides whether to run it |
+| V-AI | "কোন AI ব্যবহার করবে? AI settings > Providers-এ card বেছে Add করো; key লাগলে নিজে paste করো (Ollama হলে install করব?)" | AI panel: ask "XAUUSD H1 bias?"; an answer with levels appears, the cost per answer shows, no number is marked unverified (or the mark shows on one that is), and no order is sent. Then AI settings > Evals: run the live cases on that provider (it costs a little; say so first) and log the pass count. Deep: press Deep, ask once; the cost estimate shows before it runs; Junait decides whether to run it |
 | V-AI-OLLAMA | only if he wants embeddings or a free fallback: "Ollama install করব? তারপর `ollama pull nomic-embed-text`?" | AI settings > Knowledge: turn on the embedding model; a search finds a starter document by meaning. Instructions: Ollama is last in the fallback chain |
-| V-CLI | only if he uses the Claude Code subscription provider | `claude -p --help` lists `--tools`; AI panel answers with that provider |
+| V-CLI | only for a subscription he wants: "Claude Code / Codex / Gemini CLI / Copilot CLI / Antigravity CLI install করব? তারপর terminal-এ নিজে একবার login করো: `claude` / `codex login` / `gemini` / `copilot` + `/login` / `agy login`" | section 14b below |
 | V-TELEGRAM | "Telegram bot token ⚙-এ নিজে দাও, আর তোমার chat id বলো" | create a price alert with Telegram delivery near the current price; the message arrives |
 | V-RITHMIC | "Rithmic login আছে? ⚙ > Rithmic-এ নিজে দাও। `async_rithmic` install করব?" | follow docs/RITHMIC.md "First run" |
 | V-REMOTE | "phone থেকে app চালাতে চাও? Tailscale install করব (PC), আর তুমি phone-এ Tailscale install করে একই account-এ login করবে?" | follow `docs/REMOTE.md` (Junait sets up the authenticator and approves the phone himself) |
+
+## 14b. AI providers (V-AI-PROVIDERS; VERIFY-ON-PC 44-51)
+Every step that types a key or logs in is Junait's. You only open screens, press Test connection and log what it says.
+1. 🛑 Ask which AI he wants (subscription, API key, local). For a CLI: ask before installing it (system-wide). The
+   official commands are on each card (Claude Code: `irm https://claude.ai/install.ps1 | iex` or
+   `winget install Anthropic.ClaudeCode`; Codex: `npm install -g @openai/codex`; Gemini CLI:
+   `npm install -g @google/gemini-cli`; Copilot: `winget install GitHub.Copilot`; Antigravity CLI:
+   `irm https://antigravity.google/cli/install.ps1 | iex`, which puts `agy.exe` in `%LOCALAPPDATA%\agy\bin`).
+2. 🛑 Junait opens a terminal and logs in himself once: `claude` (choose his Pro/Max login, not an API key),
+   `codex login` (Sign in with ChatGPT), `gemini` (Sign in with Google), `copilot` then `/login`, `agy login` (Google
+   account; `agy login --status` exits 0 when signed in). Do not watch for or copy any code or token. Restart the app
+   so it sees the new PATH. Before Antigravity: Junait reads its card's "Read Google's terms" note himself (headless
+   use is allowed; a raw model proxy for another agent loop is not; Google may keep and review what is sent).
+3. AI panel > AI settings > Providers. PASS: the card says "CLI found on this PC" (or "Server is running" for Ollama).
+4. Junait presses Add on the card (for an API: he pastes the key himself in the password field). Press Test
+   connection. PASS: "Connected". FAIL: log the Bangla/English reason and the grey detail line; the reason says what
+   to do (not installed, not logged in, bad key, model not found, server down, rate limit).
+5. Check `%LOCALAPPDATA%\TradingTerminal\settings.json` (read only): the entry has `"key_ref": "ai:<id>"` and no key.
+6. Fallback: with his yes, put two providers in the fallback order, stop the first one (quit Ollama, or use a provider
+   whose CLI is logged out), ask in the AI panel: PASS when the reply says which provider answered instead.
+7. FreeLLMAPI (only if Junait wants it, after he reads the card's warning: prompts go to third-party free providers).
+   🛑 Ask before installing: he installs the FreeLLMAPI app from the Microsoft Store himself (or Docker, port 3001),
+   opens its dashboard from the tray, adds his own free provider keys and copies the unified key (`freellmapi-…`).
+   PASS: the card says "Running on port 31415" (3001 for Docker). Junait pastes the key in the card's password field
+   and presses Add. Press Test connection. PASS: "Connected" and the line names the model that answered (for example
+   "Served by groq/..."). FAIL: log the reason (not running, key refused, every free provider at its limit).
+8. Antigravity CLI (only if Junait wants it): after step 2, PASS: the card says "CLI found on this PC"; Add; Test
+   connection. PASS: "Connected". FAIL: log the reason; "not logged in" means `agy login`; a run that says WAITING
+   means `agy` needs its first-run answers in a terminal (Junait does that himself).
+Log 44-51 of VERIFY-ON-PC with what you saw (50 is step 7, 51 is step 8).
 
 ## 15. CI on GitHub (V-CI)
 After the first push of a fix branch (see "Fix loop"), open the repo's Actions tab: the `CI` workflow ran on

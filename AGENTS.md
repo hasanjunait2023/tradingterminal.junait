@@ -27,8 +27,13 @@ the points where you stop and ask him (🛑). Its rules section overrides anythi
   demo only after his yes. Never loosen exposure caps, never Save a prop preset onto an account without his yes, and
   never mark an unknown-result order executed or not executed (his call after he checks MT5).
 - Never run `scripts\update.ps1` / `update.sh` without his yes in that session.
+- AI providers (AI settings > Providers): Junait types every API key himself and logs in to each subscription CLI
+  himself (`claude`, `codex login`, `gemini`, `copilot` then `/login`); never run a CLI's login for him, never read
+  its credential files, never put a key in an environment variable or settings.json. Installing a CLI is a
+  system-wide install: ask first. Test connection on a paid API spends a little: say so first.
 - PC-only routes (the phone gateway refuses them): settings (incl. exposure caps and prop rules), copier config, prop
-  ledger writes, order resolve, AI morning brief settings and "run now", confirming AI memory/notes. Use the PC app.
+  ledger writes, order resolve, AI morning brief settings and "run now", confirming AI memory/notes, AI providers
+  (add, edit, remove, keys, tests, fallback order). Use the PC app.
 - Ask before system-wide installs and before adding dependencies. Don't touch his other repos or MT5 installs.
 
 ## Folder rules

@@ -432,7 +432,7 @@ def register(app: Any, engine: Any, deps: list[Any], start: bool = False) -> Non
         today, month = route_spend_since(store, cfg, day_start_ms()), route_spend_since(store, cfg, month_start_ms())
         return {**r, "chain": [p.id for p in fallback_chain(store, cfg, prim)] if prim else [],
                 "providers": [{"id": p.id, "label": p.label or p.id, "free": is_free(p), "local": looks_local(p),
-                               "model": p.model, "kind": p.kind, "problem": mr.provider_problem(p),
+                               "model": p.model, "kind": p.kind, "cli_kind": p.cli_kind, "problem": mr.provider_problem(p),
                                "price_in_per_mtok": p.price_in_per_mtok, "price_out_per_mtok": p.price_out_per_mtok}
                               for p in cfg.providers],
                 "route_names": [{"id": n, "label": mr.ROUTE_LABELS[n]} for n in mr.ROUTES], "resolved": resolved,

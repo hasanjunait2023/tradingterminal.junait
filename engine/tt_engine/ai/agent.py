@@ -11,8 +11,9 @@ Events yielded by ask():
   grounding      {"stage": "revise"|"final", "ok", "checked", "unverified", "marks"}  marks: per-figure sources
   news           {"items": [...]}                          headlines for his eyes only (never fed back to the model)
   compaction     {"removed_messages", "tokens_before", "tokens_after", ...}  older turns were summarised
-  fallback       {"from", "to", "reason"}                 the chosen provider failed or is over budget
-  usage          {"tokens_in", "tokens_out", "cost_usd", "cache_read", "cache_write", "cache_saved_usd", "route",
+  fallback       {"from", "to", "reason", "code"}         the chosen provider failed or is over budget (code: presets.CODES)
+  tool_format    {"stage": "retry", "errors"}             a text-protocol tool block could not be read; one corrected retry
+  usage          {"tokens_in", "tokens_out", "cost_usd", "cache_read", "cache_write", "cache_saved_usd", "route", "fallbacks",
                   "routes": {route: {"cost_usd", "model_calls", "provider", "model"}}, "route_notes", ...}
   done           {"session_id"}
 
@@ -57,6 +58,13 @@ Tools (JSON schema):
 """
 
 _TOOL_BLOCK = re.compile(r"```tool\s*(\{.*?\})\s*```", re.S)
+_TOOL_FENCE = re.compile(r"```tool\b(.*?)(```|\Z)", re.S)
+MAX_TOOL_FORMAT_RETRIES = 1
+
+TOOL_FORMAT_NOTE = ("[Automatic tool-format check] Your last reply had a ```tool block the app could not read: {errors}. "
+                    "To call a tool, reply with ONLY one fenced block, exactly like this:\n```tool\n"
+                    "{{\"name\": \"<tool name>\", \"args\": {{ ... }}}}\n```\nThe JSON must be valid (double quotes, no "
+                    "comments, no trailing commas). If you do not need a tool, answer normally without a tool block.")
 
 
 def parse_text_tool_calls(text: str) -> list[ToolCall]:
@@ -71,6 +79,38 @@ def parse_text_tool_calls(text: str) -> list[ToolCall]:
         except (json.JSONDecodeError, KeyError, TypeError):
             continue
     return calls
+
+
+def parse_text_tool_calls_strict(text: str) -> tuple[list[ToolCall], list[str]]:
+    """Every ```tool block: the calls that parse, and a short reason for each block that doesn't (bad JSON, no name,
+    args not an object, a block that is never closed). A reply with no tool block has neither."""
+    calls: list[ToolCall] = []
+    errors: list[str] = []
+    for i, m in enumerate(_TOOL_FENCE.finditer(text or "")):
+        body, closed = m.group(1).strip(), bool(m.group(2))
+        if not closed:
+            errors.append(f"block {i + 1} is not closed with ```")
+            continue
+        try:
+            d = json.loads(body)
+        except json.JSONDecodeError as e:
+            errors.append(f"block {i + 1} is not valid JSON ({e.msg})")
+            continue
+        if not isinstance(d, dict):
+            errors.append(f"block {i + 1} is not a JSON object")
+            continue
+        name = d.get("name")
+        args = d.get("args", d.get("arguments", {}))
+        if args is None:
+            args = {}
+        if not isinstance(name, str) or not name.strip():
+            errors.append(f"block {i + 1} has no tool name")
+            continue
+        if not isinstance(args, dict):
+            errors.append(f"block {i + 1}: args must be an object")
+            continue
+        calls.append(ToolCall(id=f"txt_{i}_{uuid.uuid4().hex[:6]}", name=name.strip(), arguments=args))
+    return calls, errors
 
 
 def to_text_protocol(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -252,6 +292,7 @@ class Agent:
         self.keep_turns = keep_turns or cmp.KEEP_TURNS
         self._side_usage: list[tuple[AIProviderConfig, ChatResult, str]] = []
         self._tool_results: dict[str, Any] = {}  # tool_call_id -> full result (compaction copies exact values)
+        self._fallbacks: list[dict[str, Any]] = []  # this turn's provider switches, for the usage event
         self.tools.news_reader = self._news_reader_call()
         self.messages: list[dict[str, Any]] = [self._system_message("")]
 
@@ -413,8 +454,11 @@ class Agent:
                     last = ProviderError(f"{p.label or p.id}: {e}")
                     errors.append(last)
                     continue
-                events.append({"type": "fallback", "from": prev, "to": p.id, "label": p.label or p.id,
-                               "reason": str(last)[:240] if last else ""})
+                ev = {"type": "fallback", "from": prev, "to": p.id, "label": p.label or p.id,
+                      "reason": str(last)[:240] if last else "",
+                      "code": getattr(last, "code", "budget" if isinstance(last, BudgetExceeded) else "")}
+                events.append(ev)
+                self._fallbacks.append({k: ev[k] for k in ("from", "to", "reason", "code")})
             try:
                 self._check_budget(p)
                 msgs = self.messages if p.native_tools else to_text_protocol(self.messages)
@@ -452,6 +496,8 @@ class Agent:
         self._remote = bool(remote)
         self.tools.remote = self._remote
         self._side_usage = []
+        self._fallbacks = []
+        tool_format_failures = 0
         if self.pcfg.id != self.primary_cfg.id:
             self._use(self.primary_cfg)  # each question starts at the provider he chose
         try:
@@ -487,6 +533,9 @@ class Agent:
             if self._route_notes:
                 usage["route_notes"] = list(self._route_notes)
                 self._route_notes = []  # each note is shown once
+            if self._fallbacks:
+                usage["fallbacks"] = list(self._fallbacks)  # which provider failed, why, and who answered instead
+                self._fallbacks = []
             usage["cost_usd"] = round(usage["cost_usd"], 6)
             usage["cache_saved_usd"] = round(usage["cache_saved_usd"], 6)
             usage["provider"], usage["model"] = self.pcfg.id, self.pcfg.model
@@ -506,6 +555,13 @@ class Agent:
             r["tokens_in"] += res.tokens_in
             r["tokens_out"] += res.tokens_out
             r["provider"], r["model"] = p.id, p.model
+            via = getattr(res, "served_by", "") or ""
+            if via:  # a router answered: which upstream model really wrote it
+                r["served_by"] = via
+                sb = usage.setdefault("served_by", [])
+                rec = {"provider": p.id, "label": p.label or p.id, "via": via}
+                if rec not in sb:
+                    sb.append(rec)
             usage["tokens_in"] += res.tokens_in
             usage["tokens_out"] += res.tokens_out
             usage["cache_read"] += res.cache_read
@@ -528,9 +584,28 @@ class Agent:
             for e in evs:
                 yield e
             add_usage(self.pcfg, res)
-            self._audit("model", self.pcfg.model, None, {"text": res.text[:500], "calls": [c.name for c in res.tool_calls]},
+            self._audit("model", self.pcfg.model, None,
+                        {"text": res.text[:500], "calls": [c.name for c in res.tool_calls],
+                         **({"served_by": res.served_by} if getattr(res, "served_by", "") else {})},
                         res.tokens_in, res.tokens_out, res.cache_read, res.cache_write)
-            calls = res.tool_calls if self.pcfg.native_tools else parse_text_tool_calls(res.text)
+            if self.pcfg.native_tools:
+                calls = res.tool_calls
+            else:
+                calls, perr = parse_text_tool_calls_strict(res.text)
+                if perr:
+                    # a tool block the app can't read: never run part of it, never show it as the answer. One retry
+                    # with a correction note, then a clear error.
+                    tool_format_failures += 1
+                    self._audit("tool_format", "unreadable", None, {"errors": perr[:5], "text": (res.text or "")[:300]})
+                    if tool_format_failures > MAX_TOOL_FORMAT_RETRIES:
+                        raise ProviderError(f"{self.pcfg.label or self.pcfg.id}: the model's tool call could not be read "
+                                            f"after a correction ({perr[0]}). Try again, or pick a model with native tools.",
+                                            code="bad_reply")
+                    self.messages.append({"role": "assistant", "content": res.text or ""})
+                    self.messages.append({"role": "user", "content": TOOL_FORMAT_NOTE.format(errors="; ".join(perr[:3]))})
+                    yield {"type": "tool_format", "stage": "retry", "errors": perr[:3]}
+                    continue
+                tool_format_failures = 0
             if not calls:
                 text = res.text or ""
                 if self.grounding:

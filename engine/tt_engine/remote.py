@@ -171,6 +171,10 @@ ALWAYS_BLOCKED = [
     ("PUT", r"^/data/settings$"), ("PUT", r"^/journal/media-limits$"), ("POST", r"^/orderflow/recordings/settings$"),
     # an eval run spends on the AI provider for up to 50 cases: PC only, like a brief run
     ("POST", r"^/ai/evals/run$"),
+    # AI providers: which models may spend, where an API key is sent, which program runs on the PC, the key itself,
+    # a test (it runs a CLI or spends) and the fallback order: PC only
+    ("POST", r"^/ai/providers(/.*)?$"), ("PUT", r"^/ai/providers(/.*)?$"), ("DELETE", r"^/ai/providers(/.*)?$"),
+    ("PUT", r"^/ai/providers-fallback$"),
 ]
 # The AI's knowledge base and memory: pinned items go into every system prompt and act like instructions, so any
 # write (create, import, edit, pin, delete, restore) is PC only. Confirming a pending AI action from the phone would
