@@ -241,3 +241,22 @@ export function parseLinks(raw: string | null): LinkState {
     };
   } catch { return { ...DEFAULT_LINKS }; }
 }
+
+/** Saved link toggles, or null when Boss never saved any. Null must NOT be
+ *  applied to the workspace: parseLinks(null) is all-false, and pushing that
+ *  through ws.sync.set on first boot would turn off the sync links in his
+ *  persisted Vela document. */
+export function parseLinksOrNull(raw: string | null): LinkState | null {
+  return raw === null ? null : parseLinks(raw);
+}
+
+/** Toggle state reflecting the workspace's restored sync links (a Vela
+ *  SyncSetting is true or a cell-group record when on, false/undefined off). */
+export function linksFromSyncState(
+  state: Partial<Record<VelaSyncKind, unknown>> | null | undefined,
+): LinkState {
+  return {
+    symbol: !!state?.symbol, timeframe: !!state?.timeframe,
+    crosshair: !!state?.crosshair, dateRange: !!state?.viewport,
+  };
+}

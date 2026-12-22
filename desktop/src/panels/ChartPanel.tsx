@@ -9,7 +9,7 @@ import { gridTradeTarget, overlayRect, type RectLike } from './gridTrade';
 import { ChartTabsBar } from './ChartTabsBar';
 import {
   CUSTOM_LAYOUTS, DEFAULT_LINKS, activeTab, addTab, activateTab, closeTab, initialTabs,
-  linkSyncKinds, moveTab, newTab, parseLinks, parseTabsOrNull, patchTab, presetCells,
+  linkSyncKinds, linksFromSyncState, moveTab, newTab, parseLinksOrNull, parseTabsOrNull, patchTab, presetCells,
   seedTabsFromWorkspace, serializeTabsWithReport, tabsEnabledForLayout, workspaceBootPlan,
   type ChartTab, type LinkState, type TabsState,
 } from './chartTabs';
@@ -66,11 +66,19 @@ export function ChartPanel({ layout = false as false | string }) {
   // restores — forcing layout/symbol could wipe Boss's saved chart document.
   const [boot] = useState(() => ({
     savedTabs: tabsEnabled ? parseTabsOrNull(localStorage.getItem(TABS_KEY)) : null,
+    // Null = Boss never saved link toggles. Applying parseLinks(null)
+    // (all-false) would switch off the sync links in his persisted Vela
+    // document, so saved links are only applied when the key exists;
+    // otherwise the toggles seed from the restored workspace instead.
+    savedLinks: tabsEnabled ? parseLinksOrNull(localStorage.getItem(LINKS_KEY)) : null,
   }));
   const [tabs, setTabs] = useState<TabsState>(() => boot.savedTabs
     ?? initialTabs(getState().activeSymbol, getState().activeTimeframe, layout || '1'));
-  const [links, setLinks] = useState<LinkState>(() => (tabsEnabled
-    ? parseLinks(localStorage.getItem(LINKS_KEY)) : { ...DEFAULT_LINKS }));
+  const [links, setLinks] = useState<LinkState>(() => boot.savedLinks ?? { ...DEFAULT_LINKS });
+  // Persist link toggles only once they are Boss's own choice (saved before,
+  // or changed in the menu). Writing the seeded/default state would create
+  // the key and make the next boot apply it over the restored document.
+  const linksTouched = useRef(boot.savedLinks !== null);
   const tabsRef = useRef(tabs); tabsRef.current = tabs;
   const layoutId = tabsEnabled ? activeTab(tabs).layoutId : (layout || '1');
   const multi = tabsEnabled ? presetCells(layoutId) > 1 : !!layout;
@@ -94,7 +102,7 @@ export function ChartPanel({ layout = false as false | string }) {
     }
   }, [tabs, tabsEnabled]);
   useEffect(() => {
-    if (tabsEnabled) localStorage.setItem(LINKS_KEY, JSON.stringify(links));
+    if (tabsEnabled && linksTouched.current) localStorage.setItem(LINKS_KEY, JSON.stringify(links));
   }, [links, tabsEnabled]);
 
   /** Reflect the active cell into the store (order ticket/watchlist follow) + active tab.
@@ -184,6 +192,7 @@ export function ChartPanel({ layout = false as false | string }) {
   }, []);
 
   const onLinks = useCallback((next: LinkState) => {
+    linksTouched.current = true;
     setLinks(next);
     const ws = wsRef.current;
     if (!ws?.sync) return;
@@ -213,11 +222,12 @@ export function ChartPanel({ layout = false as false | string }) {
       providers: { mt5: () => createEngineProvider(() => getState().activeAccount) },
       engines: { pine: pineEngine } as any,
       persist: true,
-      // Link sync only when saved tabs drive this panel; on the pre-tabs path
-      // omit it so construction cannot override the persisted document.
-      ...(plan.useSavedTab ? {
+      // Link sync only when saved tabs AND saved link toggles drive this
+      // panel; otherwise omit it so construction cannot override the sync
+      // links in the persisted document.
+      ...(plan.useSavedTab && boot.savedLinks ? {
         sync: Object.fromEntries(
-          Object.entries(linkSyncKinds(parseLinks(localStorage.getItem(LINKS_KEY))))
+          Object.entries(linkSyncKinds(boot.savedLinks))
             .map(([k, on]) => [k, on ? true : false])),
       } : {}),
     } as any);
@@ -227,6 +237,10 @@ export function ChartPanel({ layout = false as false | string }) {
     if (plan.useSavedTab) {
       const start = activeTab(tabsRef.current);
       if (start.doc) { try { (ws as any).applyState(start.doc); } catch { /* keep seeded chart */ } }
+      // No saved toggles: show the restored document's sync links as-is.
+      if (!boot.savedLinks) {
+        try { setLinks(linksFromSyncState((ws as any).sync?.state?.())); } catch { /* older Vela */ }
+      }
       reflectActive(start.symbol, start.timeframe);
     } else if (plan.seedFromRestored) {
       const seeded = seedTabsFromWorkspace(
@@ -235,10 +249,15 @@ export function ChartPanel({ layout = false as false | string }) {
         plan.symbol, plan.timeframe);
       setTabs(seeded);
       tabsRef.current = seeded;
-      // Apply any saved link toggles now that the restored doc is untouched.
-      const savedLinks = parseLinks(localStorage.getItem(LINKS_KEY));
-      for (const [kind, on] of Object.entries(linkSyncKinds(savedLinks))) {
-        try { (ws as any).sync?.set(kind, on ? true : false); } catch { /* older Vela */ }
+      // Apply saved link toggles now that the restored doc is untouched.
+      // First boot (no LINKS_KEY): apply nothing — all-false defaults would
+      // turn off Boss's persisted sync — and seed the toggles from it.
+      if (boot.savedLinks) {
+        for (const [kind, on] of Object.entries(linkSyncKinds(boot.savedLinks))) {
+          try { (ws as any).sync?.set(kind, on ? true : false); } catch { /* older Vela */ }
+        }
+      } else {
+        try { setLinks(linksFromSyncState((ws as any).sync?.state?.())); } catch { /* older Vela */ }
       }
       reflectActive(activeTab(seeded).symbol, activeTab(seeded).timeframe);
     }

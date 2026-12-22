@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALL_PRESETS, CUSTOM_LAYOUTS, LAYOUT_ROWS, activeTab, addTab, activateTab, closeTab,
-  initialTabs, linkSyncKinds, moveTab, newTab, parseLinks, parseTabs, parseTabsOrNull,
+  initialTabs, linkSyncKinds, linksFromSyncState, moveTab, newTab, parseLinks,
+  parseLinksOrNull, parseTabs, parseTabsOrNull,
   patchTab, presetCells, seedTabsFromWorkspace, serializeTabs, serializeTabsWithReport,
   tabsEnabledForLayout, workspaceBootPlan,
 } from '../src/panels/chartTabs.ts';
@@ -90,6 +91,23 @@ test('link toggles map to Vela sync kinds; date range drives viewport', () => {
   assert.deepEqual(parseLinks('{"symbol":true,"dateRange":1}'),
     { symbol: true, timeframe: false, crosshair: false, dateRange: true });
   assert.deepEqual(parseLinks('junk'),
+    { symbol: false, timeframe: false, crosshair: false, dateRange: false });
+});
+
+test('no saved links = null, never all-false applied over persisted Vela sync', () => {
+  // First boot: LINKS_KEY absent. Boot must apply nothing and seed toggles
+  // from the restored workspace instead of switching its sync links off.
+  assert.equal(parseLinksOrNull(null), null);
+  assert.deepEqual(parseLinksOrNull('{"symbol":true}'),
+    { symbol: true, timeframe: false, crosshair: false, dateRange: false });
+  // An explicitly saved all-false is Boss's choice and still applies.
+  assert.deepEqual(parseLinksOrNull('{}'),
+    { symbol: false, timeframe: false, crosshair: false, dateRange: false });
+  // Seeding from restored sync state: true / cell-group record = on.
+  assert.deepEqual(
+    linksFromSyncState({ symbol: true, timeframe: { a: 'g1' }, crosshair: false, viewport: true }),
+    { symbol: true, timeframe: true, crosshair: false, dateRange: true });
+  assert.deepEqual(linksFromSyncState(undefined),
     { symbol: false, timeframe: false, crosshair: false, dateRange: false });
 });
 
