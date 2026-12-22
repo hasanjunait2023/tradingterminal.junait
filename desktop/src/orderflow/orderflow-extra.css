@@ -38,3 +38,13 @@ button.rec-on .rec-dot { animation: rec-blink 1s steps(2, start) infinite; }
 .mv-venue input { margin:0; }
 .mv-sum { font-variant-numeric:tabular-nums; margin-left:auto; }
 .rp-caps { padding:4px 6px 6px; font-size:11px; border-bottom:1px solid var(--line); }
+
+/* UX-04: follow-chart proxy banner + editable mapping table */
+.of-banner { padding:5px 8px; font-size:12px; border-bottom:1px solid var(--line); background:color-mix(in srgb, var(--warn) 10%, var(--panel)); color:var(--text); }
+.of-banner-bad { background:color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+.of-map { padding:8px; border-bottom:1px solid var(--line); background:var(--panel); max-height:45%; overflow:auto; font-size:12px; }
+.of-map-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+.of-map-actions { margin-left:auto; display:inline-flex; gap:6px; }
+.of-map table { border-collapse:collapse; }
+.of-map th { text-align:left; color:var(--muted); font-weight:500; padding:2px 6px 2px 0; }
+.of-map td { padding:2px 6px 2px 0; }
