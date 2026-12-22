@@ -372,3 +372,41 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .cmdk-list { max-height:46vh; overflow:auto; }
 .cmdk-item.sel { background:var(--hover); box-shadow:inset 2px 0 0 var(--accent); }
 .cmdk-hint { font-size:11px; padding:2px 8px 0; }
+/* Symbol tabs + layout picker (Boss 2026-12-22) */
+.chart-col { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; }
+.chart-col .chart-wrap { flex:1 1 auto; height:auto; min-height:0; }
+.tt-tabsbar { position:relative; display:flex; align-items:center; gap:6px; padding:4px 6px; background:var(--panel); border-bottom:1px solid var(--line); z-index:40; }
+.tt-tabs { display:flex; align-items:center; gap:4px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:thin; }
+.tt-tab { display:flex; align-items:center; gap:6px; flex:0 0 auto; padding:4px 6px 4px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--muted); cursor:pointer; user-select:none; font-size:12px; white-space:nowrap; }
+.tt-tab:hover { color:var(--text); }
+.tt-tab.active { color:var(--text); border-color:var(--accent, #3d8bfd); background:var(--panel); box-shadow:inset 0 -2px 0 var(--accent, #3d8bfd); }
+.tt-tab-sym { font-weight:600; }
+.tt-tab-tf { opacity:.65; font-size:11px; }
+.tt-tab-x { border:0; background:none; color:inherit; cursor:pointer; padding:0 2px; font-size:13px; line-height:1; opacity:.6; }
+.tt-tab-x:hover { opacity:1; }
+.tt-tab-add { flex:0 0 auto; border:1px dashed var(--line); background:none; color:var(--muted); border-radius:6px; width:26px; height:24px; cursor:pointer; font-size:15px; }
+.tt-tab-add:hover { color:var(--text); }
+.tt-tabsbar-right { flex:0 0 auto; }
+.tt-layout-btn { border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:6px; padding:4px 10px; cursor:pointer; font-size:12px; }
+.tt-tab-picker { position:absolute; top:calc(100% + 4px); left:6px; width:260px; max-width:90vw; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.35); padding:8px; z-index:50; }
+.tt-tab-picker input { width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); }
+.tt-tab-picker-list { max-height:300px; overflow-y:auto; margin-top:6px; display:flex; flex-direction:column; }
+.tt-tab-picker-list button { text-align:left; border:0; background:none; color:var(--text); padding:6px 8px; border-radius:5px; cursor:pointer; font-size:12px; }
+.tt-tab-picker-list button:hover { background:var(--bg); }
+.tt-tab-picker-empty { color:var(--muted); font-size:12px; padding:6px 8px; }
+.tt-layout-menu { position:absolute; top:calc(100% + 4px); right:6px; width:280px; max-width:92vw; max-height:80vh; overflow-y:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.35); padding:10px; z-index:50; }
+.tt-layout-row { display:flex; align-items:center; gap:6px; padding:3px 0; border-bottom:1px solid var(--line); }
+.tt-layout-count { width:22px; flex:0 0 auto; color:var(--muted); font-size:12px; text-align:right; }
+.tt-layout-preset { border:1px solid transparent; background:none; border-radius:6px; padding:4px; cursor:pointer; }
+.tt-layout-preset:hover { border-color:var(--line); }
+.tt-layout-preset.active { border-color:var(--accent, #3d8bfd); background:var(--bg); }
+.tt-glyph { display:grid; gap:2px; width:30px; height:22px; }
+.tt-glyph span { border:1px solid var(--muted); border-radius:2px; min-width:0; min-height:0; }
+.tt-link-head { color:var(--muted); font-size:11px; letter-spacing:.08em; margin:12px 0 4px; }
+.tt-link-row { display:flex; align-items:center; justify-content:space-between; padding:6px 2px; font-size:13px; color:var(--text); cursor:pointer; }
+.tt-link-row.disabled { opacity:.45; cursor:not-allowed; }
+.tt-switch { width:38px; height:22px; border-radius:11px; border:1px solid var(--line); background:var(--bg); cursor:pointer; position:relative; padding:0; flex:0 0 auto; }
+.tt-switch-dot { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--muted); transition:left .15s; }
+.tt-switch.on { background:#26a69a; border-color:#26a69a; }
+.tt-switch.on .tt-switch-dot { left:18px; background:#fff; }
+.tt-switch:disabled { cursor:not-allowed; }

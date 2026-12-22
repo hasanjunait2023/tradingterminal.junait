@@ -1,0 +1,137 @@
+// Symbol tab bar + TradingView-style layout picker + Link charts toggles.
+// No store subscription: ticks never re-render this bar.
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../lib/api';
+import { getState } from '../lib/store';
+import { LAYOUT_ROWS, type ChartTab, type LinkState, type TabsState } from './chartTabs';
+
+const FALLBACK_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD',
+  'EURGBP', 'EURJPY', 'GBPJPY', 'XAGUSD', 'BTCUSD', 'ETHUSD', 'USOIL', 'US30', 'NAS100', 'SPX500'];
+
+interface Props {
+  tabs: TabsState;
+  layoutId: string;
+  links: LinkState;
+  onActivate: (id: string) => void;
+  onClose: (id: string) => void;
+  onAdd: (symbol: string) => void;
+  onMove: (id: string, to: number) => void;
+  onLayout: (layoutId: string) => void;
+  onLinks: (links: LinkState) => void;
+}
+
+export function ChartTabsBar(p: Props) {
+  const [picker, setPicker] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [query, setQuery] = useState('');
+  const [symbols, setSymbols] = useState<string[]>([]);
+  const dragId = useRef<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const close = (e: PointerEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) { setPicker(false); setMenu(false); }
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, []);
+
+  const openPicker = () => {
+    setPicker((v) => !v); setMenu(false); setQuery('');
+    const acc = getState().activeAccount;
+    if (acc && !symbols.length) api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setSymbols).catch(() => {});
+  };
+  const list = (symbols.length ? symbols : FALLBACK_SYMBOLS)
+    .filter((s) => s.toUpperCase().includes(query.trim().toUpperCase())).slice(0, 60);
+
+  const linkRow = (label: string, key: keyof LinkState | null, title?: string) => (
+    <label className={`tt-link-row${key ? '' : ' disabled'}`} title={title}>
+      <span>{label}</span>
+      <button type="button" role="switch" aria-checked={key ? p.links[key] : false} disabled={!key}
+        className={`tt-switch${key && p.links[key] ? ' on' : ''}`}
+        onClick={() => key && p.onLinks({ ...p.links, [key]: !p.links[key] })}>
+        <span className="tt-switch-dot" />
+      </button>
+    </label>
+  );
+
+  return (
+    <div className="tt-tabsbar" ref={root}>
+      <div className="tt-tabs" role="tablist" aria-label="Symbol tabs">
+        {p.tabs.tabs.map((t: ChartTab, i: number) => (
+          <div key={t.id} role="tab" aria-selected={t.id === p.tabs.activeId}
+            className={`tt-tab${t.id === p.tabs.activeId ? ' active' : ''}`}
+            title={`${t.symbol} · ${t.timeframe} (middle-click closes, drag to reorder)`}
+            draggable
+            onDragStart={() => { dragId.current = t.id; }}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => { e.preventDefault(); if (dragId.current) p.onMove(dragId.current, i); dragId.current = null; }}
+            onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); p.onClose(t.id); } }}
+            onClick={() => p.onActivate(t.id)}>
+            <span className="tt-tab-sym">{t.symbol}</span>
+            <span className="tt-tab-tf">{t.timeframe}</span>
+            <button type="button" className="tt-tab-x" aria-label={`Close ${t.symbol} tab`}
+              onClick={(e) => { e.stopPropagation(); p.onClose(t.id); }}>×</button>
+          </div>
+        ))}
+        <button type="button" className="tt-tab-add" title="Open a symbol in a new tab" onClick={openPicker}>+</button>
+      </div>
+
+      <div className="tt-tabsbar-right">
+        <button type="button" className="tt-layout-btn" title="Chart layout + link charts"
+          onClick={() => { setMenu((v) => !v); setPicker(false); }}>
+          <span className="tt-layout-icon" aria-hidden>▦</span> Layout
+        </button>
+      </div>
+
+      {picker && (
+        <div className="tt-tab-picker">
+          <input autoFocus value={query} placeholder="Search symbol…" aria-label="Search symbol"
+            onChange={(e) => setQuery(e.target.value.toUpperCase())}
+            onKeyDown={(e) => { if (e.key === 'Enter' && list[0]) { p.onAdd(list[0]); setPicker(false); } }} />
+          <div className="tt-tab-picker-list">
+            {list.map((s) => (
+              <button key={s} type="button" onClick={() => { p.onAdd(s); setPicker(false); }}>{s}</button>
+            ))}
+            {!list.length && <div className="tt-tab-picker-empty">No symbol matches</div>}
+          </div>
+        </div>
+      )}
+
+      {menu && (
+        <div className="tt-layout-menu">
+          {LAYOUT_ROWS.map((row) => (
+            <div className="tt-layout-row" key={row.count}>
+              <span className="tt-layout-count">{row.count}</span>
+              {row.presets.map((preset) => (
+                <button key={preset.id} type="button" title={preset.label}
+                  className={`tt-layout-preset${preset.id === p.layoutId ? ' active' : ''}`}
+                  onClick={() => p.onLayout(preset.id)}>
+                  <LayoutGlyph id={preset.id} cells={preset.cells} />
+                </button>
+              ))}
+            </div>
+          ))}
+          <div className="tt-link-head">LINK CHARTS</div>
+          {linkRow('Symbol', 'symbol')}
+          {linkRow('Timeframe', 'timeframe')}
+          {linkRow('Crosshair', 'crosshair')}
+          {linkRow('Time', null, 'Vela syncs the time axis together with Date range (visible range) — one switch drives both')}
+          {linkRow('Date range', 'dateRange')}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Tiny grid glyph: rows×cols derived from the preset id, main-cell shapes approximated. */
+function LayoutGlyph({ id, cells }: { id: string; cells: number }) {
+  const m = /^g(\d+)x(\d+)$/.exec(id);
+  const rows = m ? +m[1] : id === '1' ? 1 : id === '2v' ? 2 : id === '4' ? 2 : id === '8' ? 2 : 3;
+  const cols = m ? +m[2] : id === '1' ? 1 : id === '2h' ? 2 : id === '4' ? 2 : id === '8' ? 4 : 3;
+  return (
+    <span className="tt-glyph" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` }}>
+      {Array.from({ length: Math.min(cells, rows * cols) }, (_, i) => <span key={i} />)}
+    </span>
+  );
+}

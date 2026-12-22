@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
-import { VelaWorkspace } from '@luxalgo/vela/workspace';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { VelaWorkspace, registerLayout } from '@luxalgo/vela/workspace';
 import { createEngineProvider } from '../lib/engineProvider';
 import { attachWorkspace, detachWorkspace, syncOrderLines } from '../lib/chartBridge';
-import { getState, toast } from '../lib/store';
+import { getState, setState, toast } from '../lib/store';
 import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
 import { gridTradeTarget, overlayRect, type RectLike } from './gridTrade';
+import { ChartTabsBar } from './ChartTabsBar';
+import {
+  CUSTOM_LAYOUTS, DEFAULT_LINKS, activeTab, addTab, activateTab, closeTab, initialTabs,
+  linkSyncKinds, linksFromSyncState, moveTab, newTab, parseLinksOrNull, parseTabsOrNull, patchTab, presetCells,
+  seedTabsFromWorkspace, serializeTabsWithReport, tabsEnabledForLayout, workspaceBootPlan,
+  type ChartTab, type LinkState, type TabsState,
+} from './chartTabs';
 
 import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 
@@ -25,32 +32,235 @@ function checkPineWorker() {
 }
 const pineEngine = () => new PineWorkerEngine({ workerUrl: new URL('pine-worker.js', document.baseURI).href } as any);
 
+let layoutsRegistered = false;
+function registerCustomLayouts() {
+  if (layoutsRegistered) return;
+  layoutsRegistered = true;
+  for (const l of CUSTOM_LAYOUTS) {
+    try {
+      registerLayout({ id: l.id, label: l.label, cols: [...l.cols], rows: [...l.rows],
+        areas: [...l.areas], cells: l.cells.map((id) => ({ id, area: id })) } as any);
+    } catch { /* already registered */ }
+  }
+}
+
+const TABS_KEY = 'tt.chartTabs.v1';
+const LINKS_KEY = 'tt.chartLinks.v1';
+const stripPrefix = (s: string) => (s.includes(':') ? s.split(':').pop()! : s);
+
 interface GridTrade { cellId: string; symbol: string; rect: RectLike }
 
 export function ChartPanel({ layout = false as false | string }) {
   const host = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
+  const wsRef = useRef<any>(null);
   const [wsObj, setWsObj] = useState<any>(null);
+  // Symbol tabs (Boss 2026-12-22) live ONLY on the main chart panel. The Charts
+  // workspace mounts <ChartPanel layout="4"/> beside it: that instance keeps its
+  // pre-tabs behaviour exactly and never reads/writes tab or link state, so the
+  // two instances cannot clobber each other.
+  const tabsEnabled = tabsEnabledForLayout(layout);
+  // Saved tabs at mount (main panel only); null = first boot with tabs, where the
+  // workspace must be built exactly as before and tab 1 seeded from what Vela
+  // restores — forcing layout/symbol could wipe Boss's saved chart document.
+  const [boot] = useState(() => ({
+    savedTabs: tabsEnabled ? parseTabsOrNull(localStorage.getItem(TABS_KEY)) : null,
+    // Null = Boss never saved link toggles. Applying parseLinks(null)
+    // (all-false) would switch off the sync links in his persisted Vela
+    // document, so saved links are only applied when the key exists;
+    // otherwise the toggles seed from the restored workspace instead.
+    savedLinks: tabsEnabled ? parseLinksOrNull(localStorage.getItem(LINKS_KEY)) : null,
+  }));
+  const [tabs, setTabs] = useState<TabsState>(() => boot.savedTabs
+    ?? initialTabs(getState().activeSymbol, getState().activeTimeframe, layout || '1'));
+  const [links, setLinks] = useState<LinkState>(() => boot.savedLinks ?? { ...DEFAULT_LINKS });
+  // Persist link toggles only once they are Boss's own choice (saved before,
+  // or changed in the menu). Writing the seeded/default state would create
+  // the key and make the next boot apply it over the restored document.
+  const linksTouched = useRef(boot.savedLinks !== null);
+  const tabsRef = useRef(tabs); tabsRef.current = tabs;
+  const layoutId = tabsEnabled ? activeTab(tabs).layoutId : (layout || '1');
+  const multi = tabsEnabled ? presetCells(layoutId) > 1 : !!layout;
+  const multiRef = useRef(multi); multiRef.current = multi;
   // Grid mode (UX-05): the one-click strip + click-to-place sit on the ACTIVE cell only and
   // trade that cell's symbol, under the same arming rules as the single chart. Unfocused cells
   // show nothing; if the active cell/symbol cannot be proven, no controls render at all.
   const [grid, setGrid] = useState<GridTrade | null>(null);
+  const readGridRef = useRef<() => void>(() => {});
+
+  const droppedToasted = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!tabsEnabled) return;
+    const { json, droppedDocTabIds } = serializeTabsWithReport(tabs);
+    localStorage.setItem(TABS_KEY, json);
+    for (const id of droppedDocTabIds) {
+      if (droppedToasted.current.has(id)) continue;
+      droppedToasted.current.add(id);
+      const t = tabs.tabs.find((x) => x.id === id);
+      toast(`Chart tab ${t?.symbol ?? ''} is too large to save fully — its drawings/layout will not restore after a restart. The tab itself is kept.`, 'bad');
+    }
+  }, [tabs, tabsEnabled]);
+  useEffect(() => {
+    if (tabsEnabled && linksTouched.current) localStorage.setItem(LINKS_KEY, JSON.stringify(links));
+  }, [links, tabsEnabled]);
+
+  /** Reflect the active cell into the store (order ticket/watchlist follow) + active tab.
+   *  Main panel only: the grid4 panel never drove the store before tabs. */
+  const reflectActive = useCallback((symbol?: string, timeframe?: string) => {
+    if (!tabsEnabled) return;
+    const ws = wsRef.current;
+    const sym = stripPrefix(symbol || ws?.active?.symbol || '');
+    const tf = timeframe || ws?.active?.timeframe || '';
+    if (!sym) return;
+    if (getState().activeSymbol !== sym || (tf && getState().activeTimeframe !== tf)) {
+      setState({ activeSymbol: sym, ...(tf ? { activeTimeframe: tf } : {}) });
+    }
+    setTabs((s) => {
+      const t = activeTab(s);
+      if (t.symbol === sym && (!tf || t.timeframe === tf)) return s;
+      return patchTab(s, t.id, { symbol: sym, ...(tf ? { timeframe: tf } : {}) });
+    });
+  }, [tabsEnabled]);
+
+  /** Capture the live workspace into the active tab before leaving it. */
+  const captureActive = useCallback((s: TabsState): TabsState => {
+    const ws = wsRef.current;
+    if (!ws) return s;
+    try {
+      const t = activeTab(s);
+      return patchTab(s, t.id, {
+        doc: ws.getState(),
+        layoutId: ws.layout?.id || t.layoutId,
+        symbol: stripPrefix(ws.active?.symbol || t.symbol),
+        timeframe: ws.active?.timeframe || t.timeframe,
+      });
+    } catch { return s; }
+  }, []);
+
+  /** Show a tab: restore its captured document, else set layout + market. */
+  const showTab = useCallback((tab: ChartTab) => {
+    const ws = wsRef.current;
+    setState({ activeSymbol: tab.symbol, activeTimeframe: tab.timeframe });
+    if (!ws) return;
+    try {
+      if (tab.doc) ws.applyState(tab.doc);
+      else {
+        ws.setLayout(tab.layoutId);
+        ws.chart?.setMarket?.({ symbol: tab.symbol, timeframe: tab.timeframe })?.catch?.(() => {});
+      }
+    } catch { /* Vela refused the document: fall back to layout + market */
+      try { ws.setLayout(tab.layoutId); ws.chart?.setMarket?.({ symbol: tab.symbol, timeframe: tab.timeframe }); } catch { /* keep current */ }
+    }
+    reflectActive(tab.symbol, tab.timeframe);
+    readGridRef.current();
+  }, [reflectActive]);
+
+  const onActivate = useCallback((id: string) => {
+    const s = tabsRef.current;
+    if (id === s.activeId) return;
+    const captured = captureActive(s);
+    const next = activateTab(captured, id);
+    setTabs(next);
+    showTab(activeTab(next));
+  }, [captureActive, showTab]);
+
+  const onAdd = useCallback((symbol: string) => {
+    const s = captureActive(tabsRef.current);
+    const cur = activeTab(s);
+    const tab = newTab(symbol, cur.timeframe, '1');
+    setTabs(addTab(s, tab));
+    showTab(tab);
+  }, [captureActive, showTab]);
+
+  const onClose = useCallback((id: string) => {
+    const s = tabsRef.current;
+    if (s.tabs.length <= 1) return;
+    const wasActive = id === s.activeId;
+    const next = closeTab(s, id);
+    setTabs(next);
+    if (wasActive) showTab(activeTab(next));
+  }, [showTab]);
+
+  const onMove = useCallback((id: string, to: number) => setTabs((s) => moveTab(s, id, to)), []);
+
+  const onLayout = useCallback((id: string) => {
+    const ws = wsRef.current;
+    try { ws?.setLayout(id); } catch { toast('That layout is not available', 'bad'); return; }
+    setTabs((s) => patchTab(s, s.activeId, { layoutId: id }));
+    readGridRef.current();
+  }, []);
+
+  const onLinks = useCallback((next: LinkState) => {
+    linksTouched.current = true;
+    setLinks(next);
+    const ws = wsRef.current;
+    if (!ws?.sync) return;
+    for (const [kind, on] of Object.entries(linkSyncKinds(next))) {
+      try { ws.sync.set(kind, on ? true : false); } catch { /* older Vela */ }
+    }
+  }, []);
+
   useEffect(() => {
     if (!host.current) return;
     checkPineWorker();
+    registerCustomLayouts();
+    // Boot plan: saved tabs (main panel) are authoritative; otherwise construct
+    // EXACTLY as before tabs (layout prop or false + store symbol/timeframe,
+    // persist restores Boss's document) and seed tab 1 from the restored
+    // workspace. The grid4 panel always takes the pre-tabs path.
+    const plan = workspaceBootPlan({
+      layout, savedTabs: boot.savedTabs,
+      storeSymbol: getState().activeSymbol, storeTimeframe: getState().activeTimeframe,
+    });
     const ws = new VelaWorkspace(host.current, {
-      layout,
-      symbol: getState().activeSymbol,
-      timeframe: getState().activeTimeframe,
+      layout: plan.layout,
+      symbol: plan.symbol,
+      timeframe: plan.timeframe,
       live: true,
       theme: getState().theme,
       providers: { mt5: () => createEngineProvider(() => getState().activeAccount) },
       engines: { pine: pineEngine } as any,
       persist: true,
+      // Link sync only when saved tabs AND saved link toggles drive this
+      // panel; otherwise omit it so construction cannot override the sync
+      // links in the persisted document.
+      ...(plan.useSavedTab && boot.savedLinks ? {
+        sync: Object.fromEntries(
+          Object.entries(linkSyncKinds(boot.savedLinks))
+            .map(([k, on]) => [k, on ? true : false])),
+      } : {}),
     } as any);
+    wsRef.current = ws;
     attachWorkspace(ws);
     setWsObj(ws);
+    if (plan.useSavedTab) {
+      const start = activeTab(tabsRef.current);
+      if (start.doc) { try { (ws as any).applyState(start.doc); } catch { /* keep seeded chart */ } }
+      // No saved toggles: show the restored document's sync links as-is.
+      if (!boot.savedLinks) {
+        try { setLinks(linksFromSyncState((ws as any).sync?.state?.())); } catch { /* older Vela */ }
+      }
+      reflectActive(start.symbol, start.timeframe);
+    } else if (plan.seedFromRestored) {
+      const seeded = seedTabsFromWorkspace(
+        { layoutId: (ws as any).layout?.id, symbol: (ws as any).active?.symbol,
+          timeframe: (ws as any).active?.timeframe },
+        plan.symbol, plan.timeframe);
+      setTabs(seeded);
+      tabsRef.current = seeded;
+      // Apply saved link toggles now that the restored doc is untouched.
+      // First boot (no LINKS_KEY): apply nothing — all-false defaults would
+      // turn off Boss's persisted sync — and seed the toggles from it.
+      if (boot.savedLinks) {
+        for (const [kind, on] of Object.entries(linkSyncKinds(boot.savedLinks))) {
+          try { (ws as any).sync?.set(kind, on ? true : false); } catch { /* older Vela */ }
+        }
+      } else {
+        try { setLinks(linksFromSyncState((ws as any).sync?.state?.())); } catch { /* older Vela */ }
+      }
+      reflectActive(activeTab(seeded).symbol, activeTab(seeded).timeframe);
+    }
     (ws as any).chart?.ready?.().then(() => syncOrderLines()).catch(() => {});
     const ro = new ResizeObserver(() => (ws as any).chart?.resize?.());
     ro.observe(host.current);
@@ -63,19 +273,21 @@ export function ChartPanel({ layout = false as false | string }) {
     let observedHost: Element | null = null;
     const seenCharts = new WeakSet<object>();
     const readGrid = () => {
-      if (!layout || !wrap.current) { setGrid(null); return; }
+      if (!multiRef.current || !wrap.current) { setGrid(null); return; }
       try {
         const cells = (ws as any).cells() as any[];
-        // a cell's symbol can change in place: listen once per chart instance
         for (const c of cells) {
-          if (c.chart && !seenCharts.has(c.chart)) { seenCharts.add(c.chart); c.chart.on?.('market:changed', readGrid); }
+          if (c.chart && !seenCharts.has(c.chart)) {
+            seenCharts.add(c.chart);
+            c.chart.on?.('market:changed', (e: any) => {
+              readGrid();
+              if ((ws as any).active?.id === c.id) reflectActive(e?.symbol, e?.timeframe);
+            });
+          }
         }
         const target = gridTradeTarget(cells.map((c) => ({ id: c.id, symbol: c.symbol })), (ws as any).active?.id);
         const cell = target && cells.find((c) => c.id === target.cellId);
         const rect = cell?.host && overlayRect(cell.host.getBoundingClientRect(), wrap.current.getBoundingClientRect());
-        // follow splitter drags / maximize: the active host resizing re-reads the geometry.
-        // Re-observe only on a host change: a fresh ResizeObserver fires at once, so recreating
-        // it on every read would loop forever.
         if ((cell?.host ?? null) !== observedHost) {
           cellRo?.disconnect(); cellRo = null; observedHost = cell?.host ?? null;
           if (observedHost && typeof ResizeObserver !== 'undefined') { cellRo = new ResizeObserver(readGrid); cellRo.observe(observedHost); }
@@ -84,36 +296,60 @@ export function ChartPanel({ layout = false as false | string }) {
         setGrid((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       } catch { setGrid(null); } // unknown grid state: no controls, never the wrong cell's
     };
-    if (layout) {
-      readGrid();
-      for (const ev of ['cell:active', 'layout:changed', 'cell:maximized', 'cell:created', 'cell:destroyed'] as const) {
-        try { offs.push((ws as any).on(ev, readGrid)); } catch { /* older Vela: initial read only */ }
-      }
-      (ws as any).chart?.ready?.().then(readGrid).catch(() => {});
-      window.addEventListener('resize', readGrid);
-      wrap.current?.addEventListener('pointerup', readGrid);
+    readGridRef.current = readGrid;
+    readGrid();
+    for (const ev of ['cell:active', 'layout:changed', 'cell:maximized', 'cell:created', 'cell:destroyed'] as const) {
+      try {
+        offs.push((ws as any).on(ev, () => {
+          readGrid();
+          if (ev === 'cell:active') reflectActive();
+          if (ev === 'layout:changed' && tabsEnabled) {
+            const id = (ws as any).layout?.id;
+            if (id) setTabs((s) => (activeTab(s).layoutId === id ? s : patchTab(s, s.activeId, { layoutId: id })));
+          }
+        }));
+      } catch { /* older Vela: initial read only */ }
     }
+    (ws as any).chart?.ready?.().then(readGrid).catch(() => {});
+    window.addEventListener('resize', readGrid);
+    wrap.current?.addEventListener('pointerup', readGrid);
     return () => {
-      setWsObj(null); setGrid(null);
+      setWsObj(null); setGrid(null); wsRef.current = null;
       window.removeEventListener('tt-theme', onTheme);
       window.removeEventListener('resize', readGrid);
       wrap.current?.removeEventListener('pointerup', readGrid);
       offs.forEach((f) => { try { f(); } catch { /* gone */ } });
       cellRo?.disconnect(); ro.disconnect(); detachWorkspace(); ws.destroy();
     };
-  }, [layout]);
-  return (
+    // workspace is created once; tabs/layout/links drive it afterwards
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // layout switched 1 <-> grid: overlay geometry must be re-read
+  useEffect(() => { readGridRef.current(); }, [multi]);
+
+  const chart = (
     <div className="chart-wrap" ref={wrap}>
       <div ref={host} className="chart-host" />
-      {!layout && <OneClickStrip />}
-      {!layout && <ClickPlace ws={wsObj} wrap={wrap} />}
-      {!!layout && grid && (
+      {!multi && <OneClickStrip />}
+      {!multi && <ClickPlace ws={wsObj} wrap={wrap} />}
+      {multi && grid && (
         <div className="grid-trade-overlay" ref={overlay}
           style={{ left: grid.rect.left, top: grid.rect.top, width: grid.rect.width, height: grid.rect.height }}>
           <OneClickStrip symbol={grid.symbol} />
           <ClickPlace ws={wsObj} wrap={overlay} symbol={grid.symbol} cellId={grid.cellId} />
         </div>
       )}
+    </div>
+  );
+  // grid4 (Charts workspace): pre-tabs shape exactly — no tab bar, no wrapper.
+  if (!tabsEnabled) return chart;
+  return (
+    <div className="chart-col">
+      <ChartTabsBar tabs={tabs} layoutId={layoutId} links={links}
+        onActivate={onActivate} onClose={onClose} onAdd={onAdd} onMove={onMove}
+        onLayout={onLayout} onLinks={onLinks} />
+      {chart}
     </div>
   );
 }
