@@ -168,14 +168,14 @@ export function AppMenu({ onShortcuts }: { onShortcuts: () => void }) {
       <button aria-label="Menu" title="Menu" onClick={() => setOpen(!open)}><Icon name="menu" /></button>
       {open && (
         <div className="menu right">
-          <div className="menu-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>Theme <span className="muted">{theme === 'dark' ? 'Dark' : 'Light'} <span className="kbd">Alt+T</span></span></div>
-          <div className="menu-item" onClick={() => { sounds.set('alerts', !sounds.alerts); force((x) => x + 1); }}>Sound for alerts <span className="muted">{sounds.alerts ? 'On' : 'Off'}</span></div>
-          <div className="menu-item" onClick={() => { sounds.set('closes', !sounds.closes); force((x) => x + 1); }}>Sound when a trade closes <span className="muted">{sounds.closes ? 'On' : 'Off'}</span></div>
+          <button type="button" className="menu-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>Theme <span className="muted">{theme === 'dark' ? 'Dark' : 'Light'} <span className="kbd">Alt+T</span></span></button>
+          <button type="button" className="menu-item" onClick={() => { sounds.set('alerts', !sounds.alerts); force((x) => x + 1); }}>Sound for alerts <span className="muted">{sounds.alerts ? 'On' : 'Off'}</span></button>
+          <button type="button" className="menu-item" onClick={() => { sounds.set('closes', !sounds.closes); force((x) => x + 1); }}>Sound when a trade closes <span className="muted">{sounds.closes ? 'On' : 'Off'}</span></button>
           <div className="menu-sep" />
-          <div className="menu-item" onClick={() => { setOpen(false); onShortcuts(); }}>Keyboard shortcuts <span className="kbd">Ctrl+/</span></div>
+          <button type="button" className="menu-item" onClick={() => { setOpen(false); onShortcuts(); }}>Keyboard shortcuts <span className="kbd">Ctrl+/</span></button>
           <div className="menu-sep" />
-          <div className="menu-item" onClick={() => { exportWorkspace(); setOpen(false); }}>Export workspace…</div>
-          <div className="menu-item" onClick={() => file.current?.click()}>Import workspace…</div>
+          <button type="button" className="menu-item" onClick={() => { exportWorkspace(); setOpen(false); }}>Export workspace…</button>
+          <button type="button" className="menu-item" onClick={() => file.current?.click()}>Import workspace…</button>
           <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importWorkspace(f); e.target.value = ''; setOpen(false); }} />
         </div>
       )}
@@ -227,7 +227,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card shortcuts" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
         <div className="panel-bar"><b>Keyboard shortcuts</b><button aria-label="Close" onClick={onClose}>✕</button></div>
         <input autoFocus placeholder="Search shortcuts" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="shortcut-list">

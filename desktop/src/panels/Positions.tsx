@@ -164,7 +164,7 @@ export function Positions() {
           <button className="danger caret" aria-label="More close options" disabled={!positions.length && !pendings.length} onClick={() => setMenu((m) => !m)}>▾</button>
           {menu && (
             <div className="menu">
-              {CLOSE_MENU.map(([w, label]) => <div key={w} className="menu-item" onClick={() => bulk(w, label)}>{label}{w === 'symbol' ? ` (${symbol})` : ''}</div>)}
+              {CLOSE_MENU.map(([w, label]) => <button type="button" key={w} className="menu-item" onClick={() => bulk(w, label)}>{label}{w === 'symbol' ? ` (${symbol})` : ''}</button>)}
             </div>
           )}
         </div>
@@ -179,7 +179,7 @@ export function Positions() {
                 ? <EditRow key={p.ticket} p={p} acc={acc} onDone={() => setEditing(null)} />
                 : (
                   <tr key={p.ticket}>
-                    <td><span className="link" onClick={() => setChartSymbol(p.symbol)}>{p.symbol}</span>
+                    <td><button type="button" className="link" title={`Open ${p.symbol} on the chart`} onClick={() => setChartSymbol(p.symbol)}>{p.symbol}</button>
                       {managed.has(`${acc}|${p.ticket}`) && <span className="chip accent mng-badge" title={`Managed: ${ruleSummary(managed.get(`${acc}|${p.ticket}`)?.rules)}`}>Managed</span>}</td>
                     <td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{formatPrice(p.open_price, digitsFor(p.symbol))}</td>
                     <td>{formatPrice(live?.now, digitsFor(p.symbol))}</td><td className={live && live.pips >= 0 ? 'good' : 'bad'}>{live ? live.pips.toFixed(1) : '—'}</td>
@@ -218,7 +218,7 @@ export function Positions() {
               return (
                 <tr key={o.ticket} className={picked.includes(o.ticket) ? 'active' : ''}>
                   <td className="pick-col"><input type="checkbox" aria-label={`Select ${o.symbol} #${o.ticket} for OCO`} disabled={!!pair} checked={picked.includes(o.ticket)} onChange={() => togglePick(o.ticket)} /></td>
-                  <td><span className="link" onClick={() => setChartSymbol(o.symbol)}>{o.symbol}</span>
+                  <td><button type="button" className="link" title={`Open ${o.symbol} on the chart`} onClick={() => setChartSymbol(o.symbol)}>{o.symbol}</button>
                     {pair && <span className="chip accent" title={`One cancels the other: if this fills, #${pair.other} is cancelled (and the other way round)`}>OCO #{pair.other}</span>}</td>
                   <td className={o.side}>{o.side} {o.type}</td><td>{o.volume}</td><td>{formatPrice(o.price, digitsFor(o.symbol))}</td>
                   <td>{formatPrice(o.sl, digitsFor(o.symbol))}</td><td>{formatPrice(o.tp, digitsFor(o.symbol))}</td>
