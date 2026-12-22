@@ -18,3 +18,11 @@
 .acct-chip .chip { margin-left:0; }
 .app.narrow .acct-strip { padding:4px 8px; }
 .app.narrow .acct-strip-total { display:none; }
+.acct-menu { position:relative; flex:none; }
+.acct-menu > button { height:28px; padding:0 8px; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.acct-menu > button.alert { border-color:var(--bad); color:var(--bad); }
+.acct-pop { position:absolute; top:calc(100% + 6px); left:0; z-index:60; display:flex; flex-direction:column; gap:6px;
+  min-width:340px; padding:10px; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+  box-shadow:0 12px 32px rgba(0,0,0,.45); }
+.acct-pop.stale { opacity:.8; }
+.acct-pop .acct-chip { width:100%; justify-content:flex-start; }

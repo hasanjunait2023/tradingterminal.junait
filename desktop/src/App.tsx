@@ -3,7 +3,6 @@ import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockvie
 import 'dockview-react/dist/styles/dockview.css';
 import { TopBar } from './panels/TopBar';
 import { McpGuardBanner } from './panels/McpGuardBanner';
-import { AccountsStrip } from './panels/AccountsStrip';
 import { ChartPanel } from './panels/ChartPanel';
 import { OrderTicket } from './panels/OrderTicket';
 import { Positions } from './panels/Positions';
@@ -103,11 +102,11 @@ function preset(api: DockviewApi, ws: string) {
     return;
   }
   api.addPanel({ id: 'chart', component: 'chart', title: 'Chart' });
-  api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 300 });
+  api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 280 });
   api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'calculator', component: 'calculator', title: 'Calculator', position: { referencePanel: 'ticket', direction: 'within' } });
-  api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 220 });
+  api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 180 });
   api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'prop', component: 'prop', title: 'Prop firm', position: { referencePanel: 'positions', direction: 'within' } });
@@ -245,7 +244,6 @@ export function App() {
     <div className={`app ${narrow ? 'narrow' : ''}`}>
       <TopBar workspace={workspace} onWorkspace={switchWs} onShortcuts={openShortcuts} />
       <McpGuardBanner />
-      <AccountsStrip />
       {narrow ? <MobileView /> : (
         <div className="shell">
           <LeftAiPanel state={ai} mounted={aiMounted} onToggle={() => setAi(toggleAiPanel)}
