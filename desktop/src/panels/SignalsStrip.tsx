@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, onEvent } from '../lib/api';
-import { setState, toast } from '../lib/store';
+import { setState, toast, warn } from '../lib/store';
 import { ageLabel, isStale, itemLabel, normalizeSignal, stripSummary, type Signal, type SignalItem, type SignalStatus } from './signals';
 
 /** Seating Time result in the top bar's empty space: session + GO/WAIT/SKIP counts.
@@ -42,6 +42,13 @@ export function SignalsStrip() {
     const t = setInterval(() => setNow(Date.now()), 30000); // age label only
     return () => { off(); clearInterval(t); };
   }, []);
+
+  useEffect(() => { // setup/relay problems -> warnings centre, not frontline
+    if (!status) return;
+    if (!status.run_configured) warn('Signals run URL is not set (Settings → Signals)', 'warn', { source: 'Signals', key: 'signals-run' });
+    else if (!status.relay_configured) warn('Signals relay URL is not set — scheduled results cannot reach the terminal', 'warn', { source: 'Signals', key: 'signals-relay' });
+    if (status.last_error) warn(`Signals relay: ${status.last_error}`, 'warn', { source: 'Signals', key: 'signals-error' });
+  }, [status?.run_configured, status?.relay_configured, status?.last_error]);
 
   const sum = stripSummary(signal);
   const stale = signal ? isStale(signal.ts_ms, now) : false;
@@ -173,12 +180,6 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
         {!shown && (
           <div className="sig-empty-state">
             No signal yet — press <b>hi · Run now</b>.
-            {status && !status.run_configured && (
-              <div className="warn">Run URL is not set yet: Settings → Signals (n8n webhook URL + relay URL).</div>
-            )}
-            {status && status.run_configured && !status.relay_configured && (
-              <div className="warn">Relay URL is not set: scheduled results cannot reach the terminal yet (Settings → Signals).</div>
-            )}
           </div>
         )}
 
@@ -192,7 +193,6 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
             </>
           ))}
 
-        {status?.last_error && <div className="sig-error">Relay: {status.last_error}</div>}
 
         {history.length > 1 && (
           <div className="sig-history">

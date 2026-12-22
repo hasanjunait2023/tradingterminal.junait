@@ -7,7 +7,7 @@
 // the engine's risk checks (stop loss required, 1% / 5% / 20% guards), so a click can be refused.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { contract, newOrderId } from '../lib/api';
-import { notify, toast, useApp } from '../lib/store';
+import { feedbackToast, notify, useApp } from '../lib/store';
 import {
   freshOneClickState, isRealMoney, mergeRemoteOneClick, oneClickBlocked, parseDecimal, parseOneClickStored,
   realMoneyConfirmed, realMoneyWord, serializeOneClick, type OneClickCfg, type OneClickWindowState,
@@ -79,7 +79,7 @@ export function useOneClick(acc: string): OneClickCfg {
 
 export async function oneClickOrder(acc: string, symbol: string, side: 'buy' | 'sell', ref: { bid: number; ask: number }, cfg: OneClickCfg, kind?: string) {
   const blocked = oneClickBlocked(cfg, kind);
-  if (blocked) { toast(`Not sent: ${blocked}`, 'bad'); return; }
+  if (blocked) { feedbackToast(`Not sent: ${blocked}`, 'bad'); return; }
   const entry = side === 'buy' ? ref.ask : ref.bid;
   const level = async (role: 'sl' | 'tp', pips: number) => pips > 0
     ? (await contract.levelPrice({ account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume: cfg.lots, role })).price
@@ -91,9 +91,9 @@ export async function oneClickOrder(acc: string, symbol: string, side: 'buy' | '
     const msg = r.partial
       ? `${side.toUpperCase()} PARTIAL fill ${filledVol} of ${r.requested_volume ?? r.decision?.volume} ${symbol} at ${r.result?.fill_price ?? entry}`
       : `${side.toUpperCase()} ${filledVol} ${symbol} filled at ${r.result?.fill_price ?? entry}`;
-    toast(msg, r.partial ? 'bad' : 'good'); notify('fill', msg, r.partial ? 'bad' : 'good');
+    feedbackToast(msg, r.partial ? 'bad' : 'good'); notify('fill', msg, r.partial ? 'bad' : 'good');
   } else {
-    toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
+    feedbackToast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
   }
 }
 
@@ -115,13 +115,13 @@ export function OneClickStrip({ symbol: symbolProp }: { symbol?: string } = {}) 
   const quote = useApp((s) => s.quotes[`${s.activeAccount}|${symbol}`]);
   const cfg = useOneClick(acc);
   const [busy, setBusy] = useState(false);
-  if (!acc || !cfg.on) return null;
   const blocked = oneClickBlocked(cfg, account?.kind);
+  if (!acc || !cfg.on) return null;
   const digits = quote ? Math.max(2, (String(quote.bid).split('.')[1] || '').length) : 2;
   const go = async (side: 'buy' | 'sell') => {
     if (!quote || busy || blocked) return;
     setBusy(true);
-    try { await oneClickOrder(acc, symbol, side, quote, cfg, account?.kind); } catch (e: any) { toast(`One-click: ${e.message}`, 'bad'); } finally { setBusy(false); }
+    try { await oneClickOrder(acc, symbol, side, quote, cfg, account?.kind); } catch (e: any) { feedbackToast(`One-click: ${e.message}`, 'bad'); } finally { setBusy(false); }
   };
   return (
     <div className={`oneclick ${account?.kind || ''}`} title={blocked || `One click sends a market order on ${symbol}: ${cfg.lots} lot, SL ${cfg.slPips || '–'} pips, TP ${cfg.tpPips || '–'} pips`}>
@@ -143,7 +143,6 @@ export function OneClickSettings() {
   const real = isRealMoney(account?.kind);
   const word = realMoneyWord(account?.kind);
   const K = (account?.kind || '').toUpperCase();
-  const blocked = oneClickBlocked(cfg, account?.kind);
   const allow = () => {
     if (!cfg.on || !realMoneyConfirmed(typed, account?.kind)) return;
     setOneClick(acc, { allowLive: true }); setConfirming(false); setTyped('');
@@ -169,7 +168,6 @@ export function OneClickSettings() {
             </div>
           )
           : <label className="inline bad"><input type="checkbox" checked={false} disabled={!cfg.on} onChange={() => setConfirming(true)} /> Allow one-click on this {K} account (no confirmation){!cfg.on && ' — turn one-click on first'}</label>)}
-      {cfg.on && blocked && <div className="warn">! {blocked}</div>}
       <div className="muted">Buy and Sell buttons appear on the chart. The switch is for this window and turns off when the app reloads. A stop loss is required by your risk rules, so set the SL pips.</div>
     </div>
   );

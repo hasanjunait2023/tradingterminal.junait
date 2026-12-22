@@ -5,6 +5,8 @@ import { noticeDedupeKey, notifyTone, riskEventPairsWith, riskEventText, riskEve
 import type { NewsLockView } from '../panels/newsLock';
 import type { LatencyView } from './latency';
 import { dismissToast as dropToast, isCriticalRiskAction, pushToast, type ToastItem } from '../panels/toastRules';
+import { clearWarnings as clearWarnList, dismissWarning as dropWarning, markAllRead, pushWarning, severityFor, type WarningItem, type WarningSeverity } from '../panels/warnings';
+export type { WarningItem, WarningSeverity };
 
 export interface AccountView {
   id: string; name: string; color: string; kind: 'live' | 'demo' | 'prop'; platform: string; broker: string;
@@ -40,6 +42,8 @@ export interface AppState {
   quotes: Record<string, Quote>; // key account|symbol
   proposals: any[];
   toasts: ToastItem[];
+  /** warnings centre: every warning lives here, never frontline (Boss 2026-12-22) */
+  warnings: WarningItem[];
   /** remote sign-ins waiting for approval on this PC */
   remotePending: { id: string; name: string; ip: string; at: number }[];
   /** event log behind the bell: fills, closes, risk events, alerts (newest first, kept on this PC) */
@@ -59,7 +63,7 @@ export interface TicketDraft { symbol: string; side: 'buy' | 'sell'; type: 'mark
 let state: AppState = {
   connected: false, accounts: {}, positions: {}, pendings: {}, activeAccount: '',
   activeSymbol: localStorage.getItem('tt.symbol') || 'XAUUSD', activeTimeframe: localStorage.getItem('tt.tf') || '15',
-  quotes: {}, proposals: [], toasts: [], remotePending: [],
+  quotes: {}, proposals: [], toasts: [], warnings: [], remotePending: [],
   notifications: loadNotices(), unread: 0,
   theme: (localStorage.getItem('tt.theme') as 'dark' | 'light') || 'dark', ticketDraft: null,
   startupReport: null, startupSeen: Number(localStorage.getItem('tt.startupSeen') || 0),
@@ -141,11 +145,25 @@ export function setState(patch: Partial<AppState>) {
 export function useApp<T>(sel: (s: AppState) => T): T {
   return useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb); }, () => sel(state));
 }
-/** Routine toasts fade in 6 s; critical ones stay pinned until dismissed (toastRules). */
+let warnSeq = 0;
+/** Put a warning in the warnings centre (badge + panel). Never frontline. */
+export function warn(title: string, severity: WarningSeverity = 'warn', opts: { detail?: string; source?: string; key?: string } = {}) {
+  setState({ warnings: pushWarning(state.warnings, { id: ++warnSeq, at: Date.now(), severity, title, ...opts }) });
+}
+export function dismissWarning(id: number) { setState({ warnings: dropWarning(state.warnings, id) }); }
+export function clearWarnings() { setState({ warnings: clearWarnList() }); }
+export function markWarningsRead() { setState({ warnings: markAllRead(state.warnings) }); }
+
+/** Boss 2026-12-22: warnings go to the centre, NOT frontline. Only direct
+ * action feedback (order result, kill switch) uses feedbackToast(). */
 export function toast(text: string, tone: 'info' | 'good' | 'bad' = 'info', critical = false) {
+  warn(text, severityFor(tone, critical));
+}
+/** Frontline toast, reserved for order/kill action results. Fades in 6 s. */
+export function feedbackToast(text: string, tone: 'info' | 'good' | 'bad' = 'info') {
   const id = ++toastSeq;
-  setState({ toasts: pushToast(state.toasts, { id, text, tone, critical }) });
-  if (!critical) setTimeout(() => setState({ toasts: dropToast(state.toasts, id) }), 6000);
+  setState({ toasts: pushToast(state.toasts, { id, text, tone, critical: tone === 'bad' }) });
+  setTimeout(() => setState({ toasts: dropToast(state.toasts, id) }), 6000);
 }
 export function dismissToast(id: number) { setState({ toasts: dropToast(state.toasts, id) }); }
 
