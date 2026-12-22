@@ -170,7 +170,15 @@ class SimBroker(BrokerAdapter):
             p.profit = round(self._pnl(p, bid, ask), 2)
 
     # ----- triggers -----------------------------------------------------------
+    def _expire_pendings(self) -> None:
+        """Day-expiry pendings die at UTC midnight (the sim has no broker server day)."""
+        today = self._now() // 86_400_000
+        for o in list(self._pendings.values()):
+            if o.expiry == "day" and o.time_ms // 86_400_000 < today:
+                del self._pendings[o.ticket]
+
     def _process(self) -> None:
+        self._expire_pendings()
         for p in list(self._positions.values()):
             bid, ask, _ = self._quote[p.symbol]
             px = bid if p.side is Side.BUY else ask
@@ -262,6 +270,7 @@ class SimBroker(BrokerAdapter):
 
     def pending_orders(self) -> list[PendingOrder]:
         with self._lock:
+            self._expire_pendings()
             return [o.model_copy() for o in self._pendings.values()]
 
     def deals(self, from_ms: int, to_ms: int) -> list[Deal]:
@@ -291,6 +300,7 @@ class SimBroker(BrokerAdapter):
             self._pendings[ticket] = PendingOrder(ticket=ticket, symbol=order.symbol, side=order.side, type=order.type,
                                                   volume=order.volume, price=order.price,
                                                   stop_limit_price=order.stop_limit_price, sl=order.sl, tp=order.tp,
+                                                  expiry=order.expiry,
                                                   time_ms=self._now(), comment=order.comment)
             self._process()
             return OrderResult(ok=True, retcode=RETCODE_PLACED, message="placed", order_ticket=ticket,

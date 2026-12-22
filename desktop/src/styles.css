@@ -79,6 +79,13 @@ button > .icon:only-child { display:block; }
 .seg button:first-child { border-radius:var(--r) 0 0 var(--r); margin-left:0; } .seg button:last-child { border-radius:0 var(--r) var(--r) 0; }
 .seg button.on { background:var(--hover); border-color:var(--line-strong); color:var(--text); position:relative; z-index:1; }
 .ticket label { display:flex; justify-content:space-between; align-items:center; gap:8px; } .ticket label input { width:60%; text-align:right; }
+.ticket-extras { display:flex; flex-direction:column; gap:6px; }
+.ticket-extras-toggle { text-align:left; padding:4px 6px; font-size:12px; color:var(--text-2); }
+.ticket-extras-body { display:flex; flex-direction:column; gap:8px; padding:8px; border:1px solid var(--line); border-radius:var(--r); }
+.preset-chips { display:flex; flex-wrap:wrap; gap:4px; }
+.preset-chips button { padding:3px 8px; font-size:12px; }
+.preset-chip { display:inline-flex; gap:2px; }
+.preset-save { display:flex; gap:4px; } .preset-save input { flex:1; }
 .preview { background:var(--raised); border:1px solid var(--line); border-radius:var(--r); padding:8px; min-height:52px; }
 .send { padding:10px; font-weight:600; font-size:14px; } .send.buy { background:var(--accent); border-color:var(--accent); color:var(--on-accent); } .send.sell { background:var(--sell-fill); border-color:var(--sell-fill); color:#fff; }
 .send.buy:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 88%, #000); } .send.sell:hover:not(:disabled) { background:color-mix(in srgb, var(--sell-fill) 88%, #000); }

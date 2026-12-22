@@ -12,7 +12,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..models import AccountInfo, Deal, Instrument, OrderResult, OrderType, PendingOrder, Position, Side, Tick
+from ..models import AccountInfo, Deal, Instrument, OrderExpiry, OrderResult, OrderType, PendingOrder, Position, Side, Tick
 
 
 class BrokerOrder(BaseModel):
@@ -29,7 +29,8 @@ class BrokerOrder(BaseModel):
     stop_limit_price: Optional[float] = None
     sl: Optional[float] = None
     tp: Optional[float] = None
-    deviation_points: int = 20
+    deviation_points: int = Field(20, ge=0, le=1000)
+    expiry: OrderExpiry = "gtc"
     comment: str = ""
     magic: int = 0
 

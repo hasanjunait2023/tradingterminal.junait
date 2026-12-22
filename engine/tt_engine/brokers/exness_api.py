@@ -1435,6 +1435,8 @@ class ExnessApiBroker(BrokerAdapter):
         t0 = int(time.time() * 1000)
         if order.type is OrderType.STOP_LIMIT:
             return OrderResult(ok=False, retcode=-1, message="the Exness Trader API has no stop-limit orders", t_engine_ms=t0)
+        if order.expiry == "day":
+            return OrderResult(ok=False, retcode=-1, message="the Exness Trader API has no day-expiry orders; use GTC or cancel it yourself", t_engine_ms=t0)
         try:
             sym = self._resolve(order.symbol)
         except BrokerError as e:

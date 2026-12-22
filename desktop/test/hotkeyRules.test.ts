@@ -153,3 +153,50 @@ test('arming never travels in a workspace file; bindings are only preferences', 
   assert.equal(workspaceKeyAllowed('tt.hotkeys.bindings'), true); // a binding does nothing until armed in this window
   assert.deepEqual(workspaceImportEntries({ 'tt.hotkeys.armed-off': '1', 'tt.hotkeys.bindings': '{"buy":"Alt+B"}' }), [['tt.hotkeys.bindings', '{"buy":"Alt+B"}']]);
 });
+
+test('new actions: partial close, close-all, cancel-all, size up/down stay armed-gated', async () => {
+  const { HOTKEY_ACTIONS, SUGGESTED_BINDINGS, mergeSuggestedBindings, partialClosePlan, sizeStep, clampPartialPct } =
+    await import('../src/panels/hotkeyRules.ts');
+  const ids = HOTKEY_ACTIONS.map((a) => a.id);
+  for (const id of ['partialClose', 'closeAll', 'cancelAll', 'sizeUp', 'sizeDown']) assert.ok(ids.includes(id as any), id);
+  // every new action is refused while disarmed and on real money without the typed switch
+  for (const id of ['partialClose', 'closeAll', 'cancelAll', 'sizeUp', 'sizeDown'] as const) {
+    assert.match(hotkeyBlocked(id, HOTKEYS_OFF, prefs, 'demo')!, /not armed/);
+    assert.match(hotkeyBlocked(id, ARMED, prefs, 'live')!, /not allowed/);
+    assert.equal(hotkeyBlocked(id, ARMED, { ...prefs, slPips: 0 }, 'demo'), null); // closing/sizing needs no SL
+  }
+  // suggested preset: every binding is conflict-free against the others, fills only unbound actions
+  const merged = mergeSuggestedBindings({});
+  assert.deepEqual(merged, SUGGESTED_BINDINGS);
+  for (const [id, combo] of Object.entries(SUGGESTED_BINDINGS)) {
+    assert.equal(bindingConflict(combo!, id as any, merged), null, `${id} ${combo}`);
+  }
+  const kept = mergeSuggestedBindings({ buy: 'Alt+Shift+B' });
+  assert.equal(kept.buy, 'Alt+Shift+B'); // the trader's own binding is never overwritten
+  assert.equal(kept.partialClose, SUGGESTED_BINDINGS.partialClose);
+  // partial-close maths: floor to the lot step, never leave dust below the minimum lot
+  const pos = [
+    { ticket: 1, symbol: 'XAUUSD', side: 'buy', volume: 0.3 },
+    { ticket: 2, symbol: 'XAUUSD', side: 'buy', volume: 0.01 },
+    { ticket: 3, symbol: 'EURUSD', side: 'sell', volume: 1 },
+  ];
+  assert.deepEqual(partialClosePlan(pos, 'XAUUSD', 50), [{ ticket: 1, volume: 0.15 }]); // 0.01 cannot split
+  assert.deepEqual(partialClosePlan(pos, 'EURUSD', 33), [{ ticket: 3, volume: 0.33 }]);
+  assert.deepEqual(partialClosePlan(pos, 'GBPUSD', 50), []);
+  assert.equal(clampPartialPct(0), 10);
+  assert.equal(clampPartialPct(500), 90);
+  assert.equal(clampPartialPct(NaN), 50);
+  // size stepping respects the step, the floor and the real-money cap
+  assert.equal(sizeStep(0.1, 1), 0.11);
+  assert.equal(sizeStep(0.1, -1), 0.09);
+  assert.equal(sizeStep(0.01, -1), 0.01);
+  assert.equal(sizeStep(0.5, 1, 0.01, 0.5), 0.5);
+  assert.equal(sizeStep(0, 1), 0.01);
+  // nothing-to-do for the account-wide actions
+  assert.match(nothingToDo('closeAll', [], [], 'XAUUSD')!, /nothing/);
+  assert.equal(nothingToDo('closeAll', [], [{ symbol: 'EURUSD' }], 'XAUUSD'), null);
+  assert.match(nothingToDo('cancelAll', pos, [], 'XAUUSD')!, /no pending/);
+  assert.equal(nothingToDo('cancelAll', [], [{ symbol: 'EURUSD' }], 'XAUUSD'), null);
+  assert.match(nothingToDo('partialClose', pos, [], 'GBPUSD')!, /no open position/);
+  assert.equal(nothingToDo('sizeUp', [], [], 'XAUUSD'), null);
+});

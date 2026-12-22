@@ -1,5 +1,6 @@
 // Armed trading hotkeys: buy / sell market, flatten the symbol, break-even, cancel the symbol's
-// pending orders, reverse. Safety:
+// pending orders, reverse, partial-close the symbol, close-all (asks first), cancel-all pendings,
+// and size the one-click lots up/down. Safety:
 // * every key is unbound until the trader binds it here, and a binding that clashes with an app,
 //   chart or browser shortcut (or a plain letter the chart uses to change symbol) is refused;
 // * the keys work only while armed, per account, in this window's memory: off after a reload, in a
@@ -13,13 +14,27 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { api, newOrderId } from '../lib/api';
 import { getState, notify, toast, useApp } from '../lib/store';
-import { getOneClick, useOneClick } from './OneClick';
-import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, comboOf, hotkeyBlocked, isTypingTarget, nothingToDo, parseBindings, reversePlan, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
+import { getOneClick, setOneClick, useOneClick } from './OneClick';
+import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, clampPartialPct, comboOf, hotkeyBlocked, isTypingTarget, mergeSuggestedBindings, nothingToDo, parseBindings, partialClosePlan, reversePlan, sizeStep, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
 import { isRealMoney, realMoneyConfirmed, realMoneyWord } from './tradeRules';
 import './hotkeys.css';
 import { Icon } from './Icon';
 
 const BIND_KEY = 'tt.hotkeys.bindings';
+const PARTIAL_KEY = 'tt.hotkeys.partial-pct'; // a preference only, like the bindings
+let partialPct = (() => { try { const raw = localStorage.getItem(PARTIAL_KEY); return raw == null ? 50 : clampPartialPct(Number(raw)); } catch { return 50; } })();
+export function getPartialPct(): number { return partialPct; }
+export function setPartialPct(pct: number) {
+  partialPct = clampPartialPct(pct); version++;
+  try { localStorage.setItem(PARTIAL_KEY, String(partialPct)); } catch { /* this window keeps it */ }
+  emit();
+}
+/** Load the suggested keys for unbound actions. Binds keys only; arming stays the trader's switch. */
+export function loadSuggestedBindings() {
+  bindings = mergeSuggestedBindings(bindings); version++;
+  try { localStorage.setItem(BIND_KEY, JSON.stringify(bindings)); } catch { /* this window keeps it */ }
+  emit();
+}
 const OFF_KEY = 'tt.hotkeys.armed-off'; // a "disarmed at" stamp that reaches every window; never an "on"
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -127,6 +142,39 @@ export async function runHotkeyAction(action: HotkeyAction, acc = getState().act
         toast(errs.length ? `Cancel pendings: ${done} cancelled, ${errs.length} refused (${errs[0]})` : `Cancelled ${done} pending order${done === 1 ? '' : 's'} on ${symbol}`, errs.length ? 'bad' : 'good');
         break;
       }
+      case 'partialClose': {
+        const plan = partialClosePlan(positions, symbol, partialPct);
+        if (!plan.length) { toast(`Partial close ${symbol}: position too small to split at ${partialPct}%`, 'bad'); break; }
+        let done = 0; const errs: string[] = [];
+        for (const leg of plan) {
+          const r = await api(`/positions/${a}/${leg.ticket}/close`, { json: { volume: leg.volume } }).catch((e) => ({ ok: false, message: e.message }));
+          if (r.ok === false) errs.push(`#${leg.ticket}: ${r.message}`); else done++;
+        }
+        toast(errs.length ? `Partial close ${symbol} ${partialPct}%: ${done} closed, ${errs.length} refused (${errs[0]})`
+          : `Partially closed ${symbol} (${partialPct}% of ${done} position${done === 1 ? '' : 's'})`, errs.length ? 'bad' : 'good');
+        break;
+      }
+      case 'closeAll': {
+        // the one hotkey that asks first, even armed: it flattens the whole account
+        if (!confirm(`Close ALL ${positions.length} position(s) and cancel ${pendings.length} pending order(s) on this account?`)) break;
+        const rs: any[] = await api(`/accounts/${a}/close_all`, { json: { which: 'all' } });
+        const bad = (rs || []).filter((r) => r.ok === false);
+        toast(bad.length ? `Close all: ${bad.length} not done (${refused(bad[0])})` : 'Closed everything on this account', bad.length ? 'bad' : 'good');
+        break;
+      }
+      case 'cancelAll': {
+        const rs: any[] = await api(`/accounts/${a}/close_all`, { json: { which: 'pendings' } });
+        const bad = (rs || []).filter((r) => r.ok === false);
+        toast(bad.length ? `Cancel all pendings: ${bad.length} not cancelled (${refused(bad[0])})` : 'Cancelled all pending orders', bad.length ? 'bad' : 'good');
+        break;
+      }
+      case 'sizeUp': case 'sizeDown': {
+        const p = getOneClick(acc);
+        const lots = sizeStep(p.lots, action === 'sizeUp' ? 1 : -1, 0.01, isRealMoney(kind) ? p.maxLots : undefined);
+        setOneClick(acc, { lots });
+        toast(`One-click size: ${lots} lots`, 'info');
+        break;
+      }
       case 'reverse': {
         const rs: any[] = await api(`/accounts/${a}/close_all`, { json: { which: 'symbol', symbol } });
         const bad = (rs || []).filter((r) => r.ok === false);
@@ -225,6 +273,13 @@ export function HotkeySettings() {
           : <label className="inline bad"><input type="checkbox" checked={false} disabled={!arm.on} onChange={() => setConfirming(true)} /> Allow hotkeys on this {K} account (no confirmation){!arm.on && ' — arm them first'}</label>)}
       <div className="muted">Orders use the one-click settings: {prefs.lots} lot, SL {prefs.slPips || '–'} pips, TP {prefs.tpPips || '–'} pips{real ? `, cap ${prefs.maxLots} lots` : ''} (change them in One-click).</div>
       {blockedOrder && <div className="warn">! Buy, Sell and Reverse: {blockedOrder}</div>}
+      <label>Partial close, % of each position on the symbol
+        <input key={partialPct} aria-label="Partial close percent" inputMode="numeric" defaultValue={partialPct}
+          onBlur={(e) => setPartialPct(Number(e.target.value))}
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      </label>
+      <div><button onClick={() => loadSuggestedBindings()}>Load suggested keys</button>
+        <span className="muted"> fills only unbound actions; keys still do nothing until armed above.</span></div>
       <div className="hk-list" role="list" aria-label="Trading hotkeys">
         {HOTKEY_ACTIONS.map((a) => (
           <div key={a.id} className="hk-row" role="listitem">

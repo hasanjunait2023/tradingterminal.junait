@@ -34,6 +34,8 @@ class OrderSource(str, Enum):
 
 
 AccountKind = Literal["live", "demo", "prop"]
+# Pending-order lifetime: good-till-cancelled, or expires at the end of the (broker/sim) day.
+OrderExpiry = Literal["gtc", "day"]
 Platform = Literal["mt5", "sim", "rithmic", "ctrader", "exness_api"]
 
 
@@ -91,6 +93,7 @@ class PendingOrder(BaseModel):
     stop_limit_price: Optional[float] = None
     sl: Optional[float] = None
     tp: Optional[float] = None
+    expiry: OrderExpiry = "gtc"
     time_ms: int = 0
     comment: str = ""
 
@@ -325,7 +328,8 @@ class OrderRequest(BaseModel):
     stop_limit_price: Optional[float] = None
     sl: Optional[float] = None
     tp: Optional[float] = None
-    deviation_points: int = 20
+    deviation_points: int = Field(20, ge=0, le=1000)  # max slippage in points; bounded, never negative
+    expiry: OrderExpiry = "gtc"  # pending orders only
     comment: str = ""
     source: OrderSource = OrderSource.MANUAL
     proposal_id: Optional[str] = None
@@ -344,6 +348,8 @@ class OrderRequest(BaseModel):
             raise ValueError("pending orders need a price")
         if self.type is OrderType.STOP_LIMIT and self.stop_limit_price is None:
             raise ValueError("stop-limit needs stop_limit_price")
+        if self.type is OrderType.MARKET and self.expiry != "gtc":
+            raise ValueError("expiry applies to pending orders only")
         if self.source is OrderSource.AI_PROPOSAL and not self.proposal_id:
             raise ValueError("an AI order must come from an accepted proposal")
         return self
