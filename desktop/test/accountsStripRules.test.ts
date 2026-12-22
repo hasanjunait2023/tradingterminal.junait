@@ -2,7 +2,7 @@
 // lock/kill state must read correctly without switching to that account.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accountChips, stripTotals, type StripAccount } from '../src/panels/accountsStrip.ts';
+import { accountChips, stripTotals, type StripAccount } from '../src/panels/accountsStripRules.ts';
 
 const base: StripAccount = {
   id: 'demo1', name: 'Exness Demo', color: '#2f6feb', kind: 'demo', status: 'connected',

@@ -2,7 +2,7 @@
 // The engine already polls every account and pushes an `account` event per account
 // (engine.py _poll_once/_emit_account), and the store keeps them all — so the strip is
 // a read-only view over data the app already has; no extra engine endpoint is needed.
-// No React, no DOM: unit tested in test/accountsStrip.test.ts.
+// No React, no DOM: unit tested in test/accountsStripRules.test.ts.
 import { fmtMoney, guardMeters, type GuardLevel } from './manageRules.ts';
 
 /** The slice of an engine account view (store.ts AccountView) the strip reads. */

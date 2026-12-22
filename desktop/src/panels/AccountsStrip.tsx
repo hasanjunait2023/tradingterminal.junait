@@ -5,8 +5,8 @@
 import { memo } from 'react';
 import { setState, useApp } from '../lib/store';
 import { fmtMoney } from './manageRules';
-import { accountChips, stripTotals, type AccountChip } from './accountsStrip';
-import './accountsStrip.css';
+import { accountChips, stripTotals, type AccountChip } from './accountsStripRules';
+import './accountsStripRules.css';
 
 const Chip = memo(function Chip({ chip }: { chip: AccountChip }) {
   return (

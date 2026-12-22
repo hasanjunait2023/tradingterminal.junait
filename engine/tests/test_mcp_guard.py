@@ -90,8 +90,13 @@ def test_guard_probe_error_keeps_previous_verdict():
 def _engine(platform: str) -> Engine:
     t0 = int(time.time() * 1000)
 
+    class DemoSim(SimBroker):
+        # SEC-02 demo/live lock: an MT5-configured demo account must see trade_mode 0
+        def account_info(self):
+            return super().account_info().model_copy(update={"trade_mode": 0})
+
     def factory(cfg):
-        sim = SimBroker(auto_walk=False, now_ms=t0, history_minutes=600, seed=1)
+        sim = DemoSim(auto_walk=False, now_ms=t0, history_minutes=600, seed=1)
         sim.set_price("XAUUSD", 2650.00, 2650.20)
         return InProcessWorker(sim)
 
