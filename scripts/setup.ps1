@@ -22,7 +22,7 @@ Step 'Engine: virtual environment and packages'
 Set-Location "$root\engine"
 if (-not (Test-Path '.venv\Scripts\python.exe')) { & py -3.12 -m venv .venv; if ($LASTEXITCODE) { Fail 'venv failed' } }
 & .venv\Scripts\python.exe -m pip install --upgrade pip --quiet
-& .venv\Scripts\python.exe -m pip install -r requirements-dev.txt --quiet
+& .venv\Scripts\python.exe -m pip install -r requirements-dev.txt -c constraints.txt --quiet
 if ($LASTEXITCODE) { Fail 'pip install failed' }
 
 Step 'Engine: tests'

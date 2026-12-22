@@ -51,11 +51,19 @@ jobs:
         working-directory: engine
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
+          python -m pip install -r requirements-dev.txt -c constraints.txt
 
-      - name: Engine - tests
+      - name: Engine - tests (with coverage report, A-4)
         working-directory: engine
-        run: python -m pytest -q
+        run: python -m pytest -q --cov=tt_engine --cov-report=term --cov-report=xml
+
+      - name: Engine - upload coverage.xml
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-coverage
+          path: engine/coverage.xml
+          if-no-files-found: ignore
 
       - name: Engine - doctor (report only)
         working-directory: engine
@@ -110,3 +118,30 @@ jobs:
         continue-on-error: true
         working-directory: desktop
         run: npm audit --audit-level=high
+
+  gates:
+    name: quality gates (case collisions, ruff, mypy report)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: engine/constraints.txt
+      # Hard gate: case-only filename collisions broke the Windows build twice (A-8).
+      - name: Case-collision check
+        run: python scripts/check_case_collisions.py
+      - name: Install pinned gate tools
+        run: python -m pip install -c engine/constraints.txt ruff mypy
+      # Hard gate, lenient by design (config + ratchet plan in engine/pyproject.toml).
+      - name: Ruff (syntax + undefined names)
+        working-directory: engine
+        run: ruff check tt_engine tests ../scripts/check_case_collisions.py
+      # Report only until the baseline on the risk path is measured at zero;
+      # then drop continue-on-error (ratchet note in engine/pyproject.toml).
+      - name: Mypy (risk path, report only)
+        working-directory: engine
+        continue-on-error: true
+        run: mypy tt_engine/risk.py tt_engine/models.py tt_engine/brokers/base.py

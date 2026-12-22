@@ -103,7 +103,7 @@ if ($bkj) { $bkName = $bkj.name }
 
 function Install-Deps {
   Push-Location "$root\engine"
-  try { & $py -m pip install -q -r requirements-dev.txt | Out-Host; if ($LASTEXITCODE) { return $false } } finally { Pop-Location }
+  try { & $py -m pip install -q -r requirements-dev.txt -c constraints.txt | Out-Host; if ($LASTEXITCODE) { return $false } } finally { Pop-Location }
   Push-Location "$root\desktop"
   try {
     & npm ci --no-audit --no-fund --silent | Out-Host; if ($LASTEXITCODE) { return $false }
