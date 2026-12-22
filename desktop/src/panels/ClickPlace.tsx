@@ -4,8 +4,8 @@
 // risk preview (POST /orders/preview) is always shown, and nothing is sent until "Place" is pressed
 // (on LIVE / PROP accounts only after the real-money box is ticked too). The mode lives in this
 // window's memory only.
-// Dragging a pending order's line to change its price is not offered: the broker adapters can change
-// a pending order's SL / TP but not its entry price, and cancel-and-replace is not atomic.
+// Moving a pending order afterwards: drag its entry line (lib/chartBridge.ts, PendingMove.tsx), where the broker
+// can change a pending price in place (simulator, MT5, Exness Trader API); never cancel-and-replace.
 import { useEffect, useRef, useState } from 'react';
 import { api, newOrderId } from '../lib/api';
 import { getState, notify, toast, useApp } from '../lib/store';

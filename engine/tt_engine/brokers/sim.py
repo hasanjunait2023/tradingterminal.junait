@@ -309,6 +309,20 @@ class SimBroker(BrokerAdapter):
             self._process()
             return OrderResult(ok=True, retcode=RETCODE_DONE, message="modified", position_ticket=ticket)
 
+    def supports_pending_move(self) -> bool:
+        return True
+
+    def move_pending(self, ticket: int, price: float, sl: Optional[float], tp: Optional[float]) -> OrderResult:
+        with self._lock:
+            o = self._pendings.get(ticket)
+            if o is None:
+                return OrderResult(ok=False, retcode=RETCODE_INVALID, message="no such pending order")
+            if o.type is OrderType.STOP_LIMIT:
+                return OrderResult(ok=False, retcode=RETCODE_INVALID, message="stop-limit orders can't be moved")
+            o.price, o.sl, o.tp = self._round(o.symbol, price), sl, tp
+            self._process()  # like a broker: a price at the market triggers (the engine refuses that before)
+            return OrderResult(ok=True, retcode=RETCODE_DONE, message="order moved", order_ticket=ticket)
+
     def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20,
                        idempotency_key: Optional[str] = None) -> OrderResult:  # key: no meaning in the simulator
         with self._lock:

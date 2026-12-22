@@ -1,0 +1,17 @@
+/* Settings > Accounts: live connection state (docs/DESIGN.md tokens only) */
+table.accounts-live td, table.accounts-live th { font-size:12px; }
+table.accounts-live th { position:static; }
+table.accounts-live td:nth-child(-n+2), table.accounts-live th:nth-child(-n+2) { text-align:left; }
+table.accounts-live td { vertical-align:top; padding-top:6px; padding-bottom:6px; }
+td.acct-name { white-space:normal; } .acct-conn { font-size:11px; margin-top:2px; font-variant-numeric:tabular-nums; }
+.acct-swatch { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; vertical-align:middle; }
+td.acct-status { text-align:left; white-space:normal; max-width:280px; overflow-wrap:anywhere; }
+td.acct-status .dot { display:inline-block; margin-right:6px; vertical-align:middle; }
+td.acct-status.good .acct-status-text { color:var(--good); }
+td.acct-status.bad .acct-status-text { color:var(--bad); }
+td.acct-status.warn .acct-status-text { color:var(--warn); }
+td.acct-status.muted .acct-status-text { color:var(--muted); }
+.dot.off { background:var(--muted); }
+.open-confirm .open-items { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:2px; font-variant-numeric:tabular-nums; }
+.account-editing { display:flex; align-items:center; gap:8px; }
+.window-prefs { display:flex; flex-direction:column; gap:8px; }

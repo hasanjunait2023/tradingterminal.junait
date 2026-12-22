@@ -39,7 +39,7 @@ _SECRET_PATTERNS = [
     (re.compile(r"\bexnsk-[A-Za-z0-9_-]{6,}"), "exnsk-[redacted]"),
     (re.compile(r"\b(AIza[0-9A-Za-z_-]{20,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,})"), "[redacted-key]"),
     (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{12,}"), r"\1 [redacted]"),
-    (re.compile(r"(?i)((?:x-api-key|api[_-]?key|authorization|x-tt-token|exn-sign|exn-data|password|secret|token)"
+    (re.compile(r"(?i)((?:x-api-key|api[_-]?key|authorization|x-tt-token|x-tt-control|exn-sign|exn-data|password|secret|token)"
                 r"[\"']?\s*[:=]\s*[\"']?)[^\s\"',}]{6,}"), r"\1[redacted]"),
 ]
 
@@ -112,7 +112,9 @@ def main() -> None:
     token = args.token or secrets.token_urlsafe(32)
     port = args.port or settings.engine_port or free_port()
     app = create_app(engine, token, settings_file=sfile)
-    sys.stdout.write(json.dumps({"port": port, "token": token, "data_dir": str(base)}) + "\n")
+    # control: only for the Electron main process (graceful Quit), never handed to the windows (account_runtime.py)
+    control = secrets.token_urlsafe(32)
+    sys.stdout.write(json.dumps({"port": port, "token": token, "control": control, "data_dir": str(base)}) + "\n")
     sys.stdout.flush()
     servers = [uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", ws_ping_interval=20))]
     if settings.remote.enabled:
@@ -123,6 +125,11 @@ def main() -> None:
         servers.append(uvicorn.Server(uvicorn.Config(gw, host="127.0.0.1", port=settings.remote.port, log_level="warning",
                                                      lifespan="off", ws_ping_interval=20, proxy_headers=False)))
         logging.getLogger(__name__).info("remote gateway on 127.0.0.1:%s", settings.remote.port)
+
+    # the desktop app's Quit asks for a graceful stop (POST /engine/shutdown): every server exits, the lifespan
+    # runs engine.stop(). Windows has no SIGTERM for a child process, so this is the clean path there.
+    app.state.tt_shutdown = lambda: [setattr(s, "should_exit", True) for s in servers]
+    app.state.tt_control = control
 
     async def serve_all() -> None:
         await asyncio.gather(*(s.serve() for s in servers))

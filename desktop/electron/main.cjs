@@ -1,11 +1,13 @@
 // Electron main process: starts the Python engine, opens windows, hands the engine
 // address + token to the renderer through the preload bridge. One engine, many windows.
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, screen, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, net, protocol, screen, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const { pathToFileURL } = require('node:url');
+const trayRules = require('./trayRules.cjs');
+const tray = require('./tray.cjs');
 
 // The UI is served from app://local instead of file:// so it has a real origin: workers (Pine runs
 // in one) load from the same origin, and the page CSP applies cleanly. Must run before 'ready'.
@@ -15,19 +17,33 @@ const DIST = path.resolve(__dirname, '..', 'dist');
 let engine = null;          // { port, token, data_dir }
 let engineProc = null;
 const windows = new Set();
+// Keep-alive: closing the last window hides it to the tray and the engine keeps guarding the accounts (equity
+// guard, trade manager, alerts, Telegram, morning brief). Only Quit (tray, Settings, or a close with "quit when
+// the window closes" on) stops the engine, after a confirm that lists what is open. Rules: trayRules.cjs.
+let quitting = false;        // a confirmed quit (or the OS ending the session): windows close, engine stops
+let quitAsked = false;       // a quit confirm is showing
+let engineStopping = false;
+let trayIcon = null;
+let prefs = null;
 
 // ----- one app per PC ---------------------------------------------------------------------------
 // A second copy would start a second engine on the same accounts. The engine also refuses a second
 // start on the same data folder; this lock makes the second launch just focus the open window.
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
-app.on('second-instance', () => {
-  const win = [...windows].pop();
-  if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-});
+app.on('second-instance', () => showWindows());
+
+/** Tray Open and a second launch: bring back the hidden or minimised windows, or open one if none is left. */
+function showWindows() {
+  const live = [...windows].filter((w) => !w.isDestroyed());
+  if (!live.length) { if (app.isReady()) createWindow({ workspace: 'chart' }); return; }
+  for (const w of live) {
+    w.ttHidden = false;
+    if (w.isMinimized()) w.restore();
+    if (!w.isVisible()) w.show();
+  }
+  live[live.length - 1].focus();
+}
 
 // ----- desktop log (renderer crashes, hangs); rotated at 5 MB ---------------------------------------
 function logLine(msg) {
@@ -88,7 +104,8 @@ function guardRenderer(win, label) {
       detail: 'Your positions and the engine are not affected (the engine keeps running). See desktop.log.',
     }).then(({ response }) => {
       if (win.isDestroyed()) return;
-      if (response === 0) { crashes.length = 0; win.webContents.reload(); } else win.close();
+      // destroy, not close: a close would hide the dead window to the tray; Open makes a fresh one instead
+      if (response === 0) { crashes.length = 0; win.webContents.reload(); } else win.destroy();
     }).catch(() => {});
   });
   let asking = false;
@@ -145,8 +162,13 @@ function startEngine() {
     let err = '';
     engineProc.stderr.on('data', (d) => { err = (err + d.toString()).slice(-4000); });
     engineProc.on('exit', (code) => {
-      for (const w of windows) w.webContents.send('engine:exit', { code, err });
       engineProc = null;
+      if (quitting || engineStopping) return;  // our own stop: no "engine stopped" bar while the app closes
+      logLine(`engine exited on its own: code=${code}`);
+      for (const w of windows) if (!w.isDestroyed()) w.webContents.send('engine:exit', { code, err });
+      // hidden in the tray, nobody would see the bar: say it out loud and bring the window back
+      tray.notify(trayIcon, { title: 'Trading Terminal: engine stopped', body: 'Protections are off. Open positions keep their broker-side SL/TP. Restart the app.' });
+      showWindows();
     });
   });
 }
@@ -171,6 +193,7 @@ function createWindow(opts = {}) {
   if (process.env.TT_DEV_URL) win.loadURL(`${process.env.TT_DEV_URL}?workspace=${query.workspace}`);
   else win.loadURL(`app://local/index.html?workspace=${encodeURIComponent(query.workspace)}`);
   win.once('ready-to-show', () => {
+    if (win.ttHidden) return;  // closed to the tray before it finished loading: stay hidden
     if (saved && saved.maximized) win.maximize();
     win.show();
     if (opts.fullscreen || (saved && saved.fullscreen)) win.setFullScreen(true);
@@ -179,17 +202,71 @@ function createWindow(opts = {}) {
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => saveState(stateKey, win), 800); };
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(ev, saveSoon);
   win.on('close', () => { clearTimeout(saveTimer); saveState(stateKey, win); });
+  win.on('close', (e) => onWindowClose(e, win));
+  win.on('session-end', () => { quitting = true; stopEngineNow(); });  // Windows log off or shut down
   win.ttStateKey = stateKey;
   guardRenderer(win, `window ${win.id} (${opts.workspace || 'chart'})`);
   // external links open in the system browser, never inside the app
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (trayRules.externalUrlOk(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   windows.add(win);
   win.on('closed', () => windows.delete(win));
   return win;
 }
 
-ipcMain.handle('engine:info', () => engine);
+ipcMain.handle('engine:info', () => trayRules.rendererEngineInfo(engine));  // never the control token
+ipcMain.handle('prefs:get', () => prefs);
+ipcMain.handle('prefs:set', (_e, patch) => { prefs = tray.writePrefs(app, { ...prefs, ...trayRules.settablePrefs(patch) }); return prefs; });
+ipcMain.handle('app:quit', (e) => { requestQuit(BrowserWindow.fromWebContents(e.sender)); return true; });
+
+// ----- close, hide to tray, quit ---------------------------------------------------------------------------------
+function onWindowClose(e, win) {
+  const others = [...windows].filter((w) => w !== win && !w.isDestroyed() && w.isVisible()).length;
+  const action = trayRules.closeAction({ quitting, quitOnClose: prefs.quitOnClose, otherWindows: others, trayOk: !!trayIcon, platform: process.platform });
+  if (action === 'close') return;
+  e.preventDefault();
+  if (action === 'quit') { requestQuit(win); return; }
+  win.ttHidden = true;
+  if (action === 'hide') win.hide(); else win.minimize();
+  if (trayRules.showTrayNotice(prefs, action)) {
+    tray.notify(trayIcon, trayRules.trayNotice(action));
+    prefs = tray.writePrefs(app, { ...prefs, trayNoticeShown: true });
+  }
+  refreshTooltip();
+}
+
+/** Quit from the tray, Settings, or a close with "quit when the window closes": confirm what stops being guarded. */
+async function requestQuit(parent) {
+  if (quitAsked || quitting) return;
+  quitAsked = true;
+  try {
+    let summary = null, error = '';
+    if (engineProc) {
+      try { summary = await tray.engineGet(engine, '/engine/open-summary', 3000); } catch (err) { error = err.message; }
+    }
+    const c = trayRules.quitConfirm(summary, error, !!engineProc);
+    if (c.needed) {
+      const opts = { type: 'warning', title: 'Trading Terminal', buttons: c.buttons, defaultId: c.defaultId, cancelId: c.cancelId, message: c.message, detail: c.detail, noLink: true };
+      const owner = parent && !parent.isDestroyed() && parent.isVisible() ? parent : null;
+      const { response } = owner ? await dialog.showMessageBox(owner, opts) : await dialog.showMessageBox(opts);
+      if (response !== 1) return;
+    }
+    logLine('quit confirmed');
+    quitting = true;
+    app.quit();  // before-quit stops the engine gracefully first
+  } finally { quitAsked = false; }
+}
+
+function stopEngineNow() {
+  if (engineStopping || !engineProc) return Promise.resolve();
+  engineStopping = true;
+  return tray.stopEngine(engineProc, engine, logLine).then((how) => logLine(`engine stopped (${how})`));
+}
+
+async function refreshTooltip() {
+  if (!trayIcon || !engineProc) return;
+  try { trayIcon.setToolTip(trayRules.trayTooltip(await tray.engineGet(engine, '/engine/open-summary', 3000))); } catch { /* keep the old one */ }
+}
 ipcMain.handle('window:new', (_e, opts) => { createWindow(opts || {}); return true; });
 ipcMain.handle('window:displays', () => screen.getAllDisplays().map((d, i) => ({ index: i, label: d.label || `Display ${i + 1}`, bounds: d.bounds })));
 
@@ -205,10 +282,24 @@ function serveApp() {
 }
 
 if (gotLock) app.whenReady().then(async () => {
+  prefs = tray.readPrefs(app);
+  // camera, microphone, location, notifications, USB and the rest: refused (trayRules.permissionAllowed)
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(trayRules.permissionAllowed(permission)));
   serveApp();
   try { await startEngine(); } catch (e) { engine = { error: String(e) }; }
+  trayIcon = tray.createTray({ onOpen: showWindows, onQuit: () => requestQuit(null), log: logLine });
+  setInterval(refreshTooltip, 30000).unref();
   createWindow({ workspace: 'chart' });
 });
 
-app.on('window-all-closed', () => { app.quit(); });
-app.on('before-quit', () => { if (engineProc) engineProc.kill(); });
+// The last window is hidden, not closed, so this fires only if every window was destroyed (a crashed window
+// closed from its dialog). The engine keeps running; the tray, the dock or a second launch opens a window again.
+app.on('window-all-closed', () => { if (quitting) app.quit(); });
+app.on('activate', () => showWindows());  // macOS dock icon
+app.on('before-quit', (e) => {
+  quitting = true;
+  if (engineProc && !engineStopping) {
+    e.preventDefault();  // stop the engine gracefully first, then quit for real
+    stopEngineNow().finally(() => app.quit());
+  }
+});

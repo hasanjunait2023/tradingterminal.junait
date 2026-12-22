@@ -122,6 +122,8 @@ def test_every_real_write_route_is_reviewed(tmp_path):
         ("POST", "/remote/devices/{did}/approve"), ("POST", "/remote/devices/{did}/revoke"), ("POST", "/screener"),
         ("POST", "/ui/response/{rid}"), ("POST", "/watch"), ("PUT", "/journal/playbooks"),
         ("PUT", "/journal/{account_id}/{position_id}"),
+        # read-only previews: a bracket template's SL / TP prices, and the risk of moving a pending order
+        ("POST", "/brackets/levels"), ("POST", "/orders/{account_id}/{ticket}/move/preview"),
     }
     app = create_app(Engine(default_settings(), Store(tmp_path / "t.db")), "tok", start_engine=False)
     unreviewed = []

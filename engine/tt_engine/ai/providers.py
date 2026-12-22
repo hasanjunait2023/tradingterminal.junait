@@ -95,7 +95,10 @@ class Provider:
 
     async def _post(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
         own = self.client is None
-        client = self.client or httpx.AsyncClient(timeout=float(self.cfg.timeout_s or 120))
+        # a server on this PC (FreeLLMAPI, Ollama, LM Studio...) is called directly: never through a proxy from the
+        # environment or the Windows proxy settings, which would get its key and every prompt over plain http
+        client = self.client or httpx.AsyncClient(timeout=float(self.cfg.timeout_s or 120),
+                                                  trust_env=not _is_loopback_url(url))
         name = self.cfg.label or self.cfg.id
         shown = url.split("?", 1)[0]
         try:
@@ -114,6 +117,17 @@ class Provider:
             return r.json()
         except ValueError as e:
             raise ProviderError(f"{name}: the answer is not JSON: {r.text[:200]}", code="bad_reply") from e
+
+
+def _is_loopback_url(url: str) -> bool:
+    from urllib.parse import urlparse
+
+    from .presets import is_loopback_host
+
+    try:
+        return is_loopback_host(urlparse(url).hostname or "")
+    except ValueError:
+        return False
 
 
 def chat_url(cfg: AIProviderConfig) -> str:
@@ -343,10 +357,14 @@ class CLIProvider(Provider):
             try:
                 out, err = await asyncio.wait_for(proc.communicate(cs.stdin_bytes(kind, prompt)), timeout=timeout)
             except asyncio.TimeoutError as e:
-                proc.kill()
-                await proc.wait()
+                await _kill(proc)
                 raise ProviderError(f"{self.cfg.label or self.cfg.id}: the CLI did not answer in {timeout:g} s",
                                     code="timeout") from e
+            except BaseException:
+                # the chat was cancelled (window closed, Stop, engine shutting down): the CLI must not keep running
+                # on its own, and on Windows its folder can't be removed while it runs in it
+                await _kill(proc)
+                raise
         stdout, stderr = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
         if not self.cfg.cli_kind:
             if proc.returncode != 0:
@@ -357,6 +375,18 @@ class CLIProvider(Provider):
         except cs.CLIFailure as e:
             raise ProviderError(f"{self.cfg.label or self.cfg.id}: {e}", code=e.code) from e
         return ChatResult(text=r["text"], tokens_in=r["tokens_in"], tokens_out=r["tokens_out"], cache_read=r["cache_read"])
+
+
+async def _kill(proc: Any) -> None:
+    if proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        await asyncio.shield(asyncio.wait_for(proc.wait(), 10))
+    except BaseException:  # noqa: BLE001 - best effort: the kill was sent
+        pass
 
 
 def render_transcript(messages: list[dict[str, Any]]) -> str:

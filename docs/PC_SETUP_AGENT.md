@@ -319,6 +319,18 @@ Also on the same demo, same yes (V-HOTKEYS, V-JOURNAL-SHOTS, V-EXPOSURE):
    under metals. Set it back to 0.
 PASS: each item as written. Close everything on the demo after.
 
+Also on the same demo, same yes (V-BRACKETS, V-PENDING-MOVE; VERIFY-ON-PC 55-56):
+1. **Bracket template**: Order form > Bracket > + : name "Test", SL 30 pips, targets 1R 50% and 2R 50%, Break-even at
+   1R, Save. With it picked, buy the minimum lot (0.02 so half is a valid lot) on XAUUSD. PASS: the SL in MT5 is 30
+   pips away, the TP is at 2R, Positions shows the Managed badge "Break-even at 1R · 2 take-profits"; at 1R half
+   closes once (MT5 History), the SL moves to entry; a restart before 2R does not close the first half again.
+2. **Move a pending order**: a buy limit with SL/TP a little below the market. On the chart drag its dotted entry line
+   lower; the confirm shows the new SL/TP and risk; press Escape: PASS nothing changes in MT5. Drag again, Confirm:
+   PASS: MT5 shows the **same ticket** at the new price, SL/TP moved by the same amount, expiry unchanged; `engine.log`
+   has no retcode loop. Drag it above the ask: PASS the confirm refuses ("would fill at once"). Cancel the order after.
+   If he uses the Exness Trader API account too, repeat item 2 there (`PATCH` order price).
+PASS: each item as written. Never on a live or prop account.
+
 **Empty reads (V-MT5-EMPTY)**: on a demo account with no positions and no pending orders, `GET /positions` and `GET /orders` answer empty lists, not a broker error (the engine now treats a failed MT5 read as an error, never as flat). PASS: empty lists, no error. FAIL: tell him and stop trading tests.
 
 **Copier (V-COPIER)** 🛑 **STOP.** Ask: "Trade copier test করব? দুটো Exness demo account লাগবে (একটা master, একটা
@@ -411,6 +423,20 @@ On the Exness **demo** only, after step 11 and with Junait's same yes:
    runs only inside the engine process the app starts, so the app must be running at that time (a run missed by up
    to 3 hours happens at the next start). PASS: at the set time a brief appears in AI settings history and the bell,
    and on Telegram if the chat id is set; it holds no orders, alerts or notes. SKIPPED if he does not want it.
+11. **Tray keep-alive (V-TRAY; VERIFY-ON-PC 53):** with one minimum-lot demo position open (his yes from step 11),
+   close the window (X). PASS: a tray icon stays, a one-time balloon "Trading Terminal is still running" shows, the
+   engine's `python.exe` is still in Task Manager and `engine.log` keeps logging. Click the tray icon, then start the
+   app again: PASS: the same window comes back, no second engine. Right-click the tray icon > Quit: PASS: a dialog
+   "Quit with 1 open position?" lists it; press Cancel: the app and engine stay. Quit again and confirm: PASS: within
+   15 s `python.exe` is gone, `desktop.log` has "engine stopped (graceful)" (not "killing it") and `engine.log`
+   "shutdown requested by the desktop app"; the demo position is still in MT5 with its SL. Start the app again.
+12. **Accounts without restart (V-ACCOUNTS-LIVE; VERIFY-ON-PC 54):** on the Exness **demo** only. In ⚙ > Accounts
+   press Edit on the demo account, change nothing, type the password again (Junait types it) and Save and apply:
+   PASS: its status goes Reconnecting… then Connected, the other accounts stay Connected. Junait adds a second demo
+   terminal as a new account with Save and connect: PASS: Connecting… then Connected without restarting the app, and
+   it shows in the top bar. With a demo position on it, Disable: PASS: the app lists the position and waits; Disable
+   anyway: the account leaves the top bar, the position stays in MT5 with its SL. Enable: PASS: Connected again and
+   the position shows. A wrong terminal path: PASS: "Error: …" with the reason, no crash.
 
 **Windows settings (tell Junait, he decides):** Settings > Windows Update > Advanced options > Active hours
 (set his trading hours so Windows does not restart then); Settings > System > Power: "When plugged in, put my
@@ -487,7 +513,7 @@ There is no dry-run switch: this is a real update to `origin/main`. PASS: exit c
 ## When everything required has passed
 Required: V-INSTALL, V-DOCTOR, V-KEYRING, V-APP-DEV, V-APP-FEATURES, V-APP-NIGHT, V-PACKAGE, V-FEEDS, V-OF-BINANCE,
 V-MT5-CONNECT, V-MT5-AI, V-ORDERS, V-DEMO-FEATURES, V-MANAGE, V-OCO, V-LATENCY, V-RESTART, V-BACKUP, V-CI,
-V-APP-DEC22, V-OF-RECORD, V-OF-VENUES, V-DATASTORE, V-HOTKEYS, V-JOURNAL-SHOTS, V-EXPOSURE
+V-APP-DEC22, V-OF-RECORD, V-OF-VENUES, V-DATASTORE, V-HOTKEYS, V-JOURNAL-SHOTS, V-EXPOSURE, V-BRACKETS, V-PENDING-MOVE
 (V-DAYSTART the next day, V-WEEKEND on the next weekend). When Junait provides what they need: V-IMPORT, V-PROP-GUARD,
 V-NOTIFY, V-EXNESS-API, V-MT5-EMPTY, V-COPIER, V-PROP-PRESETS, V-BRIEF, V-UPDATE, V-BENCH. Update `STATUS.md` > VERIFY-ON-PC with PASS and the date for each, push,
 and give Junait a short summary in Bangla: what passed, what failed and what you fixed, what still waits on him.

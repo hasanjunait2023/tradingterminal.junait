@@ -198,6 +198,16 @@ onEvent((e: EngineEvent) => {
       }
       break;
     }
+    case 'account_removed': {
+      // disabled or removed in Settings while the app runs: drop it here too (engine account_runtime.py)
+      const id = e.account_id;
+      if (!state.accounts[id]) break;
+      const { [id]: _a, ...accounts } = state.accounts;
+      const { [id]: _p, ...positions } = state.positions;
+      const { [id]: _o, ...pendings } = state.pendings;
+      setState({ accounts, positions, pendings, ...(state.activeAccount === id ? { activeAccount: Object.keys(accounts)[0] || '' } : {}) });
+      break;
+    }
     case 'account_status': {
       const a = state.accounts[e.account_id];
       if (a) setState({ accounts: { ...state.accounts, [a.id]: { ...a, status: e.status, error: e.error } } });

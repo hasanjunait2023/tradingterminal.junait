@@ -1,6 +1,100 @@
 # STATUS: Trading Terminal
 
-Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 381 of 404 present, 13 partial, 4 still to build, 6 not possible free).
+Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 387 of 406 present, 13 partial, 0 still to build, 6 not possible free). Improvement backlog: `docs/ROADMAP.md`.
+
+## 2026-12-22 night: tray keep-alive and accounts without restart (ROADMAP 1 and 6)
+
+- **Engine keeps running when the window closes** (`desktop/electron/trayRules.cjs` pure rules, `tray.cjs`,
+  `main.cjs`, `preload.cjs`; `panels/AppWindowSettings.tsx`). Closing the last window hides it to a tray icon (menu:
+  Open, Quit; left click opens); a second window just closes; no tray: minimise (macOS: hide, dock reopens). A
+  one-time notice says it is still running (`desktop-prefs.json` in the Electron user data folder). Quit from the
+  tray, from ⚙ > Window, or a close with "Quit when the window closes" ticked (off by default) asks first, listing open
+  positions, pending orders, active trade-management rules, the copier and active alerts from
+  `GET /engine/open-summary`; nothing open = no question; engine unreadable = asks and says so. Then the engine is
+  stopped gracefully: `POST /engine/shutdown` (PC only; it also needs the control token `X-TT-Control` that `__main__.py` prints for
+  Electron's main process only, never handed to a window, so a page can't skip the confirm; `__main__.py` sets `app.state.tt_shutdown`, every uvicorn
+  server exits, the lifespan runs `engine.stop()`), SIGTERM if the request fails, kill only after 15 s. `before-quit`
+  no longer kills first (this also closes the "Electron stops the engine with kill()" note from the bug hunt);
+  Windows session end stops it too. Single instance: a second launch shows the hidden window or opens one. A window
+  closed to the tray before it loaded stays hidden; a crashed window closed from its dialog is destroyed (Open makes
+  a fresh one). If the engine dies while the window is hidden, a notice says protections are off and the window
+  comes back. Tests: `desktop/test/trayRules.test.ts` (13); `tests-ui/electron_tray_smoke.mjs` ran Electron 45 under
+  Xvfb here: close hides and the engine answers, the notice is recorded, second launch shows, a second window closes,
+  Quit with a demo position asks ("Quit with 1 open position?"), Cancel keeps all, quit-on-close asks the same,
+  confirmed Quit ends the app and `desktop.log` says "engine stopped (graceful)", `engine.log` "shutdown requested".
+- **Accounts without restart** (`engine/tt_engine/account_runtime.py`; `server.py` PUT `/settings/accounts` now calls
+  it; routes `GET /settings/accounts/status`, `GET /settings/accounts/{id}/open`, `DELETE /settings/accounts/{id}`,
+  `POST /settings/accounts/{id}/enabled`, `POST /settings/accounts/{id}/reconnect`, all writes PC only in
+  `remote.py` ALWAYS_BLOCKED and by `X-TT-Remote`). Save = start (new/enabled; background connect, the running poll
+  loop takes it), restart only that account (connection fields, or a new password/key with `reconnect=true`), live
+  update (name, colour, symbol map, day reset), stop (disabled). Stop/remove/reconnect with open positions, pendings,
+  managed rules or a copier role answer 409 with the list unless `confirm=true`; nothing is closed. An order in flight
+  and a refresh in flight (it may be flattening) are let finish before the worker stops. Risk: new accounts get the
+  defaults cut to the ceiling; looser is refused as before; an edit that sends no risk/prop/enabled keeps the saved
+  ones; the risk state is saved on stop and loaded on start (remove + add of the same id can't reset today's loss).
+  Settings > Accounts (`panels/AccountsLive.tsx`, `accountRules.ts`, `accounts.css`): live status per account
+  (Connected, Connecting…, Reconnecting…, Stopping…, Disabled, Error: reason), Edit (fills the form, never secrets),
+  Reconnect, Disable/Enable, Remove; an inline confirm lists what is open; the old "Restart the app to connect it"
+  is gone. `store.ts` drops a disabled/removed account from the top bar (`account_removed` event). Tests:
+  `engine/tests/test_account_runtime.py` (17), `desktop/test/accountRules.test.ts` (6), `tests-ui/ui_accounts_live.mjs`
+  (paper engine on 8811: MT5 account added from the form shows "Error: BrokerError: MetaTrader5 package is not
+  installed…", removed; a simulator account added through the API appears and connects without a reload; Disable
+  with a position lists it, then stops only it; Enable reconnects; Edit fills the form; Remove with a position asks
+  first; zero page errors).
+- Seen, not changed: an MT5 account that fails to start is retried by the poll watchdog every pass (0.5 s), which
+  starts a worker process each time; that was already so for accounts at start-up.
+- Engine suite 748 passed at the end of this round (with the other agents' work in the tree); desktop unit 161 passed (typecheck clean).
+
+## 2026-12-22 night: bracket templates and moving a pending order by its line (ROADMAP 3 and 5)
+
+- **Named bracket templates** (NinjaTrader ATM-style; `engine/tt_engine/brackets.py`, `desktop/src/panels/Brackets.tsx`,
+  `bracketRules.ts`). A template: SL in pips or an ATR multiple (required), up to 5 targets in pips or R adding up to
+  100%, break-even, trailing, optional broker TP at the last target; global or for one account; stored in SQLite.
+  Picked on the order ticket (fills SL in pips and TP as the last target), the one-click settings and the hotkeys
+  (each remembers its own pick per account; default None = unchanged behaviour). Sizing is unchanged (risk % on the
+  ticket, lots on one-click/hotkeys) and every order goes through `risk.check_order`; `OrderRequest.bracket` names the
+  template, preview refuses a missing, foreign-account or broken template (e.g. a stored one without SL) and an order
+  without its own SL. The template is copied into a `bracket_links` row before the send (unknown outcomes settle from
+  the orders table, never guessed); the trade manager's pass attaches the rules on fill (market: the result's
+  position; pending: the deal history, MT5 ticket match), partial closes keep the stable idempotency keys and run once
+  across a restart, stops only tighten; account defaults never take a bracket position. CRUD routes are PC only
+  (remote `ALWAYS_BLOCKED` + `X-TT-Remote` refusal). Tests: `engine/tests/test_brackets.py` (23),
+  `desktop/test/bracketRules.test.ts` (7), `tests-ui/ui_brackets.mjs` (create, refuse no-SL and not-100%, pick, buy on
+  paper, rules attached, Managed badge).
+- **Drag a pending order's entry line** (`engine/tt_engine/pending_move.py`, `lib/chartBridge.ts`, `panels/PendingMove.tsx`).
+  Pending orders now have chart lines (entry dotted; SL/TP draggable through the existing modify). Where the broker can
+  change a pending price (`/accounts/{id}/caps`: simulator, MT5 `TRADE_ACTION_MODIFY` with `price` keeping SL/TP and
+  the order's own time type and expiry, Exness Trader API `PATCH` order `price`, documented in `docs/BROKER_APIS.md`),
+  the entry line is unlocked; dropping it opens a confirm with the engine's preview (new SL/TP, new vs old risk, every
+  refusal reason); LIVE/PROP also need the real-money tick; Escape or Cancel snaps the line back. The engine re-runs the
+  full new-order check at the new price under the order lock (risk %, open risk, daily/DD room, news locks, exposure,
+  per-day caps, unknown-order block), refuses a limit or stop that would fill or trigger at once, needs `confirm: true`,
+  never re-sends an unknown outcome, audits each attempt (`pending_moves`). SL/TP move with the entry by default (same
+  money at risk) or stay. Stop-limit orders are not moved. Remote: `POST /orders/{a}/{t}/move` is a trading route.
+  Tests: `engine/tests/test_pending_move.py` (12, incl. fake MT5 request fields and the Exness fake server),
+  `tests-ui/ui_brackets.mjs` (a real Playwright mouse drag on the chart canvas, Escape snap-back, marketable refused,
+  Confirm moves it and the line follows).
+- Engine suite 748 passed after this round (with the other agents' work in the tree); desktop unit tests 161 passed.
+
+## 2026-12-22 night: wick-safe alerts and execution quality (ROADMAP 2 and 4)
+
+- **Alerts never miss a wick** (`engine/tt_engine/wick.py`, `alerts.py`; one line in `engine._alert_loop` feeds the
+  tick tape). Level-type rules on `trigger: tick` (close vs a value or a drawn line; `>` `<` `>=` `<=` crosses, either
+  side, or an `any` of them) fire when the path since the last pass reached across the level: polled ticks of open
+  charts, M1 bars for rules on a higher timeframe, and the rule's own bars (a bar already forming at the last pass
+  counts only with a new high/low). Frequencies unchanged, no double fire; the first pass after start/save, or after a
+  gap over 30 min, only arms. The message says "@ 2655 (wick, now 2641)" when only the wick crossed. Indicator, `all`
+  and session rules keep the close check. Tests: `engine/tests/test_alert_wick.py` (15).
+- **Execution quality** (`engine/tt_engine/exec_quality.py`, route registered from `journal_routes.py`):
+  `GET /journal/exec-quality?account&since&tz_min`. Round trip p50/p95 (nearest rank) in three legs from
+  `t_ui`/`t_engine`/`t_broker_ack` (legs below 0 or over 2 min dropped: a phone's own clock); slippage = fill vs the
+  decision price (`orders.price`; pending orders take the first "in" deal of their position), negative = worse, in
+  pips (`planner.pip_size`) and money (`tick_value`/`tick_size` × lots); rejects by retcode + message; by account,
+  symbol, session (UTC, no overlaps: Asia 21-07, London 07-12, New York 12-21), hour of his day, order type.
+  Simulator accounts go to `sim`, never `real`. Journal > Execution tab (`desktop/src/panels/ExecQuality.tsx`,
+  `execQuality.ts`, `execQuality.css`). Tests: `engine/tests/test_exec_quality.py` (7), `desktop/test/execQuality.test.ts`
+  (7), `tests-ui/ui_exec_quality.mjs` (18 checks). Not covered: closes and modifies (not in the orders table).
+- Engine suite 748 passed at the end of this round (with the other agents' work in the tree).
 
 ## 2026-12-22 evening: AI provider presets (any AI without getting stuck)
 
@@ -261,6 +355,29 @@ Added to VERIFY-ON-PC below as 17-26.
 49. Fallback order: stop Ollama (or use a wrong key) on the first provider: the chat answers from the next one and the reply names who answered and why.
 50. FreeLLMAPI Test connection: after Junait installs the FreeLLMAPI app himself (Microsoft Store) and adds his own free provider keys in its dashboard, the card says "Running on port 31415" (3001 for Docker); he pastes the unified key; Test says Connected and names the model that answered; a chat answer shows the "answered with" note.
 51. Antigravity CLI Test connection: after Junait installs `agy` and signs in himself (`agy login`), the card says "CLI found on this PC" and Test says Connected; check that his `agy` version accepts `--settings <file>`, `--sandbox`, `--disable-slash-commands` and stream-json input (if not, the test shows the CLI's error), and that a run in the empty folder does not stop at a trust question (WAITING).
+52. Execution quality with real Exness demo fills (his yes for each order): send a few market orders on gold from the
+    order form, then Journal > Execution shows them under Real with round trips in tens to hundreds of ms, slippage
+    in pips that matches fill minus the quote at the click in MT5 History, and any order the broker refused
+    (requote, market closed) listed under its MT5 code. A wick alert on a demo chart: a level just above the price fires on a spike even if the close
+    is back below by the next check.
+53. Tray keep-alive on Windows with the packaged exe and in dev: closing the window leaves the tray icon and the
+    balloon "Trading Terminal is still running" once; the engine's python process stays (Task Manager) and the equity
+    guard keeps refreshing (`engine.log`); tray Open and a second start bring the window back; tray Quit with a demo
+    position lists it and Cancel keeps everything; Quit confirmed ends `python.exe` within 15 s with "engine stopped
+    (graceful)" in `desktop.log` (not "killing it"); ⚙ > Window "Quit when the window closes" makes Alt+F4 ask the same.
+54. Accounts without restart with a real MT5 demo terminal: add the account in ⚙ (Save and connect) while the app runs:
+    Connecting…, then Connected within the terminal's start time, and it trades from the order form; a wrong terminal
+    path shows "Error: …" with MT5's reason; change the server or terminal path: only that account reconnects (the
+    other accounts' status stays Connected); a new password with Save reconnects it; Disable with a demo position
+    lists the position and, confirmed, leaves the position at the broker with its SL (MT5 shows it) while the app
+    stops showing the account; Enable brings it back with the position.
+55. Pending order drag on an Exness demo (his yes for each step): place a buy limit with SL/TP on gold below the
+    market, drag its dotted entry line on the chart a little lower, check the confirm (new risk, SL/TP moved with it),
+    Confirm; MT5 Trade tab shows the same ticket at the new price with SL/TP moved and its expiry unchanged. Escape on a
+    second drag leaves it in place. Also with the Exness Trader API account if he uses it.
+56. Bracket template on an Exness demo (his yes for the order): pick a template (e.g. SL 30 pips, 50% at 1R, 50% at
+    2R, break-even at 1R) on the order form, buy 0.01 on gold; Positions shows the Managed badge with the template's
+    rules; when price reaches 1R, half closes once (MT5 History) and the stop moves to break-even.
 The agent runbook with exact commands and PASS checks for all of these: `docs/PC_SETUP_AGENT.md`.
 
 ## Review pass (fresh-context subagent, 15 findings)

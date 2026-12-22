@@ -328,6 +328,30 @@ class MT5Broker(BrokerAdapter):
             return self._send(req)
         return OrderResult(ok=False, message="no such position or order")
 
+    def supports_pending_move(self) -> bool:
+        return True
+
+    def move_pending(self, ticket: int, price: float, sl: Optional[float], tp: Optional[float]) -> OrderResult:
+        """TRADE_ACTION_MODIFY with a new `price` changes the activation price of a pending order in place
+        (same ticket). SL / TP are sent as given (the engine passes the current ones to keep them); the order's
+        own time type and expiry are kept, so a day order does not turn into GTC."""
+        m = self.mt5
+        orders = m.orders_get(ticket=ticket)
+        if not orders:
+            return OrderResult(ok=False, message="no such pending order")
+        o = orders[0]
+        if getattr(o, "price_stoplimit", 0):
+            return OrderResult(ok=False, message="stop-limit orders can't be moved")
+        req: dict[str, Any] = {"action": m.TRADE_ACTION_MODIFY, "order": ticket, "symbol": o.symbol, "price": float(price),
+                               "sl": float(sl or 0.0), "tp": float(tp or 0.0),
+                               "type_time": int(getattr(o, "type_time", m.ORDER_TIME_GTC))}
+        exp = int(getattr(o, "time_expiration", 0) or 0)
+        if exp:
+            req["expiration"] = exp
+        res = self._send(req)
+        res.order_ticket = ticket
+        return res
+
     def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20,
                        idempotency_key: Optional[str] = None) -> OrderResult:  # MT5 has no idempotency keys
         m = self.mt5

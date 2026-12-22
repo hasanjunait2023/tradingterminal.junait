@@ -71,7 +71,7 @@ https://www.exness-api.com/trading/get-started/access-point-host-discovery
 | getTradingStateSnapshot | GET `/v1/trading/accounts/{id}/snapshot` | orders, positions, account_state (fallback when the stream is down) |
 | openPosition | POST `/v1/trading/accounts/{id}/positions` `{instrument, side, volume, price?, deviation?, stop_loss_price?, take_profit_price?, comment?}` | market orders; `price` required when exec_mode is `instant` |
 | placePendingOrder | POST `/v1/trading/accounts/{id}/orders` (`limit`, `stop`, or `sltp` with `position_id`) | pending orders; SL/TP of a position |
-| modifyOrder | PATCH `.../orders/{order_id}` `{price?, stop_loss_price?, take_profit_price?}` (`null` removes) | SL/TP of pending orders and of a position's SLTP order |
+| modifyOrder | PATCH `.../orders/{order_id}` `{price?, stop_loss_price?, take_profit_price?}` (`null` removes) | SL/TP of pending orders and of a position's SLTP order; `price` moves a pending order (dragging its line, `move_pending`) |
 | cancelPendingOrder | DELETE `.../orders/{order_id}` | cancel pending; remove a position's SL and TP |
 | closePosition | DELETE `.../positions/{position_id}?volume=&price=&deviation=&close_by_position_id=` | full or partial close |
 | getOperationStatus | GET `.../operations/{operation_id}` (kept 24 h) | result when no event arrives |

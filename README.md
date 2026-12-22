@@ -14,7 +14,8 @@ Everything runs on your PC. Passwords and API keys stay in Windows Credential Ma
 - Technicals workspace (Pravex-style): rating gauges, ratings per timeframe, rating history, pivots; trade calculator.
 - Risk engine on every order, journal with MT5 statement import, alerts, backtester with sweep, walk-forward and
   Monte Carlo, AI agent (no order tool), order flow (Binance, CME via Rithmic), phone access (Tailscale).
-- Trade management after the order (break-even, trailing, up to 5 partial take-profits, OCO), live prop-firm
+- Trade management after the order (break-even, trailing, up to 5 partial take-profits, OCO, named bracket
+  templates picked on the order form), live prop-firm
   equity guard, Telegram alerts when you are away, nightly backups and restart safety.
 - AI with your own knowledge base, skills, memory, a scored track record, Deep analysis and evals.
 - Brokers: MT5 (Exness, prop firms, Vantage) and the Exness Trader API.
@@ -67,7 +68,11 @@ npm start
 The app opens with the Paper (simulator) account. Click ⚙ (top right):
 - Add an MT5 account: name, demo/live/prop, server, login, password, terminal path
   (`C:\MT5\exness-demo-1\terminal64.exe`), and a symbol map if your account uses suffixes
-  (`XAUUSD=XAUUSDm, EURUSD=EURUSDm`). Restart the app to connect it.
+  (`XAUUSD=XAUUSDm, EURUSD=EURUSDm`). Save and connect: it connects right away and the list shows its status
+  (Connected, Connecting…, or Error with the reason). Edit, Reconnect, Disable and Remove work while the app runs;
+  if something is open on that account the app lists it and asks first (nothing is closed).
+- Closing the window keeps the engine running in the tray (equity guard, trade manager, alerts, Telegram, morning
+  brief). Quit from the tray icon or ⚙ > Window; it lists what is open and asks first.
 - AI: open the AI panel > AI settings > **Providers** (section 14b). Pick a subscription, an API or a local model,
   paste a key if it needs one, press Test connection.
 
@@ -96,8 +101,12 @@ The app opens with the Paper (simulator) account. Click ⚙ (top right):
   key is unbound until you bind it. Keys work only while armed, per account, in that window until it reloads; a live
   or prop account needs the typed word, as for one-click. Orders use the one-click lots and SL/TP pips.
 - **Click-to-place**: chart ⊕ Place order (or Alt+click) opens a confirm for a limit or stop at that price with the
-  risk preview; nothing is sent until you press Place. Dragging a pending order's line to a new price is not offered
-  (the broker connections can change a pending order's SL/TP, not its entry).
+  risk preview; nothing is sent until you press Place.
+- **Move a pending order**: drag its dotted entry line on the chart. A confirm shows the new SL/TP (they move with
+  the entry unless you pick "SL / TP stay") and the new risk; nothing moves until you press Confirm (LIVE/PROP also
+  need the tick), Escape puts the line back. The engine checks the move like a new order and refuses a price that
+  would fill or trigger at once. Offered on the simulator, MT5 and the Exness Trader API; SL/TP lines of a pending
+  order drag like a position's.
 - **Unknown orders**: when a send broke off mid-way the account is blocked and a banner lists the order. Look in MT5,
   then mark it executed or not executed (PC only; "not executed" is refused while the engine sees it at the broker).
 - After this update, a layout you saved earlier does not show the new panels (Prop firm, Copier, Data manager):
@@ -169,6 +178,14 @@ Journal upgrade:
 - **Weekly review** tab: one review per ISO week in your time zone: stats, best and weakest setup, mistakes and what
   they cost, plan adherence and checklist score, exits, tilt by day, missed setups. Plain arithmetic (no AI), kept
   once the week ends, *Rebuild* recomputes it.
+- **Execution** tab: how fast your orders reach the broker and what the fills cost, from the orders this terminal
+  sent. Round trip p50/p95 (your click to the broker's answer, split into click to engine and engine to broker),
+  slippage against the price the order was decided at in pips and money (negative = worse for you), rejects by MT5
+  code and broker message, by session (UTC: Asia 21-07, London 07-12, New York 12-21), symbol and hour of your day,
+  and the latest orders. Simulator orders never mix into the real figures (switch Real / Simulator).
+- **Price alerts never miss a wick**: an alert on a price level or drawn line (above, below, crosses) fires when the
+  price touched the level at any time since the last check (every 2 s), from live ticks of open charts and M1 bars,
+  not only from the last close. A spike through the level and back fires once. Alerts on indicators still use the close.
 
 ## 11. Trade management
 Positions > **Manage** on a row opens the rules for that position; the engine runs them while the app is open.
@@ -180,6 +197,11 @@ Positions > **Manage** on a row opens the rules for that position; the engine ru
 - **OCO**: Positions > Pending, tick two pending orders (for example a buy stop and a sell stop around news) and
   press **Link as OCO**; when one fills or leaves the book the engine cancels the other.
 - **Save as default**: the same rules go on every new position of that account; Clear default stops that.
+- **Bracket templates** (like NinjaTrader ATM): Order form > Bracket > + makes a named template: stop loss in pips or
+  an ATR multiple (required), up to 5 targets in pips or R adding up to 100%, break-even, trailing, and whether the
+  last target goes to the broker as the TP. Pick it on the order form, in One-click or in Hotkeys (None = as before):
+  the stop loss and TP fill from it, the order is still sized by your risk and checked by every rule, and once it
+  fills the trade manager runs the template's rules on the position. Templates are edited on the PC only.
 - Rules only ever tighten the stop and never remove the broker-side SL, so the position stays protected when the PC
   is off. They are saved, so a restart picks them up. A broker that keeps rejecting a change gets a pause, then
   that rule is switched off for the position with a notification.

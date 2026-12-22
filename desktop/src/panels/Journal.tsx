@@ -6,6 +6,7 @@ import { api, onEvent } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import './journal.css';
 import { EffCell, EffFacts, MissedTab, ReplayButtons, ReviewTab, ShotStrip, TiltCard } from './Journal2';
+import { ExecTab } from './ExecQuality';
 
 // ----- types ------------------------------------------------------------------------------------
 interface Trade {
@@ -24,9 +25,9 @@ interface Calendar { days: CalDay[]; weeks: unknown[]; best_day: number | null; 
 interface BRow { key: string; trades: number; win_rate?: number; net?: number; profit_factor?: number | null; avg_r?: number | null; expectancy?: number; max_drawdown_money?: number }
 type Breakdown = Record<string, BRow[]>;
 interface ImportResult { source: string; found: number; added: number; skipped_existing: number; from_ms: number | null; to_ms: number | null }
-type Tab = 'trades' | 'calendar' | 'breakdown' | 'playbooks' | 'missed' | 'review';
+type Tab = 'trades' | 'calendar' | 'breakdown' | 'playbooks' | 'missed' | 'review' | 'execution';
 
-const TABS: [Tab, string][] = [['trades', 'Trades'], ['calendar', 'Calendar'], ['breakdown', 'Breakdown'], ['review', 'Weekly review'], ['missed', 'Missed'], ['playbooks', 'Playbooks']];
+const TABS: [Tab, string][] = [['trades', 'Trades'], ['calendar', 'Calendar'], ['breakdown', 'Breakdown'], ['review', 'Weekly review'], ['missed', 'Missed'], ['execution', 'Execution'], ['playbooks', 'Playbooks']];
 const EMOTIONS = ['calm', 'confident', 'fearful', 'greedy', 'revenge', 'bored', 'tired'];
 const MISTAKES = ['moved SL', 'early exit', 'oversized', 'no SL plan', 'chased entry', 'overtraded', 'ignored news'];
 const GROUPS: [string, string][] = [['setup', 'Setup'], ['symbol', 'Symbol'], ['weekday', 'Weekday'], ['hour', 'Hour'], ['side', 'Side'], ['plan', 'Plan']];
@@ -179,6 +180,7 @@ export function Journal() {
         {tab === 'playbooks' && <PlaybooksTab books={books} onSaved={setBooks} />}
         {tab === 'missed' && <MissedTab source={source} books={books} Modal={Modal} />}
         {tab === 'review' && <ReviewTab source={source} />}
+        {tab === 'execution' && <ExecTab source={source} />}
       </div>
       {importing && <ImportModal onClose={() => setImporting(false)} onImported={imported} />}
     </div>

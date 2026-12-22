@@ -1560,6 +1560,41 @@ class ExnessApiBroker(BrokerAdapter):
         res.position_ticket = ticket
         return res
 
+    def supports_pending_move(self) -> bool:
+        return True  # modifyOrder takes `price` for limit and stop orders (docs/BROKER_APIS.md)
+
+    def move_pending(self, ticket: int, price: float, sl: Optional[float], tp: Optional[float]) -> OrderResult:
+        """PATCH the pending order with its new price and the SL / TP given (the engine passes the current ones to
+        keep them); confirmed from the order's own fields after a lost reply, like modify_position."""
+        t0 = int(time.time() * 1000)
+        why = self._trade_allowed(opening=True)
+        if why:
+            return OrderResult(ok=False, retcode=-1, message=why, t_engine_ms=t0)
+        self._ensure_state()
+        tid = str(ticket)
+        with self._lock:
+            pend = self._orders.get(tid) if self._orders.get(tid, {}).get("order_type") in ("limit", "stop") else None
+        if pend is None:
+            return OrderResult(ok=False, message="no such pending order", t_engine_ms=t0)
+        digits = self._digits_for(pend.get("instrument") or "")
+        idem = f"tt-mv-{uuid.uuid4().hex[:24]}"
+        want_px = fmt_price(price, digits)
+        want_sl = fmt_price(sl, digits) if sl else None
+        want_tp = fmt_price(tp, digits) if tp else None
+
+        def moved(_: tuple[set[str], set[str]]) -> Optional[OrderResult]:
+            with self._lock:
+                o = self._orders.get(tid) or {}
+            near = lambda a, b: (a is None and b is None) or (a is not None and b is not None and abs(fnum(a) - fnum(b)) < 10 ** -digits / 2)  # noqa: E731
+            ok = near(o.get("price"), want_px) and near(fnum(o.get("stop_loss_price")) or None, want_sl) and \
+                near(fnum(o.get("take_profit_price")) or None, want_tp)
+            return OrderResult(ok=True, message="order moved", order_ticket=ticket) if ok else None
+
+        res = self._run("modify", "modifyOrder", "PATCH", self._path("/v1/trading/accounts/{a}/orders/{o}", o=tid),
+                        {"price": want_px, "stop_loss_price": want_sl, "take_profit_price": want_tp}, idem, "", moved)
+        res.order_ticket = ticket
+        return res
+
     def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20,
                        idempotency_key: Optional[str] = None) -> OrderResult:
         """idempotency_key: the caller's stable key for this close (the trade manager's per-level key), so a

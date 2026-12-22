@@ -26,3 +26,10 @@
 .unknown-orders { margin:8px; padding:8px; border:1px solid color-mix(in srgb, var(--bad) 55%, var(--line)); border-radius:var(--r); display:flex; flex-direction:column; gap:6px; font-size:12px; }
 .unknown-orders .uo-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .unknown-orders .uo-row input { width:110px; }
+
+/* bracket templates (Brackets.tsx) and the pending-move confirm (PendingMove.tsx) */
+.bracket-pick { display:flex; flex-direction:column; gap:2px; }
+.bracket-sum { font-size:12px; line-height:1.4; }
+.modal-card.bracket-edit { max-height:84vh; overflow:auto; }
+.bracket-row label { font-size:12px; }
+.click-place-pop.move-pop { width:300px; }

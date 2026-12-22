@@ -12,6 +12,7 @@ import {
   freshOneClickState, isRealMoney, mergeRemoteOneClick, oneClickBlocked, parseDecimal, parseOneClickStored,
   realMoneyConfirmed, realMoneyWord, serializeOneClick, type OneClickCfg, type OneClickWindowState,
 } from './tradeRules';
+import { BracketPicker, bracketLevels, usableBracket, useBrackets, usePickedBracket } from './Brackets';
 
 export type { OneClickCfg } from './tradeRules';
 export { oneClickBlocked } from './tradeRules';
@@ -84,8 +85,12 @@ export async function oneClickOrder(acc: string, symbol: string, side: 'buy' | '
   const level = async (role: 'sl' | 'tp', pips: number) => pips > 0
     ? (await api<{ price: number }>('/level_price', { json: { account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume: cfg.lots, role } })).price
     : null;
-  const [sl, tp] = await Promise.all([level('sl', cfg.slPips), level('tp', cfg.tpPips)]);
-  const r = await api('/orders', { json: { client_order_id: newOrderId('1c'), account_id: acc, symbol, side, type: 'market', volume: cfg.lots, sl, tp, t_ui_ms: Date.now(), comment: 'one-click' } });
+  // a picked bracket template gives SL / TP instead of the pips (its rules attach on fill); sizing stays the lots
+  const tpl = usableBracket('oneclick', acc);
+  const [sl, tp] = tpl
+    ? await bracketLevels(acc, symbol, side, tpl.id, entry).then((lv) => [lv.sl, lv.tp] as const)
+    : await Promise.all([level('sl', cfg.slPips), level('tp', cfg.tpPips)]);
+  const r = await api('/orders', { json: { client_order_id: newOrderId('1c'), account_id: acc, symbol, side, type: 'market', volume: cfg.lots, sl, tp, t_ui_ms: Date.now(), comment: 'one-click', ...(tpl ? { bracket: tpl.id } : {}) } });
   if (r.ok) {
     const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} filled at ${r.result.fill_price ?? entry}`;
     toast(msg, 'good'); notify('fill', msg, 'good');
@@ -108,6 +113,8 @@ export function OneClickStrip() {
   const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
   const cfg = useOneClick(acc);
   const [busy, setBusy] = useState(false);
+  const pickedId = usePickedBracket('oneclick', acc);
+  const tpl = useBrackets(acc).find((t) => t.id === pickedId && !t.invalid) ?? null;
   if (!acc || !cfg.on) return null;
   const blocked = oneClickBlocked(cfg, account?.kind);
   const digits = quote ? Math.max(2, (String(quote.bid).split('.')[1] || '').length) : 2;
@@ -117,7 +124,7 @@ export function OneClickStrip() {
     try { await oneClickOrder(acc, symbol, side, quote, cfg, account?.kind); } catch (e: any) { toast(`One-click: ${e.message}`, 'bad'); } finally { setBusy(false); }
   };
   return (
-    <div className={`oneclick ${account?.kind || ''}`} title={blocked || `One click sends a market order: ${cfg.lots} lot, SL ${cfg.slPips || '–'} pips, TP ${cfg.tpPips || '–'} pips`}>
+    <div className={`oneclick ${account?.kind || ''}`} title={blocked || (tpl ? `One click sends a market order: ${cfg.lots} lot with the bracket ${tpl.name} (${tpl.summary})` : `One click sends a market order: ${cfg.lots} lot, SL ${cfg.slPips || '–'} pips, TP ${cfg.tpPips || '–'} pips`)}>
       <button className="oc-sell" disabled={!quote || busy || !!blocked} onClick={() => go('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
       <NumBox key={acc} label="lots" value={cfg.lots} onValue={(n) => setOneClick(acc, { lots: n })} />
       <button className="oc-buy" disabled={!quote || busy || !!blocked} onClick={() => go('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
@@ -146,6 +153,7 @@ export function OneClickSettings() {
       <label>Lots<NumBox label="One-click lots" value={cfg.lots} onValue={(n) => setOneClick(acc, { lots: n })} /></label>
       <label>Stop loss, pips<NumBox label="One-click stop loss pips" value={cfg.slPips} onValue={(n) => setOneClick(acc, { slPips: n })} /></label>
       <label>Take profit, pips<NumBox label="One-click take profit pips" value={cfg.tpPips} onValue={(n) => setOneClick(acc, { tpPips: n })} /></label>
+      <BracketPicker place="oneclick" label="Bracket (instead of the pips)" />
       {real && <label>Max lots per click ({K})<NumBox label="One-click max lots" value={cfg.maxLots} onValue={(n) => setOneClick(acc, { maxLots: n })} /></label>}
       {real && (cfg.allowLive
         ? <label className="inline bad"><input type="checkbox" checked onChange={() => setOneClick(acc, { allowLive: false })} /> One-click allowed on this {K} account (no confirmation) until the app reloads</label>

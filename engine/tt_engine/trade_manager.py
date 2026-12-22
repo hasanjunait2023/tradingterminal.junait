@@ -424,7 +424,15 @@ class TradeManager:
     async def _run_account(self, rt: "AccountRuntime") -> None:
         acc = rt.cfg.id
         await self._run_oco(rt)
-        await self._apply_defaults(rt)
+        from . import brackets  # named bracket templates: attach their rules to orders that filled
+        # attaching new rules (a bracket, the defaults) must never stop the rules already running: a broker error
+        # there is logged and retried next pass, and the stops / partials below still run this pass
+        for step, run in (("bracket attach", lambda: brackets.attach_pass(self, rt)),
+                          ("default rules", lambda: self._apply_defaults(rt))):
+            try:
+                await run()
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s on %s failed (retried next pass): %s", step, acc, e)
         rows = self.store.query("SELECT * FROM managed_positions WHERE account_id=? AND active=1", (acc,))
         if not rows:
             return
@@ -446,8 +454,10 @@ class TradeManager:
         if not d:
             return
         since = int(d.get("since_ms", 0))
+        from . import brackets
+        mine = brackets.service(self.engine).expected_positions(rt.cfg.id)  # a bracket template attaches these
         for p in rt.positions:
-            if p.open_time_ms < since or self._row(rt.cfg.id, p.ticket):
+            if p.open_time_ms < since or self._row(rt.cfg.id, p.ticket) or p.ticket in mine:
                 continue
             try:
                 await self._set_rules_unlocked(rt.cfg.id, p.ticket, ManageRules.model_validate(d["rules"]))  # pass holds the lock

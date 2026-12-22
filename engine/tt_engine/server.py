@@ -501,18 +501,11 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         return s
 
     @app.put("/settings/accounts", dependencies=A)
-    async def put_account(acc: AccountConfig):
-        want_ref = f"exness_api:{acc.id}" if acc.platform == "exness_api" else f"mt5:{acc.id}"
-        if acc.credential_ref and acc.credential_ref != want_ref:
-            raise HTTPException(400, f"credential_ref must be {want_ref}")
-        ceiling: RiskProfile = engine.settings.risk_ceiling
-        if not acc.risk.is_not_looser_than(ceiling):
-            raise HTTPException(400, "risk settings above the ceiling in settings.json can only be changed in that file")
-        accs = [a for a in engine.settings.accounts if a.id != acc.id] + [acc]
-        engine.settings.accounts = accs
-        if settings_file is not None:
-            save_settings(engine.settings, settings_file)
-        return {"ok": True, "note": "restart the engine to connect a new or changed account"}
+    async def put_account(acc: AccountConfig, confirm: bool = False, reconnect: bool = False,
+                          x_tt_remote: str = Header(default="")):
+        # saved and applied live: starts, restarts only this account, or stops it (account_runtime.py)
+        from . import account_runtime
+        return await account_runtime.put_account_route(engine, acc, settings_file, confirm, reconnect, x_tt_remote)
 
     @app.put("/settings/accounts/{account_id}/risk", dependencies=A)
     async def put_account_risk(account_id: str, prof: RiskProfile):
@@ -860,4 +853,9 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     research2.register(app, engine, A, start_engine)
     from . import trade_side_routes  # exposure, prop presets / tracker / ledger, trade copier
     trade_side_routes.register(app, engine, A, settings_file)
+    from . import brackets, pending_move  # named bracket templates; moving a pending order's entry price
+    brackets.register(app, engine, A)
+    pending_move.register(app, engine, A)
+    from . import account_runtime  # accounts started / restarted / stopped live; quit summary and graceful shutdown
+    account_runtime.register(app, engine, A, settings_file)
     return app

@@ -330,6 +330,8 @@ class OrderRequest(BaseModel):
     source: OrderSource = OrderSource.MANUAL
     proposal_id: Optional[str] = None
     t_ui_ms: Optional[int] = None
+    # a named bracket template (brackets.py): its rules are attached by the trade manager once the order fills
+    bracket: Optional[str] = Field(None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]{1,64}$")
 
     @field_validator("symbol")
     @classmethod

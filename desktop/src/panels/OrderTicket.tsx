@@ -5,6 +5,8 @@ import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
 import { entryMovedMeaningfully, levelsInputKey, levelsNeedEntry } from './tradeRules';
+import { BracketPicker, bracketLevels, useBrackets, usePickedBracket } from './Brackets';
+import { ticketFields } from './bracketRules';
 
 type Side = 'buy' | 'sell';
 type OType = 'market' | 'limit' | 'stop';
@@ -48,6 +50,21 @@ export function OrderTicket() {
   const [forKey, setForKey] = useState('');
 
   useEffect(() => { localStorage.setItem('tt.ticket.mode', mode); }, [mode]);
+  // a named bracket template fills SL / TP (as pips or R) and is attached by the trade manager on fill
+  const bracketId = usePickedBracket('ticket', accountId);
+  const bracketList = useBrackets(accountId);
+  const bracket = bracketList.find((t) => t.id === bracketId && !t.invalid) ?? null;
+  useEffect(() => {
+    if (!bracket || !accountId || !symbol) return;
+    let dead = false;
+    const entry = type === 'market' ? null : (Number(price) || null);
+    bracketLevels(accountId, symbol, side, bracket.id, entry).then((lv) => {
+      if (dead) return;
+      const f = ticketFields(lv, bracket.template);
+      setSl(f.sl); setSlUnit(f.slUnit); setTp(f.tp); setTpUnit(f.tpUnit);
+    }).catch((e) => { if (!dead) toast(`Bracket ${bracket.name}: ${e.message}`, 'bad'); });
+    return () => { dead = true; };
+  }, [bracket?.id, bracket?.summary, accountId, symbol, side, type === 'market' ? '' : price]);
   // click-to-place on the chart uses these same SL / TP / sizing inputs (memory only)
   useEffect(() => { publishTicketLevels(accountId, symbol, { sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct }); }, [accountId, symbol, sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct]);
   useEffect(() => {
@@ -116,8 +133,9 @@ export function OrderTicket() {
   const req = useMemo(() => {
     const base: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : (Number(price) || null), sl: levels.sl, tp: levels.tp };
     if (sizeBy === 'lots') base.volume = Number(lots) || undefined; else base.risk_pct = Number(riskPct) || undefined;
+    if (bracket) base.bracket = bracket.id;
     return base;
-  }, [accountId, symbol, side, type, price, levels, sizeBy, lots, riskPct]);
+  }, [accountId, symbol, side, type, price, levels, sizeBy, lots, riskPct, bracket?.id]);
 
   // live risk preview, debounced; stale answers are dropped
   // the converted levels' input key is part of the request key: a pending or stale conversion is a
@@ -158,7 +176,7 @@ export function OrderTicket() {
       const body = sizeBy === 'risk' ? { ...req, max_volume: decision.volume } : req;
       const r = await api('/orders', { json: { ...body, client_order_id: newOrderId(), t_ui_ms: Date.now() } });
       if (r.ok) {
-        const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} ${r.status} at ${r.result.fill_price ?? req.price}`;
+        const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} ${r.status} at ${r.result.fill_price ?? req.price}${bracket ? ` · bracket ${bracket.name}` : ''}`;
         toast(msg, 'good'); notify('fill', msg, 'good');
       } else if (r.status === 'unknown') toast(`Outcome unknown (${r.message}). Check Positions before sending again; new orders stay blocked until it is resolved.`, 'bad');
       else toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
@@ -205,6 +223,7 @@ export function OrderTicket() {
               <button key={t} className={type === t ? 'on' : ''} onClick={() => setType(t)}>{t}</button>
             ))}
           </div>
+          <BracketPicker place="ticket" />
           {type !== 'market' && (
             <Field label="Price" value={price} onChange={setPrice}
               onStep={(d) => step(setPrice, price, 'price', d, quote ? (side === 'buy' ? quote.ask : quote.bid) : null)} />

@@ -75,7 +75,8 @@ SYSTEM_LINE = ("You are the AI assistant inside a personal trading terminal. Rea
 INSTRUCTION = ("Reply as the ASSISTANT to the conversation in the stdin block. Answer with plain text only, or with a "
                "tool block when the conversation says how to call tools. Do not run commands or edit files.")
 
-MODEL_RE = re.compile(r"^[\w.:/@+-]{1,128}$")
+# never a leading "-": `--model --dangerously-skip-permissions` must not reach a CLI as an option
+MODEL_RE = re.compile(r"^[A-Za-z0-9_][\w.:/@+-]{0,127}$")
 # characters cmd.exe treats specially: an argument that holds one is never passed to a .cmd/.bat file
 CMD_UNSAFE = re.compile(r'[&|<>^%!"\r\n]')
 

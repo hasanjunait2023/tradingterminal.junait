@@ -33,7 +33,8 @@ GROUPS = ("subscription", "api", "local", "router")
 GROUP_LABELS = {"subscription": "Subscriptions (official CLI login)", "api": "API key", "local": "Local (this PC)",
                 "router": "Free router (this PC, third-party free tiers)"}
 PID_RE = re.compile(r"^[\w.-]{1,64}$")
-MODEL_RE = re.compile(r"^[\w.:/@+~-]{1,128}$")
+# a model name never starts with "-": a CLI would read "--model --some-flag" as a second option
+MODEL_RE = re.compile(r"^[A-Za-z0-9_~][\w.:/@+~-]{0,127}$")  # OpenRouter aliases start with ~
 AZURE_HOST = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}\.(openai\.azure\.com|services\.ai\.azure\.com|cognitiveservices\.azure\.com)$")
 AZURE_API_VERSION = "2024-10-21"  # the GA data-plane version in Microsoft's Azure OpenAI REST reference
 API_VERSION_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(-preview)?$")

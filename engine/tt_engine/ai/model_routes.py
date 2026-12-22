@@ -33,7 +33,7 @@ ROUTE_LABELS = {"chat": "Chat", "deep": "Deep analysis", "news": "News reader", 
                 "brief": "Morning brief", "evals": "Evals"}
 SAME_AS_CHAT = "@chat"  # the news route's explicit "same as chat"; "" there is the rule parser
 PID_RE = re.compile(r"^[\w.-]{1,64}$")
-MODEL_RE = re.compile(r"^[\w.:/@+-]{1,128}$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9_~][\w.:/@+~-]{0,127}$")  # never a leading "-" (a CLI would read it as an option)
 MAX_PRICE = 1_000.0
 MAX_ROUTE_BUDGET = 1_000.0
 SIDE_NAMES = {"news_reader": "news", "compaction": "compaction"}

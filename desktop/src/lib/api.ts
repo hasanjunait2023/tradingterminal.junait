@@ -8,6 +8,10 @@ declare global {
       newWindow: (opts?: { workspace?: string; display?: number; fullscreen?: boolean }) => Promise<boolean>;
       displays: () => Promise<{ index: number; label: string }[]>;
       onEngineExit: (cb: (info: { code: number; err: string }) => void) => void;
+      // tray keep-alive (electron/main.cjs); absent in an older desktop build
+      prefs?: () => Promise<{ quitOnClose: boolean; trayNoticeShown: boolean } | null>;
+      setPrefs?: (patch: { quitOnClose?: boolean }) => Promise<{ quitOnClose: boolean; trayNoticeShown: boolean }>;
+      quit?: () => Promise<boolean>;
     };
   }
 }

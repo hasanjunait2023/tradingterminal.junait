@@ -674,6 +674,12 @@ class Engine:
         if unknown:
             d.reasons.append("an earlier order's outcome is still unknown; check positions before sending another")
             d.allowed = False
+        if req.bracket:  # a named bracket template (brackets.py): it must exist, fit this account and have a stop loss
+            from . import brackets
+            bad = brackets.gate_reasons(self, req)
+            if bad:
+                d.reasons.extend(bad)
+                d.allowed = False
         return d
 
     # ----- orders ---------------------------------------------------------------------------
@@ -706,6 +712,9 @@ class Engine:
                  decision.entry_price, req.sl, req.tp, "sending", req.source.value, req.proposal_id, group_id,
                  decision.risk_money, decision.risk_pct, req.t_ui_ms, t_engine, now_ms()),
             )
+            if req.bracket:  # recorded before the send: a crash or an unknown outcome never loses the template
+                from . import brackets
+                brackets.record(self, req)
             t0 = time.perf_counter()
             try:
                 res: OrderResult = await self._call(rt, "send", border)
@@ -724,6 +733,9 @@ class Engine:
                 (status, res.order_ticket, res.position_ticket, res.retcode, res.message, res.fill_price,
                  res.t_broker_ack_ms, req.client_order_id),
             )
+            if req.bracket:
+                from . import brackets
+                brackets.after_send(self, req, res)
             await self.refresh(rt.cfg.id)
             ev = {"type": "order", "account_id": rt.cfg.id, "client_order_id": req.client_order_id, "status": status,
                   "result": res.model_dump(), "decision": decision.model_dump()}
@@ -1051,8 +1063,10 @@ class Engine:
         return await self.bars(account_id, symbol, timeframe, None, None, limit)
 
     async def _alert_loop(self) -> None:
+        q = self.subscribe_events()  # tick events feed the alerts' tick tape (wick-safe level alerts, wick.py)
         while True:
             try:
+                self.alerts.tape.drain(q)
                 await self.alerts.check_all()
             except Exception as e:  # noqa: BLE001
                 log.warning("alert pass failed: %s", e)

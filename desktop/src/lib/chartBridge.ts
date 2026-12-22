@@ -1,16 +1,68 @@
 // Bridges the Vela workspace with the engine: AI chart commands, position lines you can drag to
-// move SL/TP, and screenshots for the AI. Only the active cell's chart is driven.
+// move SL/TP, pending-order lines (drag SL/TP; drag the entry to move the order, behind a confirm with the risk
+// preview, where the broker can change a pending price), and screenshots for the AI. Only the active cell's chart
+// is driven.
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { api, onEvent } from './api';
-import { getState, setState, toast, type Position } from './store';
+import { getState, setState, toast, type Pending, type Position } from './store';
 
 let ws: VelaWorkspace | null = null;
 const AI_MARK = 'tt-ai';
 const ORDER_MARK = 'tt-order';
 const aiIds = new Set<string>();
 // drawing id -> what it stands for
-const orderLines = new Map<string, { account: string; ticket: number; kind: 'entry' | 'sl' | 'tp'; price?: number; label?: string }>();
+type LineKind = 'entry' | 'sl' | 'tp' | 'pentry' | 'psl' | 'ptp';
+const orderLines = new Map<string, { account: string; ticket: number; kind: LineKind; price?: number; label?: string; locked?: boolean }>();
 let linesAccount = '';
+// per account: can the broker change a pending order's price (GET /accounts/{id}/caps)? unknown = not offered
+const moveCaps = new Map<string, boolean>();
+const capsAsked = new Set<string>();
+function movable(acc: string): boolean { return moveCaps.get(acc) === true; }
+function askCaps(acc: string) {
+  if (!acc || capsAsked.has(acc)) return;
+  capsAsked.add(acc);
+  api<{ move_pending: boolean }>(`/accounts/${encodeURIComponent(acc)}/caps`)
+    .then((r) => {
+      moveCaps.set(acc, !!r.move_pending);
+      if (!r.move_pending) setTimeout(() => capsAsked.delete(acc), 30_000); // e.g. not connected yet: ask again later
+      queueMicrotask(syncOrderLines);
+    })
+    .catch(() => { capsAsked.delete(acc); });
+}
+
+// ----- moving a pending order's entry: the drag opens a confirm (PendingMove.tsx); nothing moves before it -----
+export interface PendingMoveAsk { account: string; ticket: number; from: number; to: number; drawingId: string; order: Pending }
+let moveAsk: PendingMoveAsk | null = null;
+const moveSubs = new Set<() => void>();
+export function getPendingMoveAsk(): PendingMoveAsk | null { return moveAsk; }
+export function onPendingMoveAsk(f: () => void): () => void { moveSubs.add(f); return () => { moveSubs.delete(f); }; }
+function setMoveAsk(a: PendingMoveAsk | null) { moveAsk = a; moveSubs.forEach((f) => f()); }
+/** Close the confirm. cancelled: put the line back at the order's real price. */
+export function endPendingMove(cancelled: boolean) {
+  const a = moveAsk;
+  setMoveAsk(null);
+  if (a && cancelled) snapBack(a.drawingId);
+}
+/** Open the move confirm for a pending order as if its entry line had been dragged to `price` (the chart drag
+ *  calls this; also the test hook in dev builds). */
+export function requestPendingMove(account: string, ticket: number, price: number, drawingId = ''): boolean {
+  const o = (getState().pendings[account] || []).find((x) => x.ticket === ticket);
+  if (!o) { toast('That pending order is gone (filled or cancelled)', 'bad'); if (drawingId) snapBack(drawingId); return false; }
+  if (!movable(account)) { toast("This broker can't change a pending order's price: cancel it and place a new one", 'bad'); if (drawingId) snapBack(drawingId); return false; }
+  const prev = moveAsk;
+  moveAsk = null; // a second drag replaces the first confirm: its line goes back first
+  if (prev?.drawingId && prev.drawingId !== drawingId) snapBack(prev.drawingId);
+  setMoveAsk({ account, ticket, from: o.price, to: price, drawingId, order: o });
+  return true;
+}
+if (import.meta.env.DEV) (window as any).__ttPendingMove = (ticket: number, price: number) => requestPendingMove(getState().activeAccount, ticket, price);
+/** Put a dragged line back where the broker has it. */
+function snapBack(id: string) {
+  const cur = orderLines.get(id);
+  if (!cur) return;
+  orderLines.set(id, { ...cur, price: Number.NaN }); // forces the redraw at the real price
+  syncOrderLines();
+}
 // one window answers AI chart requests: the one used last
 const WINDOW_ID = Math.random().toString(36).slice(2);
 const markFocus = () => localStorage.setItem('tt.focusWindow', WINDOW_ID);
@@ -52,8 +104,11 @@ function lastTime(): number {
 // ----- position lines -----------------------------------------------------------------
 export function syncOrderLines() {
   if (!ws) return;
-  const { activeAccount, positions, activeSymbol } = getState();
+  const { activeAccount, positions, pendings, activeSymbol } = getState();
   const list: Position[] = (positions[activeAccount] || []).filter((p) => p.symbol === activeSymbol);
+  const plist: Pending[] = (pendings[activeAccount] || []).filter((o) => o.symbol === activeSymbol);
+  askCaps(activeAccount);
+  const canMove = movable(activeAccount);
   const c = chart();
   syncing = true;
   try {
@@ -62,12 +117,19 @@ export function syncOrderLines() {
       orderLines.clear();
       linesAccount = activeAccount;
     }
-    const want = new Map<string, { ticket: number; kind: 'entry' | 'sl' | 'tp'; price: number; label: string; color: string }>();
+    const want = new Map<string, { ticket: number; kind: LineKind; price: number; label: string; color: string; locked: boolean }>();
     for (const p of list) {
       const side = p.side === 'buy' ? 'Buy' : 'Sell';
-      want.set(`${p.ticket}:entry`, { ticket: p.ticket, kind: 'entry', price: p.open_price, label: `${side} ${p.volume}`, color: p.side === 'buy' ? '#3d8bfd' : '#f0a020' });
-      if (p.sl != null) want.set(`${p.ticket}:sl`, { ticket: p.ticket, kind: 'sl', price: p.sl, label: 'SL (drag)', color: '#ef5350' });
-      if (p.tp != null) want.set(`${p.ticket}:tp`, { ticket: p.ticket, kind: 'tp', price: p.tp, label: 'TP (drag)', color: '#26a69a' });
+      want.set(`${p.ticket}:entry`, { ticket: p.ticket, kind: 'entry', price: p.open_price, label: `${side} ${p.volume}`, color: p.side === 'buy' ? '#3d8bfd' : '#f0a020', locked: true });
+      if (p.sl != null) want.set(`${p.ticket}:sl`, { ticket: p.ticket, kind: 'sl', price: p.sl, label: 'SL (drag)', color: '#ef5350', locked: false });
+      if (p.tp != null) want.set(`${p.ticket}:tp`, { ticket: p.ticket, kind: 'tp', price: p.tp, label: 'TP (drag)', color: '#26a69a', locked: false });
+    }
+    for (const o of plist) {
+      const what = `${o.side === 'buy' ? 'Buy' : 'Sell'} ${o.type.replace('_', ' ')} ${o.volume}`;
+      want.set(`${o.ticket}:pentry`, { ticket: o.ticket, kind: 'pentry', price: o.price, label: canMove ? `${what} (drag to move)` : what,
+        color: o.side === 'buy' ? '#3d8bfd' : '#f0a020', locked: !canMove || o.type === 'stop_limit' });
+      if (o.sl != null) want.set(`${o.ticket}:psl`, { ticket: o.ticket, kind: 'psl', price: o.sl, label: 'SL (drag)', color: '#ef5350', locked: false });
+      if (o.tp != null) want.set(`${o.ticket}:ptp`, { ticket: o.ticket, kind: 'ptp', price: o.tp, label: 'TP (drag)', color: '#26a69a', locked: false });
     }
     const have = new Map<string, string>(); // key -> drawing id
     for (const [id, v] of orderLines) have.set(`${v.ticket}:${v.kind}`, id);
@@ -79,19 +141,21 @@ export function syncOrderLines() {
       const text = { value: w.label, size: 'small', hAlign: 'right', vAlign: 'center', color: w.color };
       if (id) {
         const cur = orderLines.get(id)!;
+        if (moveAsk && moveAsk.drawingId === id) continue; // the confirm is open: the line stays where it was dropped
         if (cur.price !== w.price || cur.label !== w.label) { // update only on a real change: no undo-history churn
           c.drawings.update(id, { anchors: [{ time: lastTime(), price: w.price }], text });
           orderLines.set(id, { ...cur, price: w.price, label: w.label });
         }
+        if (cur.locked !== w.locked) { c.drawings.lock(id, w.locked); orderLines.set(id, { ...orderLines.get(id)!, locked: w.locked }); }
       } else {
         const d = c.drawings.add('hline', {
           anchors: [{ time: lastTime(), price: w.price }],
-          style: { lineColor: w.color, lineWidth: 1, lineStyle: w.kind === 'entry' ? 'solid' : 'dashed' },
+          style: { lineColor: w.color, lineWidth: 1, lineStyle: w.kind === 'entry' ? 'solid' : w.kind === 'pentry' ? 'dotted' : 'dashed' },
           text, props: { tt: ORDER_MARK },
         });
         if (d) {
-          orderLines.set(d.id, { account: activeAccount, ticket: w.ticket, kind: w.kind, price: w.price, label: w.label });
-          if (w.kind === 'entry') c.drawings.lock(d.id, true);
+          orderLines.set(d.id, { account: activeAccount, ticket: w.ticket, kind: w.kind, price: w.price, label: w.label, locked: w.locked });
+          if (w.locked) c.drawings.lock(d.id, true);
         }
       }
     }
@@ -109,19 +173,23 @@ async function onDrawingEdited(e: any) {
     const d = (chart().drawings.all() as any[]).find((x) => x.id === id);
     if (!d) continue;
     const price = d.anchors[0].price;
-    const { positions } = getState();
+    if (!(price > 0) || price === line.price) continue; // a style edit, or dropped where it was
     const activeAccount = line.account;
-    const p = (positions[activeAccount] || []).find((x) => x.ticket === line.ticket);
-    if (!p) continue;
-    const sl = price;
-    const tp = price;
+    if (line.kind === 'pentry') { requestPendingMove(activeAccount, line.ticket, price, id); continue; }
+    const { positions, pendings } = getState();
+    const exists = line.kind === 'psl' || line.kind === 'ptp'
+      ? (pendings[activeAccount] || []).some((x) => x.ticket === line.ticket)
+      : (positions[activeAccount] || []).some((x) => x.ticket === line.ticket);
+    if (!exists) { snapBack(id); continue; }
+    const which = line.kind === 'sl' || line.kind === 'psl' ? 'sl' : 'tp';
     try {
-      const r = await api(`/positions/${encodeURIComponent(activeAccount)}/${p.ticket}/modify`, { json: line.kind === 'sl' ? { sl } : { tp } });
+      // SL / TP of a position or a pending order: the engine re-checks any change that adds risk
+      const r = await api(`/positions/${encodeURIComponent(activeAccount)}/${line.ticket}/modify`, { json: which === 'sl' ? { sl: price } : { tp: price } });
       if (r.ok === false) throw new Error(r.message || 'refused');
-      toast(`${line.kind.toUpperCase()} moved to ${price.toFixed(5).replace(/0+$/, '')}`, 'good');
+      toast(`${which.toUpperCase()} moved to ${price.toFixed(5).replace(/0+$/, '')}`, 'good');
     } catch (err: any) {
-      toast(`Could not move ${line.kind.toUpperCase()}: ${err.message}`, 'bad');
-      syncOrderLines(); // snap back to the broker's truth
+      toast(`Could not move ${which.toUpperCase()}: ${err.message}`, 'bad');
+      snapBack(id); // back to the broker's truth
     }
   }
 }

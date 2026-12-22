@@ -18,6 +18,7 @@ import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, comboOf, hotke
 import { isRealMoney, realMoneyConfirmed, realMoneyWord } from './tradeRules';
 import './hotkeys.css';
 import { Icon } from './Icon';
+import { BracketPicker, bracketLevels, usableBracket, useBrackets, usePickedBracket } from './Brackets';
 
 const BIND_KEY = 'tt.hotkeys.bindings';
 const OFF_KEY = 'tt.hotkeys.armed-off'; // a "disarmed at" stamp that reaches every window; never an "on"
@@ -68,6 +69,12 @@ function armedAccounts(): string[] { return [...arms.entries()].filter(([, a]) =
 // ----- the actions ----------------------------------------------------------------------------------
 const refused = (r: any) => [...(r?.decision?.reasons || []), r?.result?.message, r?.message].filter(Boolean).join('; ') || 'refused';
 
+/** A bracket template picked for the hotkeys supplies the stop loss, so the one-click SL pips are not needed then
+ *  (the engine still refuses any order without a stop loss). */
+function withBracketSl<T extends { slPips: number }>(acc: string, prefs: T): T {
+  return usableBracket('hotkeys', acc) && !(prefs.slPips > 0) ? { ...prefs, slPips: 1 } : prefs;
+}
+
 async function marketOrder(acc: string, symbol: string, side: 'buy' | 'sell', volume: number, comment: string) {
   const { quotes } = getState();
   const q = quotes[`${acc}|${symbol}`];
@@ -77,9 +84,13 @@ async function marketOrder(acc: string, symbol: string, side: 'buy' | 'sell', vo
   const level = async (role: 'sl' | 'tp', pips: number) => pips > 0
     ? (await api<{ price: number }>('/level_price', { json: { account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume, role } })).price
     : null;
-  const [sl, tp] = await Promise.all([level('sl', p.slPips), level('tp', p.tpPips)]);
+  // a bracket template picked for the hotkeys gives SL / TP instead of the one-click pips; its rules attach on fill
+  const tpl = usableBracket('hotkeys', acc);
+  const [sl, tp] = tpl
+    ? await bracketLevels(acc, symbol, side, tpl.id, entry).then((lv) => [lv.sl, lv.tp] as const)
+    : await Promise.all([level('sl', p.slPips), level('tp', p.tpPips)]);
   if (sl == null) throw new Error('no stop loss: set the SL pips in Order → One-click');
-  const r = await api('/orders', { json: { client_order_id: newOrderId('hk'), account_id: acc, symbol, side, type: 'market', volume, sl, tp, t_ui_ms: Date.now(), comment } });
+  const r = await api('/orders', { json: { client_order_id: newOrderId('hk'), account_id: acc, symbol, side, type: 'market', volume, sl, tp, t_ui_ms: Date.now(), comment, ...(tpl ? { bracket: tpl.id } : {}) } });
   if (r.ok) { const m = `${side.toUpperCase()} ${r.decision.volume} ${symbol} filled at ${r.result.fill_price ?? entry} (hotkey)`; toast(m, 'good'); notify('fill', m, 'good'); }
   else if (r.status === 'unknown') toast(`Outcome unknown (${r.message}). Check Positions; new orders stay blocked until it is resolved.`, 'bad');
   else throw new Error(refused(r));
@@ -93,7 +104,7 @@ export async function runHotkeyAction(action: HotkeyAction, acc = getState().act
   const pendings = st.pendings[acc] || [];
   const label = HOTKEY_ACTIONS.find((a) => a.id === action)?.label.split(':')[0].split(' (')[0] ?? action;
   const plan = action === 'reverse' ? reversePlan(positions, symbol) : null;
-  const blocked = hotkeyBlocked(action, getHotkeyArm(acc), getOneClick(acc), kind, plan?.volume) ?? nothingToDo(action, positions, pendings, symbol);
+  const blocked = hotkeyBlocked(action, getHotkeyArm(acc), withBracketSl(acc, getOneClick(acc)), kind, plan?.volume) ?? nothingToDo(action, positions, pendings, symbol);
   if (blocked) { toast(`${label}: not done, ${blocked}`, 'bad'); return false; }
   if (inflight) { toast(`${label}: not done, another hotkey action is still running`, 'bad'); return false; }
   inflight = true;
@@ -185,6 +196,7 @@ export function HotkeySettings() {
   const acc = useApp((s) => s.activeAccount);
   const account = useApp((s) => s.accounts[s.activeAccount]);
   const prefs = useOneClick(acc);
+  usePickedBracket('hotkeys', acc); useBrackets(acc); // re-render when the picked bracket or the list changes
   const arm = getHotkeyArm(acc);
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState('');
@@ -194,7 +206,7 @@ export function HotkeySettings() {
   const word = realMoneyWord(account?.kind);
   const K = (account?.kind || '').toUpperCase();
   const allow = () => { if (arm.on && realMoneyConfirmed(typed, account?.kind)) { setHotkeyArm(acc, { allowLive: true }); setConfirming(false); setTyped(''); } };
-  const blockedOrder = hotkeyBlocked('buy', { on: true, allowLive: true }, prefs, account?.kind);
+  const blockedOrder = hotkeyBlocked('buy', { on: true, allowLive: true }, withBracketSl(acc, prefs), account?.kind);
   const record = (id: HotkeyAction) => (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Tab') return;
     e.preventDefault(); e.stopPropagation();
@@ -223,7 +235,8 @@ export function HotkeySettings() {
             </div>
           )
           : <label className="inline bad"><input type="checkbox" checked={false} disabled={!arm.on} onChange={() => setConfirming(true)} /> Allow hotkeys on this {K} account (no confirmation){!arm.on && ' — arm them first'}</label>)}
-      <div className="muted">Orders use the one-click settings: {prefs.lots} lot, SL {prefs.slPips || '–'} pips, TP {prefs.tpPips || '–'} pips{real ? `, cap ${prefs.maxLots} lots` : ''} (change them in One-click).</div>
+      <div className="muted">Orders use the one-click settings: {prefs.lots} lot, SL {prefs.slPips || '–'} pips, TP {prefs.tpPips || '–'} pips{real ? `, cap ${prefs.maxLots} lots` : ''} (change them in One-click), or the bracket picked here.</div>
+      <BracketPicker place="hotkeys" label="Bracket for Buy / Sell / Reverse" />
       {blockedOrder && <div className="warn">! Buy, Sell and Reverse: {blockedOrder}</div>}
       <div className="hk-list" role="list" aria-label="Trading hotkeys">
         {HOTKEY_ACTIONS.map((a) => (

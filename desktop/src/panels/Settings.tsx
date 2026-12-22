@@ -5,6 +5,9 @@ import { NOTIFY_LABEL, buildNotify, fmtBytes, notifyToForm, restoreConfirmed, ty
 import { NewsLockRules } from './NewsLockRules';
 import { newsLockProblem } from './newsLockRules';
 import { riskFormToLoad } from './riskForm';
+import { AccountsLive, OpenConfirm, withConfirm, type PendingConfirm } from './AccountsLive';
+import { AppWindowSettings } from './AppWindowSettings';
+import { formFromAccount, needsReconnect, savedText } from './accountRules';
 
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
 // the engine (/secrets is write-only); they are never stored in settings.json or shown again.
@@ -13,6 +16,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState({ id: '', name: '', kind: 'demo', platform: 'mt5', broker: 'Exness', server: '', login: '', terminal_path: '', color: '#4c8dff', password: '', symbol_map: '',
     api_host: '', api_environment: 'demo', allow_live_trading: false, allowed_symbols: '', api_key: '', private_key: '' });
   const [keyFor, setKeyFor] = useState('');
+  const [saveConfirm, setSaveConfirm] = useState<PendingConfirm | null>(null);
+  const blankForm = { id: '', name: '', kind: 'demo', platform: 'mt5', broker: 'Exness', server: '', login: '', terminal_path: '', color: '#4c8dff', password: '', symbol_map: '',
+    api_host: '', api_environment: 'demo', allow_live_trading: false, allowed_symbols: '', api_key: '', private_key: '' };
   const [keyVal, setKeyVal] = useState('');
 
   const load = () => api('/settings').then(setS).catch((e) => toast(e.message, 'bad'));
@@ -42,14 +48,17 @@ export function Settings({ onClose }: { onClose: () => void }) {
         color: form.color, credential_ref: ref, symbol_map,
         // keep the saved risk and prop-firm rules of an existing account (this form doesn't edit them)
         ...(() => { const prev = s?.accounts.find((a: any) => a.id === id); return prev ? { risk: prev.risk, prop: prev.prop } : {}; })() };
-      await api('/settings/accounts', { method: 'PUT', json: isApi ? {
+      const body = isApi ? {
         ...common, broker: 'Exness', api_host: form.api_host.trim().replace(/\/$/, ''), api_environment: form.api_environment,
         allow_live_trading: form.api_environment === 'live' && form.kind === 'live' && form.allow_live_trading,
         allowed_symbols: form.allowed_symbols.split(',').map((x) => x.trim()).filter(Boolean),
-      } : { ...common, server: form.server, terminal_path: form.terminal_path } });
+      } : { ...common, server: form.server, terminal_path: form.terminal_path };
+      // applied live: a new account connects now, a connection edit reconnects only this account (asks first if
+      // something is open on it), a new password or key reconnects it
+      const reconnect = needsReconnect(!!s?.accounts.find((a: any) => a.id === id), form);
       setForm({ ...form, password: '', api_key: '', private_key: '' });
-      toast('Account saved. Restart the app to connect it.', 'good');
-      load();
+      await withConfirm('restart', (confirm) => api(`/settings/accounts?confirm=${confirm}&reconnect=${reconnect}`, { method: 'PUT', json: body }),
+        setSaveConfirm, (r) => { setSaveConfirm(null); toast(savedText(r?.action), 'good'); load(); });
     } catch (e: any) { toast(e.message, 'bad'); }
   }
 
@@ -65,13 +74,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
     <div className="modal" onClick={onClose}>
       <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
         <h3>Accounts</h3>
-        <table><tbody>
-          {s?.accounts.map((a: any) => (
-            <tr key={a.id}><td style={{ color: a.color }}>{a.name}</td><td>{a.kind}</td><td>{a.platform}</td><td>{a.login || ''}</td><td>{a.server}</td>
-              <td>{a.platform === 'mt5' ? (a.has_password ? 'password saved' : 'no password') : a.platform === 'exness_api' ? `${a.api_environment ?? 'demo'} · ${a.has_password ? 'API key saved' : 'no API key'}` : ''}</td></tr>
-          ))}
-        </tbody></table>
-        <h4>Add or update an account</h4>
+        <AccountsLive accounts={s?.accounts ?? []} onChanged={load} onEdit={(a) => { setForm(formFromAccount(a)); setSaveConfirm(null); }} />
+        <h4 className="account-editing">{form.id ? <>Edit {form.name || form.id} <button onClick={() => { setForm(blankForm); setSaveConfirm(null); }}>New account instead</button></> : 'Add an account'}</h4>
         <div className="form-grid">
           <label>Connection<select {...f('platform')}><option value="mt5">MT5 terminal (Exness, Vantage, prop firms)</option><option value="exness_api">Exness Trader API</option></select></label>
           <label>Name<input {...f('name')} placeholder={isApi ? 'Exness API demo' : 'Exness Pro 1'} /></label>
@@ -95,7 +99,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
           <label>Color<input type="color" {...f('color')} /></label>
         </div>
         {isApi && <div className="muted">Create the key in Exness Personal Area &gt; API Management (Trading: Full access for one account, or Read-only), add allowed IPs there, and start with a demo/trial account. Orders still pass the risk engine.</div>}
-        <div className="modal-actions"><button className="primary" onClick={saveAccount}>Save account</button></div>
+        {saveConfirm && <OpenConfirm c={saveConfirm} onCancel={() => setSaveConfirm(null)} />}
+        <div className="modal-actions"><button className="primary" onClick={saveAccount}>{form.id ? 'Save and apply' : 'Save and connect'}</button></div>
         <RiskRules accounts={s?.accounts ?? []} />
         <h4>AI provider keys</h4>
         <div className="form-grid">
@@ -112,6 +117,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <BackupSettings />
         <RithmicSettings />
         <RemoteSettings />
+        <AppWindowSettings />
         <div className="modal-actions"><button onClick={onClose}>Close</button></div>
       </div>
     </div>

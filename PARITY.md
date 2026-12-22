@@ -23,12 +23,12 @@ protection, broker connections, the AI assistant, operations and the journal. Th
 | Platform features | 34 | 28 | 3 | 0 | 3 |
 | Reference terminals (Pravex, Exness Web Terminal, Junait's TradingView chart) | 28 | 28 | 0 | 0 | 0 |
 | Open-source survey ideas | 18 | 18 | 0 | 0 | 0 |
-| Trade management and account protection | 19 | 19 | 0 | 0 | 0 |
+| Trade management and account protection | 21 | 21 | 0 | 0 | 0 |
 | Brokers | 3 | 2 | 1 | 0 | 0 |
 | AI assistant | 25 | 25 | 0 | 0 | 0 |
 | Operations and reliability | 10 | 7 | 3 | 0 | 0 |
 | Journal | 5 | 5 | 0 | 0 | 0 |
-| **Total** | 404 | 385 | 13 | 0 | 6 |
+| **Total** | 406 | 387 | 13 | 0 | 6 |
 
 TradingView parity alone (first five areas): 296 items, 281 ✅, 9 🟡, 6 ❌.
 
@@ -435,7 +435,9 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Exposure and correlation guard, max trades per day | ✅ present | `exposure.py` in `risk.check_order`: net risk per currency, per asset class, correlated groups (built-in + own), trades per day / per symbol; caps off by default, tighten-only vs ceiling; /exposure/{account} |
 | Prop-firm presets and rule tracker (consistency, min days, max lots, weekend holding) | ✅ present | `prop_presets.py`: FTMO, FundedNext, The5ers, FundingPips, E8 from their own pages (checked_on 2026-12-22, unstated fields None); tracker /prop/{account}/tracker; max lots per order enforced |
 | Trade copier (master to followers) | ✅ present | `copier.py`: off by default, via Engine.place and each follower's risk rules, idempotent ids, restart-safe links, proportional partials, tighten-only stops unless the master widened; /copier (PC-only config) |
-| Armed hotkeys and click-to-place orders on the chart | ✅ present | `TradeHotkeys.tsx` + `hotkeyRules.ts`: buy, sell, flatten, BE, cancel pendings, reverse; unbound until set, armed per account per window (session only), LIVE/PROP typed word; `ClickPlace.tsx`: limit/stop at the clicked price (⊕ Place order or Alt+click) with the engine's risk preview and a confirm. Dragging a pending line to change its entry is not offered (the adapters modify SL/TP only) |
+| Armed hotkeys and click-to-place orders on the chart | ✅ present | `TradeHotkeys.tsx` + `hotkeyRules.ts`: buy, sell, flatten, BE, cancel pendings, reverse; unbound until set, armed per account per window (session only), LIVE/PROP typed word; `ClickPlace.tsx`: limit/stop at the clicked price (⊕ Place order or Alt+click) with the engine's risk preview and a confirm. Dragging a pending order's entry line moves it (row below) |
+| Named bracket templates (NinjaTrader ATM-style) | ✅ present | `brackets.py` + `Brackets.tsx`: SL in pips or an ATR multiple (required), up to 5 targets in pips or R adding up to 100%, break-even, trailing; global or per account; picked on the order ticket, the one-click settings and the hotkeys (default None); the order is still sized by risk % (lots on one-click / hotkeys) and checked by `risk.check_order`; the template is copied into the order's link before the send, and the trade manager attaches its rules on fill (partials with stable idempotency keys, tighten-only stops); CRUD PC only. Tests `test_brackets.py`, `bracketRules.test.ts`, `ui_brackets.mjs` |
+| Drag a pending order's entry line to move it | ✅ present | `pending_move.py`, `chartBridge.ts`, `PendingMove.tsx`: the drop opens a confirm with the engine's preview (always; LIVE / PROP also the real-money tick), Escape puts the line back; the engine re-runs the full new-order risk check at the new price (risk %, open risk, daily/DD room, news locks, exposure, per-day caps) and refuses a limit or stop that would fill or trigger at once; SL / TP move with it by default (or stay). Simulator, MT5 (`TRADE_ACTION_MODIFY` with `price`, own time type and expiry kept) and the Exness Trader API (`PATCH` order `price`) support it; other brokers keep the line locked. Stop-limit orders are not moved. PC check: Exness demo |
 | Orders with an unknown result resolved by hand | ✅ present | `order_resolve.py`: `GET /orders/unknown`, `POST /orders/{account}/{cid}/resolve` (PC only; "not executed" refused while the engine sees the order's tag); `UnknownOrders.tsx` banner |
 | News lock and pre-news flatten for own accounts | ✅ present | `news_lock.py` + `RiskProfile.news_lock_*` (off by default): no new orders on a symbol whose own currencies (broker suffixes like EURUSDm ignored) or every symbol have high (or medium+high) news in [event − before, event + after); tightening modifies and closes always work; one alert per event; optional flatten N min before the release (cancels pendings, closes positions with idempotency keys, risk event + notification, recorded per event in the risk state so a restart never repeats it, bounded retries). Calendar down: fails open with a warning in the risk check, account view and top bar, once-a-day notice. Ceiling: off/shorter/narrower counts as looser |
 
@@ -510,7 +512,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 - ❌ Paid or closed data (analyst forecasts, dividends, ETF flows, invite-only scripts, TradingView social).
 - ✅ Survey ideas: all built (the look-ahead checker and prop cost ledger landed 2026-12-22).
 - 🟡 Exness Trader API, CI, update script (.ps1) and chart bench: built, not yet run against the real API, on GitHub or on his PC.
-- ✅ Trade side: news lock and pre-news flatten for own accounts (2026-12-22). Dragging a pending order's line is not offered (adapters cannot change the entry price).
+- ✅ Trade side: news lock and pre-news flatten for own accounts (2026-12-22). Named bracket templates and dragging a pending order's entry line (2026-12-22 round, PC check on Exness demo).
 - ✅ AI: per-route models, sqlite-vec index, `query_journal` reading the weekly reviews (2026-12-22).
 - 🟡 Operations: BitLocker check in doctor built (2026-12-22, to run on his PC); 8-hour soak open.
 - Order flow (recorder, backfill, replay, analytics, Bybit/OKX) is built but not yet checked against the live feeds (blocked in the build sandbox).

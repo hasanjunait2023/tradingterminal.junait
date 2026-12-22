@@ -155,6 +155,8 @@ class Limiter:
 # ----- route policy ------------------------------------------------------------------------------------
 ALWAYS_BLOCKED = [
     ("PUT", r"^/settings(/.*)?$"), ("POST", r"^/secrets$"), ("GET", r"^/secrets/.*$"),
+    # accounts added, removed, enabled, disabled or reconnected, and stopping the engine: PC only
+    ("POST", r"^/settings(/.*)?$"), ("DELETE", r"^/settings(/.*)?$"), ("POST", r"^/engine/shutdown$"),
     ("POST", r"^/remote/setup$"), ("PUT", r"^/settings/remote$"),
     ("POST", r"^/backups(/.*)?$"),
     # marking an unknown-outcome order executed / not executed unblocks trading on the account: PC only
@@ -175,6 +177,8 @@ ALWAYS_BLOCKED = [
     # a test (it runs a CLI or spends) and the fallback order: PC only
     ("POST", r"^/ai/providers(/.*)?$"), ("PUT", r"^/ai/providers(/.*)?$"), ("DELETE", r"^/ai/providers(/.*)?$"),
     ("PUT", r"^/ai/providers-fallback$"),
+    # named bracket templates (SL distance, TP ladder, BE, trail attached on fill): PC only
+    ("POST", r"^/brackets/?$"), ("PUT", r"^/brackets/[^/]+$"), ("DELETE", r"^/brackets/[^/]+$"),
 ]
 # The AI's knowledge base and memory: pinned items go into every system prompt and act like instructions, so any
 # write (create, import, edit, pin, delete, restore) is PC only. Confirming a pending AI action from the phone would
@@ -191,6 +195,8 @@ TRADING = [
     ("PUT", r"^/positions/[^/]+/[^/]+/manage$"), ("DELETE", r"^/positions/[^/]+/[^/]+/manage$"),
     ("POST", r"^/orders/oco$"), ("DELETE", r"^/orders/oco/[^/]+$"),
     ("PUT", r"^/manage/defaults/[^/]+$"), ("DELETE", r"^/manage/defaults/[^/]+$"),
+    # moving a pending order's entry price changes a live order
+    ("POST", r"^/orders/[^/]+/[^/]+/move$"),
 ]
 
 
@@ -392,7 +398,7 @@ class Gateway:
     def _inner_scope(self, scope: dict, path: str) -> dict:
         # X-TT-Remote is set here on every forwarded call (GETs and the WebSocket too) and any copy the client sent
         # is dropped, so a phone can never look like the PC to a route that checks it (AI chat, PC-only writes)
-        drop = (b"x-tt-token", b"origin", b"cookie", b"x-tt-remote")
+        drop = (b"x-tt-token", b"x-tt-control", b"origin", b"cookie", b"x-tt-remote")
         headers = [(k, v) for k, v in scope.get("headers", []) if k.lower() not in drop]
         headers += [(b"x-tt-token", self.token.encode()), (b"origin", b"app://local"), (b"x-tt-remote", b"1")]
         return {**scope, "path": path, "raw_path": path.encode(), "root_path": "", "headers": headers}

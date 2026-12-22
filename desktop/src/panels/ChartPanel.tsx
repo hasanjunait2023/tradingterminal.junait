@@ -5,6 +5,7 @@ import { attachWorkspace, detachWorkspace, syncOrderLines } from '../lib/chartBr
 import { getState, toast } from '../lib/store';
 import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
+import { PendingMove } from './PendingMove';
 
 import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 
@@ -55,6 +56,7 @@ export function ChartPanel({ layout = false as false | string }) {
       <div ref={host} className="chart-host" />
       {!layout && <OneClickStrip />}
       {!layout && <ClickPlace ws={wsObj} wrap={wrap} />}
+      {!layout && <PendingMove />}
     </div>
   );
 }

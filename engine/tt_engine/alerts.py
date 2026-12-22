@@ -3,6 +3,9 @@
 A rule watches one symbol/timeframe on one account's data feed. `trigger`:
 - "tick": checked on the forming bar every pass (price touches, crosses as they happen)
 - "bar_close": checked once per closed bar (indicator signals that must not repaint)
+Price-level rules on "tick" (close vs a value or a drawn line) are wick-safe: they fire when the
+high/low since the last pass reached across the level, from ticks, M1 bars and the rule's bars
+(tt_engine/wick.py), so a spike through a level and back between two passes still fires once.
 It fires on a false->true edge, then follows `frequency` ("once" switches the rule off,
 "once_per_bar" waits for the next bar, "every_time" re-arms when the condition turns false).
 
@@ -22,6 +25,8 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from . import conditions as cnd
+from . import wick
+from .brokers.base import sub_minute
 from .db import Store, now_ms
 from .secrets import get_secret
 
@@ -84,8 +89,10 @@ class AlertRule(BaseModel):
 
 class AlertService:
     def __init__(self, store: Store, fetch_bars: Callable[[str, str, str, int], Awaitable[list[dict[str, Any]]]],
-                 emit: Callable[[dict[str, Any]], None], http: Optional[httpx.AsyncClient] = None) -> None:
+                 emit: Callable[[dict[str, Any]], None], http: Optional[httpx.AsyncClient] = None,
+                 tape: Optional[wick.TickTape] = None) -> None:
         self.store = store
+        self.tape = tape if tape is not None else wick.TickTape()  # the engine feeds it its tick events
         self.fetch_bars = fetch_bars
         self.emit = emit
         self.http = http
@@ -137,6 +144,7 @@ class AlertService:
                 continue
             groups.setdefault((r.account_id, r.symbol, r.timeframe), []).append(r)
         fired = 0
+        m1_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for (acc, sym, tf), rs in groups.items():
             try:
                 bars = await self.fetch_bars(acc, sym, tf, 600)
@@ -145,9 +153,21 @@ class AlertService:
                 continue
             if len(bars) < 3:
                 continue
+            m1: list[dict[str, Any]] = []
+            if tf != "1" and not sub_minute(tf) and any(r.trigger == "tick" and wick.leaves(r.condition) for r in rs):
+                if (acc, sym) not in m1_cache:
+                    try:  # finer path for wick-safe level rules on a higher timeframe
+                        m1_cache[(acc, sym)] = await self.fetch_bars(acc, sym, "1", 120)
+                    except Exception as e:  # noqa: BLE001 - the rule's own bars still count
+                        log.warning("alert M1 bars %s %s: %s", acc, sym, e)
+                        m1_cache[(acc, sym)] = []
+                m1 = m1_cache[(acc, sym)]
             for r in rs:
                 try:
-                    if await self._check(r, bars, now):
+                    lv = wick.leaves(r.condition) if r.trigger == "tick" else None
+                    if lv and await self._check_level(r, lv, bars, m1, now):
+                        fired += 1
+                    elif not lv and await self._check(r, bars, now):
                         fired += 1
                 except cnd.ConditionError as e:
                     log.warning("alert %s disabled: %s", r.id, e)
@@ -184,11 +204,40 @@ class AlertService:
             self.set_active(r.id, False)
         return True
 
-    async def _fire(self, r: AlertRule, price: float, now: int) -> None:
-        text = f"{r.text()} @ {price:g}"
+    async def _check_level(self, r: AlertRule, lv: list[wick.Leaf], bars: list[dict[str, Any]],
+                           m1: list[dict[str, Any]], now: int) -> bool:
+        """Wick-safe check of a price-level rule: the path since the last pass, not only the close."""
+        cur = bars[-1]
+        p_now, t_now = float(cur["close"]), int(cur["time"])
+        key = (r.account_id, r.symbol)
+        st = self._state.get(r.id)
+        base = {"p": p_now, "t": t_now, "at": now, "mk": wick.bar_mark(bars), "mk1": wick.bar_mark(m1),
+                "seq": self.tape.last_seq}
+        if not st or "p" not in st or now - st["at"] > wick.MAX_GAP_MS or now < st["at"]:
+            # first pass after a start or save, or a long gap: only record where the price is
+            self._state[r.id] = {**base, "fired_bar": (st or {}).get("fired_bar")}
+            return False
+        pieces = wick.bar_pieces(bars, st["mk"]) + wick.bar_pieces(m1, st["mk1"])
+        pieces += self.tape.pieces(key, st["seq"]) + [(t_now, p_now, p_now)]
+        found = wick.hit(lv, st["p"], st["t"], pieces)
+        if found and r.frequency == "once_per_bar" and st.get("fired_bar") == t_now:
+            found = None
+        self._state[r.id] = {**base, "fired_bar": t_now if found else st.get("fired_bar")}
+        if not found:
+            return False
+        leaf, extreme = found
+        is_wick = not wick.close_on_side(leaf, p_now, t_now)
+        await self._fire(r, extreme if is_wick else p_now, now, wick_now=p_now if is_wick else None)
+        if r.frequency == "once":
+            self.set_active(r.id, False)
+        return True
+
+    async def _fire(self, r: AlertRule, price: float, now: int, wick_now: Optional[float] = None) -> None:
+        text = f"{r.text()} @ {price:g}" + (f" (wick, now {wick_now:g})" if wick_now is not None else "")
         delivered: list[str] = []
         if "app" in r.delivery:
-            self.emit({"type": "alert", "alert_id": r.id, "symbol": r.symbol, "message": text, "price": price, "time": now})
+            self.emit({"type": "alert", "alert_id": r.id, "symbol": r.symbol, "message": text, "price": price, "time": now,
+                       "wick": wick_now is not None})
             delivered.append("app")
         if "telegram" in r.delivery and r.telegram_chat_id:
             token = get_secret(TELEGRAM_REF)

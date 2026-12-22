@@ -147,6 +147,15 @@ class BrokerAdapter(ABC):
     @abstractmethod
     def cancel_order(self, ticket: int) -> OrderResult: ...
 
+    def supports_pending_move(self) -> bool:
+        """True when move_pending can change a pending order's entry (activation) price in place."""
+        return False
+
+    def move_pending(self, ticket: int, price: float, sl: Optional[float], tp: Optional[float]) -> OrderResult:
+        """Change a pending order's entry price, and set its SL / TP to the given values (pass the current ones to
+        keep them). The order keeps its ticket. Only called after the engine re-ran the full risk check."""
+        raise BrokerError("this broker can't change a pending order's price")
+
     @abstractmethod
     def bars(self, symbol: str, timeframe: str, from_ms: Optional[int], to_ms: Optional[int], limit: int) -> list[Bar]: ...
 

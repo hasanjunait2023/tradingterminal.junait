@@ -1,0 +1,22 @@
+/* ----- journal: execution quality (round trip, slippage, rejects) ----- */
+.xq h4 { margin:0 0 6px; font-size:12px; color:var(--muted); font-weight:500; }
+.xq .xq-h { margin-top:4px; }
+.xq-label { font-size:12px; color:var(--warn); border:1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius:var(--r-sm); padding:2px 8px; }
+.xq-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; align-items:start; }
+.journal .xq-table td, .journal .xq-table th { padding:4px 8px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.journal .xq-table td.good { color:var(--good); } .journal .xq-table td.bad { color:var(--bad); } .journal .xq-table td.warn { color:var(--warn); }
+.journal .xq-table td.xq-reason { max-width:220px; }
+.journal .xq-table th { text-align:right; } .journal .xq-table th.l { text-align:left; }
+.journal .metric-grid b.warn { color:var(--warn); } .journal .metric-grid b.good { color:var(--good); } .journal .metric-grid b.bad { color:var(--bad); }
+
+/* slippage by hour: diverging bars around a zero line, up = better, down = worse */
+.xq-chart { border:1px solid var(--line); border-radius:var(--r); padding:8px 10px 4px; }
+.xq-hours { display:grid; grid-template-columns:repeat(24, minmax(0, 1fr)); gap:3px; height:96px; }
+.xq-hours > div { display:grid; grid-template-rows:1fr 1fr 12px; min-width:0; }
+.xq-up, .xq-down { display:flex; justify-content:center; }
+.xq-up { align-items:flex-end; border-bottom:1px solid var(--line-strong); }
+.xq-down { align-items:flex-start; }
+.xq-hours span { width:70%; max-width:14px; min-height:2px; border-radius:2px; }
+.xq-up span { border-radius:2px 2px 0 0; } .xq-down span { border-radius:0 0 2px 2px; }
+.xq-hours span.good { background:var(--good); } .xq-hours span.bad { background:var(--bad); }
+.xq-hours small { font-size:10px; color:var(--muted); text-align:center; line-height:12px; font-variant-numeric:tabular-nums; }
