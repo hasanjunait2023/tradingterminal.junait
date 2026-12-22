@@ -358,6 +358,9 @@ class OrderRequest(BaseModel):
     source: OrderSource = OrderSource.MANUAL
     proposal_id: Optional[str] = None
     t_ui_ms: Optional[int] = None
+    # journal intent captured at entry (setup/playbook + one-line plan); never affects risk or routing
+    journal_setup: str = Field("", max_length=60)
+    journal_note: str = Field("", max_length=500)
 
     @field_validator("symbol")
     @classmethod

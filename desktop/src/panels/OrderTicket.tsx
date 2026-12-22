@@ -43,6 +43,12 @@ export function OrderTicket() {
   const anchorSeq = useRef(0); // never reused, so an old conversion can't match a new anchor
   const [inst, setInst] = useState<Inst | null>(null);
   const [busy, setBusy] = useState(false);
+  // journal intent at entry (optional, one tap): setup/playbook + one-line plan, remembered per symbol
+  const [setup, setSetup] = useState('');
+  const [planNote, setPlanNote] = useState('');
+  const [playbooks, setPlaybooks] = useState<string[]>([]);
+  useEffect(() => { api<any[]>('/journal/playbooks').then((b) => setPlaybooks((Array.isArray(b) ? b : []).map((x) => x.name).filter(Boolean))).catch(() => {}); }, []);
+  useEffect(() => { setSetup(localStorage.getItem(`tt.ticket.setup.${symbol}`) || ''); setPlanNote(''); }, [symbol]);
   const seq = useRef(0);
   const sending = useRef(false);
   const [forKey, setForKey] = useState('');
@@ -156,7 +162,9 @@ export function OrderTicket() {
       setBusy(true);
       // size by risk at the live price, but never above the lot the trader saw (it can only size down)
       const body = sizeBy === 'risk' ? { ...req, max_volume: decision.volume } : req;
-      const r = await api('/orders', { json: { ...body, client_order_id: newOrderId(), t_ui_ms: Date.now() } });
+      if (setup.trim()) localStorage.setItem(`tt.ticket.setup.${symbol}`, setup.trim());
+      const r = await api('/orders', { json: { ...body, client_order_id: newOrderId(), t_ui_ms: Date.now(),
+        journal_setup: setup.trim(), journal_note: planNote.trim() } });
       if (r.ok) {
         const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} ${r.status} at ${r.result.fill_price ?? req.price}`;
         toast(msg, 'good'); notify('fill', msg, 'good');
@@ -222,6 +230,13 @@ export function OrderTicket() {
           <Field label="Take profit" value={tp} onChange={setTp} unit={tpUnit} units={[...units, 'r']} onUnit={setTpUnit}
             hint={tpUnit !== 'price' && levelsFresh && levels.tp ? levels.tp.toFixed(digits) : undefined}
             onStep={(d) => step(setTp, tp, tpUnit, d, entryRef)} />
+          <label className="field"><span>Setup / playbook <small className="muted">(journal, optional)</small></span>
+            <span className="field-in"><input value={setup} onChange={(e) => setSetup(e.target.value)} list="tt-playbooks" placeholder="e.g. London breakout" maxLength={60} /></span>
+            <datalist id="tt-playbooks">{playbooks.map((n) => <option key={n} value={n} />)}</datalist>
+          </label>
+          <label className="field"><span>Plan note <small className="muted">(journal, optional)</small></span>
+            <span className="field-in"><input value={planNote} onChange={(e) => setPlanNote(e.target.value)} placeholder="one line: why this trade, where you are wrong" maxLength={500} /></span>
+          </label>
           <div className="preview">
             {levelsFresh && levels.err && <div className="bad">✕ {levels.err}</div>}
             {decision ? (

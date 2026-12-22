@@ -113,7 +113,7 @@ export function setTheme(theme: 'dark' | 'light') {
 document.documentElement.dataset.theme = state.theme;
 /** Sound preferences (Exness-style): beeps for alerts and for trades closed by SL/TP/stop-out. */
 export const sounds = {
-  get alerts() { return localStorage.getItem('tt.sound.alerts') !== '0'; },
+  get alerts() { return localStorage.getItem('tt.sound.alerts') === '1'; }, // off by default
   get closes() { return localStorage.getItem('tt.sound.closes') !== '0'; },
   set(k: 'alerts' | 'closes', on: boolean) { localStorage.setItem(`tt.sound.${k}`, on ? '1' : '0'); },
 };

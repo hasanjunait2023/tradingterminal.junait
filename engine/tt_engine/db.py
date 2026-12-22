@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS orders (
     filled_volume REAL,  -- volume the broker actually filled (NULL on rows from before this column)
     partial INTEGER NOT NULL DEFAULT 0,  -- 1 when filled_volume < volume (a partial fill)
     t_ui INTEGER, t_engine INTEGER, t_broker_ack INTEGER,
+    journal_setup TEXT, journal_note TEXT,
     created_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS orders_account_pos ON orders(account_id, position_ticket);
@@ -127,6 +128,8 @@ MIGRATIONS = (
     "ALTER TABLE journal_entries ADD COLUMN checklist TEXT",  # playbook rules ticked for the trade (JSON)
     "ALTER TABLE orders ADD COLUMN filled_volume REAL",  # SEC-04: actual filled volume (NULL = unknown, old rows)
     "ALTER TABLE orders ADD COLUMN partial INTEGER NOT NULL DEFAULT 0",  # SEC-04: partial-fill flag
+    "ALTER TABLE orders ADD COLUMN journal_setup TEXT",  # setup captured in the ticket at entry
+    "ALTER TABLE orders ADD COLUMN journal_note TEXT",  # one-line plan captured at entry
 )
 
 
