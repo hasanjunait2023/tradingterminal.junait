@@ -487,3 +487,11 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .tt-shot-select { position:absolute; inset:0; z-index:45; cursor:crosshair; background:rgba(0,0,0,.25); touch-action:none; }
 .tt-shot-rect { position:absolute; border:1.5px solid #4da3ff; background:rgba(77,163,255,.12); pointer-events:none; }
 .tt-shot-hint { position:absolute; top:10px; left:50%; transform:translateX(-50%); background:#111; border:1px solid var(--line); border-radius:8px; padding:6px 12px; font-size:12px; pointer-events:none; }
+.fav-tools { position:absolute; top:6px; left:52px; z-index:6; display:flex; gap:4px; align-items:center; background:rgba(20,22,28,.88); border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:3px 6px; max-width:70%; overflow-x:auto; }
+.fav-star { color:#f7b731; font-size:12px; }
+.fav-tool { display:inline-flex; align-items:center; }
+.fav-tool button { background:none; border:none; color:inherit; font-size:11px; cursor:pointer; padding:2px 4px; white-space:nowrap; }
+.fav-tool button:hover { color:#f7b731; }
+.fav-x { opacity:.55; }
+.vela-credit { position:absolute; right:8px; bottom:4px; z-index:5; font-size:10px; opacity:.55; color:inherit; text-decoration:none; }
+.vela-credit:hover { opacity:.9; }
