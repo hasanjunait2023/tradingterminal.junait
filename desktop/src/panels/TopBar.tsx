@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { api, contract, onEvent } from '../lib/api';
-import { Settings } from './Settings';
+// Settings (37 KB source + AI provider forms) renders only when opened:
+// code-split so it never costs first paint. Local chunk in Electron.
+const Settings = lazy(() => import('./Settings').then((m) => ({ default: m.Settings })));
 import { AppMenu, Bell } from './AppChrome';
 import { feedbackToast, setState, useApp, type AccountView } from '../lib/store';
 import { WarningsCentre } from './WarningsCentre';
@@ -135,7 +137,7 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
       <button onClick={() => setSettings('accounts')} title="Accounts and AI keys" aria-label="Settings"><Icon name="settings" /></button>
       <AppMenu onShortcuts={onShortcuts} />
       <button className={`kill ${a?.kill_switch ? 'on' : ''}`} onClick={kill}>{a?.kill_switch ? 'Kill ON' : 'Kill'}</button>
-      {settings && <Settings key={settings} initialSection={settings} onClose={() => setSettings(null)} />}
+      {settings && <Suspense fallback={null}><Settings key={settings} initialSection={settings} onClose={() => setSettings(null)} /></Suspense>}
     </header>
   );
 }
