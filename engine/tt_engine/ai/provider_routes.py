@@ -16,7 +16,7 @@ from typing import Any, Optional
 from fastapi import Header, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import secrets
+from .. import audit_events, secrets
 from ..config import AIProviderConfig, save_settings
 from . import audit
 from . import model_routes as mr
@@ -261,10 +261,13 @@ def register(app: Any, engine: Any, deps: list[Any], settings_file: Any = None) 
         value = body.value.strip()
         if len(value) < 8 or any(ch.isspace() for ch in value):
             raise HTTPException(400, "that does not look like an API key (it has spaces or line breaks, or is too short)")
+        existed = secrets.has_secret(c.key_ref)
         try:
             secrets.set_secret(c.key_ref, value)
         except Exception as e:  # noqa: BLE001 - no credential store backend
             raise HTTPException(500, f"the key could not be saved in the credential store ({type(e).__name__})") from e
+        audit_events.record(engine.store, audit_events.actor_of(x_tt_remote), "secret_write", "", None,
+                            {"ref": c.key_ref, "overwritten": existed, "via": "ai_provider_key"})
         return {"ok": True, "has_key": True}
 
     @app.delete("/ai/providers/{pid}/key", dependencies=A)
@@ -273,6 +276,8 @@ def register(app: Any, engine: Any, deps: list[Any], settings_file: Any = None) 
         c = find(pid)
         if c.key_ref:
             secrets.delete_secret(c.key_ref)
+            audit_events.record(engine.store, audit_events.actor_of(x_tt_remote), "secret_delete", "", None,
+                                {"ref": c.key_ref, "via": "ai_provider_key"})
         return {"ok": True, "has_key": False}
 
     @app.post("/ai/providers/{pid}/test", dependencies=A)

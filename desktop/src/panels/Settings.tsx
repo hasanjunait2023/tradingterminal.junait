@@ -6,6 +6,13 @@ import { NewsLockRules } from './NewsLockRules';
 import { newsLockProblem } from './newsLock';
 import { riskFormToLoad } from './riskForm';
 
+// Replacing a saved secret needs the ref typed back (the engine refuses a blind overwrite, SEC-06).
+function confirmReplace(ref: string, exists: boolean): string | null {
+  if (!exists) return ref;
+  const typed = window.prompt(`A secret is already saved for ${ref}. Type ${ref} to replace it:`);
+  return typed === ref ? ref : null;
+}
+
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
 // the engine (/secrets is write-only); they are never stored in settings.json or shown again.
 export function Settings({ onClose }: { onClose: () => void }) {
@@ -28,25 +35,42 @@ export function Settings({ onClose }: { onClose: () => void }) {
       if (form.api_environment === 'live' && !(form.kind === 'live' && form.allow_live_trading)) { toast('Live needs Type live and "Allow live trading" ticked. Use a demo/trial account first', 'bad'); return; }
     } else if (!id || !form.login || !form.server || !form.terminal_path) { toast('Name, login, server and terminal path are required', 'bad'); return; }
     const ref = isApi ? `exness_api:${id}` : `mt5:${id}`;
+    const prev = s?.accounts.find((a: any) => a.id === id);
+    const secretValue = isApi && form.api_key && form.private_key
+      ? JSON.stringify({ api_key: form.api_key.trim(), private_key: form.private_key.trim() })
+      : (!isApi && form.password ? form.password : '');
+    const secretConfirm = secretValue ? confirmReplace(ref, !!prev?.has_password) : '';
+    if (secretValue && !secretConfirm) { toast('Secret not replaced: confirmation did not match', 'bad'); return; }
+    // dangerous flips need the typed word(s) the engine checks (SEC-06)
+    const allowLive = isApi && form.api_environment === 'live' && form.kind === 'live' && form.allow_live_trading;
+    const need: string[] = [];
+    if ((form.kind === 'live' || form.kind === 'prop') && prev?.kind !== form.kind) need.push(form.kind.toUpperCase());
+    if (allowLive && !prev?.allow_live_trading) need.push('LIVE');
+    if (isApi && form.api_environment === 'live' && prev?.api_environment !== 'live') need.push('LIVE');
+    let confirm = '';
+    if (need.length) {
+      const words = [...new Set(need)].join(' ');
+      confirm = window.prompt(`This ${prev ? 'changes' : 'creates'} a ${form.kind} account${allowLive ? ' with live trading allowed' : ''}. Type ${words} to confirm:`) || '';
+      if (confirm.trim().toUpperCase() !== words) { toast('Account not saved: confirmation did not match', 'bad'); return; }
+    }
     try {
-      // secrets go only to the OS credential store (write-only route); they are cleared from the form after saving
-      if (isApi && form.api_key && form.private_key) {
-        await api('/secrets', { json: { ref, value: JSON.stringify({ api_key: form.api_key.trim(), private_key: form.private_key.trim() }) } });
-      } else if (!isApi && form.password) await api('/secrets', { json: { ref, value: form.password } });
       const symbol_map: Record<string, string> = {};
       for (const pair of form.symbol_map.split(',').map((x) => x.trim()).filter(Boolean)) {
         const [canon, broker] = pair.split('=').map((x) => x.trim());
         if (canon && broker) symbol_map[canon.toUpperCase()] = broker;
       }
       const common = { id, name: form.name || id, kind: form.kind, platform: form.platform, broker: form.broker, login: Number(form.login),
-        color: form.color, credential_ref: ref, symbol_map,
+        color: form.color, credential_ref: ref, symbol_map, confirm,
         // keep the saved risk and prop-firm rules of an existing account (this form doesn't edit them)
-        ...(() => { const prev = s?.accounts.find((a: any) => a.id === id); return prev ? { risk: prev.risk, prop: prev.prop } : {}; })() };
+        ...(prev ? { risk: prev.risk, prop: prev.prop } : {}) };
+      // account first, then its secret: /secrets only writes refs of configured accounts (SEC-06)
       await api('/settings/accounts', { method: 'PUT', json: isApi ? {
         ...common, broker: 'Exness', api_host: form.api_host.trim().replace(/\/$/, ''), api_environment: form.api_environment,
-        allow_live_trading: form.api_environment === 'live' && form.kind === 'live' && form.allow_live_trading,
+        allow_live_trading: allowLive,
         allowed_symbols: form.allowed_symbols.split(',').map((x) => x.trim()).filter(Boolean),
       } : { ...common, server: form.server, terminal_path: form.terminal_path } });
+      // secrets go only to the OS credential store (write-only route); they are cleared from the form after saving
+      if (secretValue) await api('/secrets', { json: { ref, value: secretValue, confirm: secretConfirm } });
       setForm({ ...form, password: '', api_key: '', private_key: '' });
       toast('Account saved. Restart the app to connect it.', 'good');
       load();
@@ -56,7 +80,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
   async function saveKey() {
     const p = s?.ai.providers.find((x: any) => x.id === keyFor);
     if (!p?.key_ref || !keyVal) return;
-    try { await api('/secrets', { json: { ref: p.key_ref, value: keyVal } }); setKeyVal(''); toast(`Key saved for ${p.label}`, 'good'); load(); }
+    const confirm = confirmReplace(p.key_ref, !!p.has_key);
+    if (!confirm) { toast('Key not replaced: confirmation did not match', 'bad'); return; }
+    try { await api('/secrets', { json: { ref: p.key_ref, value: keyVal, confirm } }); setKeyVal(''); toast(`Key saved for ${p.label}`, 'good'); load(); }
     catch (e: any) { toast(e.message, 'bad'); }
   }
 
@@ -260,7 +286,11 @@ function RithmicSettings() {
     try {
       const { has_password, ...body } = cfg;
       await api('/settings/rithmic', { method: 'PUT', json: body });
-      if (pw) { await api('/secrets', { json: { ref: cfg.password_ref, value: pw } }); setPw(''); setCfg({ ...cfg, has_password: true }); }
+      if (pw) {
+        const confirm = confirmReplace(cfg.password_ref, !!cfg.has_password);
+        if (!confirm) { toast('Password not replaced: confirmation did not match', 'bad'); return; }
+        await api('/secrets', { json: { ref: cfg.password_ref, value: pw, confirm } }); setPw(''); setCfg({ ...cfg, has_password: true });
+      }
       toast('Rithmic settings saved. Reopen the order-flow stream to use them.', 'good');
     } catch (e: any) { toast(e.message, 'bad'); }
   };
@@ -286,7 +316,9 @@ function TelegramKey() {
   const [has, setHas] = useState(false);
   useEffect(() => { api<{ exists: boolean }>('/secrets/telegram:bot').then((r) => setHas(r.exists)).catch(() => {}); }, []);
   const save = async () => {
-    try { await api('/secrets', { json: { ref: 'telegram:bot', value: val } }); setVal(''); setHas(true); toast('Telegram bot token saved', 'good'); }
+    const confirm = confirmReplace('telegram:bot', has);
+    if (!confirm) { toast('Token not replaced: confirmation did not match', 'bad'); return; }
+    try { await api('/secrets', { json: { ref: 'telegram:bot', value: val, confirm } }); setVal(''); setHas(true); toast('Telegram bot token saved', 'good'); }
     catch (e: any) { toast(e.message, 'bad'); }
   };
   return (

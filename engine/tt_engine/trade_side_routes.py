@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from fastapi import FastAPI, Header, HTTPException
 
-from . import exposure
+from . import audit_events, exposure
 from .config import save_settings
 from .copier import Copier, CopierConfig
 from .models import PropRules
@@ -67,16 +67,28 @@ def register(app: FastAPI, engine: Any, deps: list[Any], settings_file: Any = No
             raise HTTPException(404, str(e))
 
     @app.put("/settings/accounts/{account_id}/prop", dependencies=deps)
-    async def put_prop(account_id: str, prop: Optional[PropRules] = None, x_tt_remote: str = Header(default="")):
-        """Save one account's prop-firm rules (a preset, or typed), live. An empty body removes them."""
+    async def put_prop(account_id: str, prop: Optional[PropRules] = None, confirm: str = "",
+                       x_tt_remote: str = Header(default="")):
+        """Save one account's prop-firm rules (a preset, or typed), live. An empty body removes them.
+        Turning the live equity guard off (or removing the rules, which removes the guard) needs
+        ?confirm=GUARD-OFF, typed in the app (SEC-06)."""
         _pc_only(x_tt_remote)
         rt = rt_or_404(account_id)
+        old_guard = bool(rt.cfg.prop and rt.cfg.prop.live_guard)
+        new_guard = bool(prop and prop.live_guard)
+        if old_guard and not new_guard and not audit_events.confirm_ok(confirm, ["GUARD-OFF"]):
+            audit_events.record(engine.store, audit_events.actor_of(x_tt_remote),
+                                "settings_prop_denied", account_id, None, {"reason": "guard off without confirm"})
+            raise HTTPException(400, "turning the live equity guard off needs a typed confirmation: "
+                                     "type GUARD-OFF to confirm")
         rt.cfg = rt.cfg.model_copy(update={"prop": prop})
         engine.settings.accounts = [a.model_copy(update={"prop": prop}) if a.id == account_id else a
                                     for a in engine.settings.accounts]
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
         engine._emit_account(rt)
+        audit_events.record(engine.store, audit_events.actor_of(x_tt_remote), "settings_prop", account_id, None,
+                            {"removed": prop is None, "live_guard": new_guard, "firm": prop.firm if prop else ""})
         return {"ok": True, "prop": prop.model_dump() if prop else None}
 
     @app.get("/prop/{account_id}/tracker", dependencies=deps)

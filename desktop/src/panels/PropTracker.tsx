@@ -120,12 +120,28 @@ function RulesForm({ acc, prop }: { acc: string; prop: any }) {
     for (const k of ['firm', 'phase', 'preset_id', 'preset_checked_on']) if (body[k] == null) body[k] = '';
     for (const k of ['news_lock_minutes', 'reset_hour']) if (body[k] == null) body[k] = 0;
     if (body.buffer_fraction == null) delete body.buffer_fraction;
-    try { await api(`/settings/accounts/${encodeURIComponent(acc)}/prop`, { method: 'PUT', json: body }); toast('Prop rules saved and active now', 'good'); }
+    // turning the live equity guard off needs the typed word the engine checks (SEC-06)
+    const guardWasOn = !prop || prop.live_guard !== false;
+    let qs = '';
+    if (guardWasOn && body.live_guard === false) {
+      if (window.prompt('This turns the live equity guard OFF. Type GUARD-OFF to confirm:') !== 'GUARD-OFF') {
+        toast('Prop rules not saved: confirmation did not match', 'bad'); return;
+      }
+      qs = '?confirm=GUARD-OFF';
+    }
+    try { await api(`/settings/accounts/${encodeURIComponent(acc)}/prop${qs}`, { method: 'PUT', json: body }); toast('Prop rules saved and active now', 'good'); }
     catch (e: any) { toast(e.message, 'bad'); }
   };
   const remove = async () => {
     if (!confirm('Remove the prop rules of this account? The firm limits will no longer be checked.')) return;
-    try { await api(`/settings/accounts/${encodeURIComponent(acc)}/prop`, { method: 'PUT', json: null }); setR({}); toast('Prop rules removed', 'info'); }
+    let qs = '';
+    if (!prop || prop.live_guard !== false) {
+      if (window.prompt('Removing the rules also removes the live equity guard. Type GUARD-OFF to confirm:') !== 'GUARD-OFF') {
+        toast('Prop rules not removed: confirmation did not match', 'bad'); return;
+      }
+      qs = '?confirm=GUARD-OFF';
+    }
+    try { await api(`/settings/accounts/${encodeURIComponent(acc)}/prop${qs}`, { method: 'PUT', json: null }); setR({}); toast('Prop rules removed', 'info'); }
     catch (e: any) { toast(e.message, 'bad'); }
   };
   const set = (k: string, v: any) => setR({ ...r, [k]: v });

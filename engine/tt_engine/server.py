@@ -25,7 +25,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import conditions as cnd, crypto, journal, planner, secrets
+from . import audit_events, conditions as cnd, crypto, journal, planner, secrets
 from .alerts import AlertRule, NotifySettings
 from .backtest import StrategySpec
 from . import montecarlo, optimize as opt_mod, statement
@@ -122,6 +122,15 @@ class GroupBody(BaseModel):
 class SecretBody(BaseModel):
     ref: str
     value: str
+    # replacing a secret that already exists needs confirm == ref, typed by the trader in
+    # Settings (SEC-06): a blind call cannot silently overwrite another account's password
+    confirm: str = ""
+
+
+class AccountPutBody(AccountConfig):
+    # typed confirmation for dangerous flips (LIVE / PROP / GUARD-OFF, audit_events.py);
+    # never saved into settings.json - put_account strips it back to a plain AccountConfig
+    confirm: str = ""
 
 
 class BacktestBody(BaseModel):
@@ -282,6 +291,10 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     A = [Depends(auth)]
 
+    def audit(x_tt_remote: str, action: str, account_id: str = "", ticket: Optional[int] = None,
+              detail: Optional[dict[str, Any]] = None) -> None:
+        audit_events.record(engine.store, audit_events.actor_of(x_tt_remote), action, account_id, ticket, detail)
+
     async def ui_call(method: str, params: dict[str, Any], timeout: float) -> Any:
         rid = uuid.uuid4().hex
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -327,30 +340,49 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
             raise HTTPException(400, str(e))
 
     @app.post("/positions/{account_id}/{ticket}/modify", dependencies=A)
-    async def modify(account_id: str, ticket: int, body: ModifyBody):
+    async def modify(account_id: str, ticket: int, body: ModifyBody, x_tt_remote: str = Header(default="")):
         # a field left out of the body keeps its current value; an explicit null removes it
         sl = body.sl if "sl" in body.model_fields_set else "keep"
         tp = body.tp if "tp" in body.model_fields_set else "keep"
-        return await engine.modify(account_id, ticket, sl, tp)
+        res = await engine.modify(account_id, ticket, sl, tp)
+        audit(x_tt_remote, "position_modify", account_id, ticket,
+              {"sl": sl, "tp": tp, "ok": res.get("ok"), "retcode": res.get("retcode"), "message": res.get("message", "")})
+        return res
 
     @app.post("/positions/{account_id}/{ticket}/close", dependencies=A)
-    async def close(account_id: str, ticket: int, body: CloseBody = Body(default=CloseBody())):
-        return await engine.close(account_id, ticket, body.volume)
+    async def close(account_id: str, ticket: int, body: CloseBody = Body(default=CloseBody()),
+                    x_tt_remote: str = Header(default="")):
+        res = await engine.close(account_id, ticket, body.volume)
+        audit(x_tt_remote, "position_close", account_id, ticket,
+              {"volume": body.volume, "ok": res.get("ok"), "retcode": res.get("retcode"),
+               "message": res.get("message", "")})
+        return res
 
     @app.post("/orders/{account_id}/{ticket}/cancel", dependencies=A)
-    async def cancel(account_id: str, ticket: int):
-        return await engine.cancel(account_id, ticket)
+    async def cancel(account_id: str, ticket: int, x_tt_remote: str = Header(default="")):
+        res = await engine.cancel(account_id, ticket)
+        audit(x_tt_remote, "order_cancel", account_id, ticket,
+              {"ok": res.get("ok"), "retcode": res.get("retcode"), "message": res.get("message", "")})
+        return res
 
     @app.post("/accounts/{account_id}/close_all", dependencies=A)
-    async def close_all(account_id: str, body: CloseAllBody = Body(default=CloseAllBody())):
+    async def close_all(account_id: str, body: CloseAllBody = Body(default=CloseAllBody()),
+                        x_tt_remote: str = Header(default="")):
         try:
-            return await engine.close_all(account_id, which=body.which, symbol=body.symbol)
+            res = await engine.close_all(account_id, which=body.which, symbol=body.symbol)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        audit(x_tt_remote, "close_all", account_id, None,
+              {"which": body.which, "symbol": body.symbol, "results": len(res),
+               "ok": sum(1 for r in res if r.get("ok"))})
+        return res
 
     @app.post("/accounts/{account_id}/kill", dependencies=A)
-    async def kill(account_id: str, body: KillBody):
-        return await engine.set_kill_switch(account_id, body.on, body.close_positions)
+    async def kill(account_id: str, body: KillBody, x_tt_remote: str = Header(default="")):
+        res = await engine.set_kill_switch(account_id, body.on, body.close_positions)
+        audit(x_tt_remote, "kill_switch", account_id, None,
+              {"on": body.on, "close_positions": body.close_positions})
+        return res
 
     @app.get("/symbols/{account_id}", dependencies=A)
     async def symbols(account_id: str):
@@ -501,21 +533,37 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         return s
 
     @app.put("/settings/accounts", dependencies=A)
-    async def put_account(acc: AccountConfig):
+    async def put_account(body: AccountPutBody, x_tt_remote: str = Header(default="")):
+        acc = AccountConfig.model_validate(body.model_dump(exclude={"confirm"}))
         want_ref = f"exness_api:{acc.id}" if acc.platform == "exness_api" else f"mt5:{acc.id}"
         if acc.credential_ref and acc.credential_ref != want_ref:
             raise HTTPException(400, f"credential_ref must be {want_ref}")
         ceiling: RiskProfile = engine.settings.risk_ceiling
         if not acc.risk.is_not_looser_than(ceiling):
             raise HTTPException(400, "risk settings above the ceiling in settings.json can only be changed in that file")
+        old = next((a for a in engine.settings.accounts if a.id == acc.id), None)
+        # SEC-06: kind -> live/prop, live_guard off, allow_live_trading / live environment on
+        # need the typed confirm word(s); without them nothing is saved
+        need = audit_events.dangerous_account_changes(old, acc)
+        if need and not audit_events.confirm_ok(body.confirm, need):
+            audit(x_tt_remote, "settings_account_denied", acc.id, None,
+                  {"need": need, "kind": acc.kind, "reason": "confirm missing"})
+            raise HTTPException(400, f"this change needs a typed confirmation: type {' '.join(need)} to confirm")
+        changed = sorted(k for k in acc.model_dump()
+                         if old is None or acc.model_dump()[k] != old.model_dump()[k])
         accs = [a for a in engine.settings.accounts if a.id != acc.id] + [acc]
         engine.settings.accounts = accs
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
+        audit(x_tt_remote, "settings_account", acc.id, None,
+              {"new": old is None, "changed": changed, "kind": acc.kind, "platform": acc.platform,
+               "live_guard": bool(acc.prop and acc.prop.live_guard),
+               "allow_live_trading": acc.allow_live_trading, "api_environment": acc.api_environment,
+               "confirmed": need})
         return {"ok": True, "note": "restart the engine to connect a new or changed account"}
 
     @app.put("/settings/accounts/{account_id}/risk", dependencies=A)
-    async def put_account_risk(account_id: str, prof: RiskProfile):
+    async def put_account_risk(account_id: str, prof: RiskProfile, x_tt_remote: str = Header(default="")):
         """Change one account's risk rules live (no restart). Only tighter than the ceiling."""
         if not prof.is_not_looser_than(engine.settings.risk_ceiling):
             raise HTTPException(400, "risk settings above the ceiling in settings.json can only be changed in that file")
@@ -530,10 +578,11 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
         engine._emit_account(rt)
+        audit(x_tt_remote, "settings_account_risk", account_id, None, {"risk": prof.model_dump()})
         return {"ok": True, "risk": prof.model_dump()}
 
     @app.put("/settings/rithmic", dependencies=A)
-    async def put_rithmic(cfg: RithmicConfig):
+    async def put_rithmic(cfg: RithmicConfig, x_tt_remote: str = Header(default="")):
         # the password reference is fixed and the gateway must be Rithmic's, so this route can never
         # be used to send another stored secret somewhere else
         host = cfg.url.split(":")[0].lower()
@@ -543,6 +592,8 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         engine.settings.rithmic = cfg
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
+        audit(x_tt_remote, "settings_rithmic", "", None,
+              {"enabled": cfg.enabled, "url": cfg.url, "system_name": cfg.system_name})
         return {"ok": True}
 
     # ----- remote access (devices are managed here; the gateway itself lives in remote.py) ------------
@@ -555,14 +606,16 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         return {**cfg.model_dump(), "totp_set": secrets.has_secret(rmt.TOTP_REF), "devices": devices.list()}
 
     @app.put("/settings/remote", dependencies=A)
-    async def put_remote(cfg: RemoteConfig):
+    async def put_remote(cfg: RemoteConfig, x_tt_remote: str = Header(default="")):
         engine.settings.remote = cfg
         if settings_file is not None:
             save_settings(engine.settings, settings_file)
+        audit(x_tt_remote, "settings_remote", "", None,
+              {"enabled": cfg.enabled, "allow_trading": cfg.allow_trading, "session_days": cfg.session_days})
         return {"ok": True, "note": "restart the app to start or stop the gateway"}
 
     @app.post("/remote/setup", dependencies=A)
-    async def remote_setup(rotate: bool = False):
+    async def remote_setup(rotate: bool = False, x_tt_remote: str = Header(default="")):
         """Creates (or replaces) the authenticator secret and returns it once, for Junait to scan on the PC."""
         if secrets.has_secret(rmt.TOTP_REF) and not rotate:
             raise HTTPException(409, "already set up; rotate to replace it (signs every device out)")
@@ -571,30 +624,56 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         if rotate:
             for d in devices.list():
                 devices.revoke(d["id"])
+        audit(x_tt_remote, "secret_write", "", None, {"ref": rmt.TOTP_REF, "rotate": rotate, "via": "remote_setup"})
         return {"secret": sec, "otpauth": rmt.otpauth_uri(sec)}
 
     @app.post("/remote/devices/{did}/approve", dependencies=A)
-    async def remote_approve(did: str):
+    async def remote_approve(did: str, x_tt_remote: str = Header(default="")):
         if not devices.approve(did):
             raise HTTPException(404, "no pending device with that id, or its sign-in is older than 10 minutes")
         engine.emit({"type": "remote_device_approved", "id": did})
+        audit(x_tt_remote, "remote_device_approve", "", None, {"device": did})
         return {"ok": True}
 
     @app.post("/remote/devices/{did}/revoke", dependencies=A)
-    async def remote_revoke(did: str):
+    async def remote_revoke(did: str, x_tt_remote: str = Header(default="")):
         if not devices.revoke(did):
             raise HTTPException(404, "no such device")
         engine.emit({"type": "remote_device_removed", "id": did})
+        audit(x_tt_remote, "remote_device_revoke", "", None, {"device": did})
         return {"ok": True}
 
     @app.post("/secrets", dependencies=A)
-    async def put_secret(body: SecretBody):
+    async def put_secret(body: SecretBody, x_tt_remote: str = Header(default="")):
+        # SEC-06: only refs that belong to a configured account/provider (or the two fixed
+        # singletons) may be written here; remote:totp only via /remote/setup. Replacing an
+        # existing secret additionally needs confirm == ref, typed in Settings.
+        problem = audit_events.secret_ref_problem(body.ref, engine.settings)
+        if problem:
+            audit(x_tt_remote, "secret_write_denied", "", None, {"ref": body.ref[:128], "reason": problem})
+            raise HTTPException(403, problem)
+        exists = secrets.has_secret(body.ref)
+        if exists and body.confirm != body.ref:
+            audit(x_tt_remote, "secret_write_denied", "", None,
+                  {"ref": body.ref, "reason": "overwrite without confirm"})
+            raise HTTPException(400, f"a secret is already saved for {body.ref}: "
+                                     f"type {body.ref} to confirm replacing it")
         secrets.set_secret(body.ref, body.value)
+        audit(x_tt_remote, "secret_write", "", None, {"ref": body.ref, "overwritten": exists})
         return {"ok": True}
 
     @app.get("/secrets/{ref}", dependencies=A)
     async def has_secret(ref: str):
+        if audit_events.secret_ref_problem(ref, engine.settings):
+            raise HTTPException(403, "secret ref is not allowed here")
         return {"exists": secrets.has_secret(ref)}
+
+    @app.get("/audit/events", dependencies=A)
+    async def audit_list(limit: int = 100, x_tt_remote: str = Header(default="")):
+        if x_tt_remote == "1":
+            raise HTTPException(403, "the audit trail can only be read on the PC")
+        return {"events": audit_events.list_events(engine.store, limit),
+                "verify": audit_events.verify(engine.store)}
 
     # ----- alerts ------------------------------------------------------------------------------
     @app.get("/alerts", dependencies=A)
@@ -633,8 +712,10 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         return engine.notifier.settings().model_dump()
 
     @app.put("/settings/notify", dependencies=A)
-    async def put_notify(body: NotifySettings):
-        return engine.notifier.save_settings(body).model_dump()
+    async def put_notify(body: NotifySettings, x_tt_remote: str = Header(default="")):
+        out = engine.notifier.save_settings(body).model_dump()
+        audit(x_tt_remote, "settings_notify", "", None, {"changed": sorted(body.model_dump())})
+        return out
 
     @app.get("/manage", dependencies=A)
     async def manage_all():
