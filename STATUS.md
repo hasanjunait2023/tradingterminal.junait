@@ -2,6 +2,8 @@
 
 Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 381 of 404 present, 13 partial, 4 still to build, 6 not possible free).
 
+PC setup/verify handover (what was installed on Junait's PC, problems, fixes, open items): `docs/PC_HANDOVER_2026-12-22.md`; evidence in `docs/VERIFY_LOG.md`.
+
 ## 2026-12-22 afternoon: bug hunt and UI unslop
 
 Bug hunt (root cause first, a failing test before each fix; tests in `engine/tests/test_bughunt.py`, `desktop/test/apiErrors.test.ts`, `tests-ui/ui_ai_instructions_race.mjs`):

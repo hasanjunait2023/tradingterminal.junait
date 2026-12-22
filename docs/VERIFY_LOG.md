@@ -3,6 +3,62 @@
 Filled in on Junait's PC by the agent following `docs/PC_SETUP_AGENT.md`. Newest run at the top.
 Never put a password, key or token here.
 
+## Run: 2026-12-22 afternoon (merge origin/main into pc-fixes + automated re-verify + demo bench; via PC SSH terminal, PC only)
+- Commit: start `a89eb6a` on `pc-fixes`; merged `origin/main` `6aad1b7` (5 Dec-22 commits) -> merge `fbcc3b0`, no conflicts (auto-merged `docs/VERIFY_LOG.md`, `engine/tt_engine/doctor.py`, `engine/tt_engine/orderflow/sources.py`; the Binance routed-WS fix survived, verified `FUT_PUBLIC_WS`/`FUT_MARKET_WS` present). Fixes this run: `82bbbfb`, `e4a9628`, `33e51ee`, `d130602`. Not pushed to `main`; `pc-fixes` push at end of run (see handover doc).
+- Pre-merge: working-tree `docs/VERIFY_LOG.md` encoding-mojibake diff (4 lines) stashed as `stash@{0}: verify-log encoding mojibake 2026-12-22 pre-merge` (kept, not dropped). Untracked `.claude/STATE.md`, `.claude/file-cache.json`, `desktop/tsconfig.tsbuildinfo` left untouched.
+- Windows: Microsoft Windows 11 Home Single Language, build 26300
+- Python / Node / Git: Python 3.12.10 64-bit / Node v24.12.0 (npm 11.6.2) / git 2.53.0.windows.1
+- Disk C: free: 14.41 GB at 15:56 -> 10.67 GB after setup runs -> 10.06 GB after `npm run dist` (node_modules + win-unpacked + portable exe). C: pressure is a standing problem; see handover doc.
+- Boss yes in this session (2026-12-22 16:13 +06) for demo order tests and for pushing `pc-fixes` (never `main`). `scripts\update.ps1` NOT run (it would pull origin/main and undo the pc-fixes merge state).
+
+| ID | Result (PASS / FAIL / SKIPPED) | Numbers and evidence | Fix commit |
+| --- | --- | --- | --- |
+| V-INSTALL | PASS (after 3 fix rounds) | Final `scripts\setup.ps1` exit 0 "Setup finished" 16:39-16:46: engine pytest **605 passed, 5 skipped** (STATUS.md says 606; collected 610 on this PC), desktop `npm test` **117 pass**, build done (425 modules). Round 1 FAIL: 2 engine tests (Ctrl+C signal, update.sh ref) -> `82bbbfb`. Round 2 FAIL: `npm ci` 404 from PC-wide npmmirror registry config + desktop typecheck/build case collision `NewsLockRules.tsx` vs `newsLockRules.ts` -> `e4a9628`. Round 3 FAIL: update.sh ref test WSL cold-start timeout 30 s -> `33e51ee` (120 s). | `82bbbfb`, `e4a9628`, `33e51ee` |
+| V-DOCTOR | FAIL | `scripts\doctor.ps1 --json` exit 1; 25 checks: 17 OK, 7 WARN, **1 FAIL** `mt5-mcp-server`: MT5 internal MCP server ON (127.0.0.1:22346 listening; `assistant.ini` `[MCP.MetaEditor] Enable=1` + `[MCP.MetaTrader] Enable=1`, two terminals). WARN: `account:exness-demo-1` "no password stored" (SSH network-logon session cannot read Credential Manager, see V-KEYRING; password was stored and verified in the interactive session 2026-12-21), 4x AI key not stored, `mt5-ai-trading` manual check, `bitlocker` C: not encrypted. Fix is Boss's MT5 clicks (step 10b), never an agent click inside MT5. | |
+| V-KEYRING | FAIL (SSH session only) | `tt_engine.verify keyring` exit 1: `(1312, 'CredRead', 'A specified logon session does not exist...')` in the SSH network-logon session; backend WinVaultKeyring. Same as 2026-12-21. Store itself proven in interactive session 2026-12-21 (MT5 password write+read). Needs one interactive-desktop re-run to log PASS. | |
+| V-APP-DEV | PENDING BOSS | Automated smoke PASS: portable exe launched 17:19 via one-time scheduled task in the interactive session (task removed after); PC tunnel was offline ~17:22-17:38 during extraction, re-checked 17:40: 5 Trading Terminal processes in SessionId 1, engine.log active (slow exness-demo-1 refresh warnings 17:26-17:27, no crash). App left OPEN for Boss. Visual items 1-5 still PENDING BOSS. | |
+| V-APP-FEATURES | SKIPPED (PENDING BOSS) | Paper GUI clicks, step 6b items 1-9. Not done by agent. | |
+| V-APP-NIGHT | SKIPPED (PENDING BOSS) | Paper GUI clicks, step 6c items 1-5 (incl. offline AI evals). | |
+| V-APP-DEC22 | SKIPPED (PENDING BOSS) | Paper GUI clicks, step 6d items 0-7. Note: exposure-guard item places Paper orders; Boss click/yes. | |
+| V-PACKAGE | PASS (automated) / PENDING BOSS (visual) | `npm run dist` exit 0 17:02-17:11: one portable exe `desktop\release\Trading Terminal 0.1.0.exe` 118,115,497 bytes, mtime 2026-12-22 17:11:45; `release\win-unpacked` rebuilt too. Launch smoke PASS (see V-APP-DEV; app left open). Visual step 6 items 1+3 in exe PENDING BOSS. | |
+| V-BENCH | SKIPPED (PENDING BOSS) | Step 7b: needs Playwright install in scratch folder, Boss yes. | |
+| V-FEEDS | PASS | `tt_engine.verify feeds` exit 0; calendar_events 50, headlines 55. | |
+| V-OF-BINANCE | PASS | Futures 600 s exit 0: trades 9381, crossed_samples 0, status live. Spot 120 s exit 0: trades 1974, crossed_samples 0. | |
+| V-OF-RECORD | SKIPPED (PENDING BOSS) | Step 9b GUI record/replay/backfill clicks. | |
+| V-OF-VENUES | SKIPPED (PENDING BOSS) | Step 9b GUI multi-venue (Bybit/OKX live never run). | |
+| V-MT5-CONNECT | PASS | Read-only re-verify, no login by agent: `tt_engine.verify mt5 --account exness-demo-1 --symbol XAUUSD` exit 0; login 464351375, server Exness-MT5Trial17, currency USD, trade_mode demo, digits 3, tick_value 0.1, min_lot 0.01, bid/ask 3588.659/3588.799, tick_age_s 0.8, last_m1_lag_s -37.58, market_open true. Doctor "password stored" line cannot show in SSH session (V-KEYRING caveat). | |
+| V-MT5-AI | FAIL / PENDING BOSS | Doctor `mt5-mcp-server` FAIL (see V-DOCTOR). Boss must untick MCP internal server + AI Assistant Trading = no trading in every MT5 terminal (step 10b), restart MT5, then agent re-runs doctor + `--ack-mt5-ai`. Agent never connects to MT5 MCP. | |
+| V-EXNESS-API | SKIPPED (PENDING BOSS) | Step 10c: Boss creates/types demo key himself. Never tick Allow live trading. | |
+| V-DATASTORE | SKIPPED (PENDING BOSS) | Step 10d: Boss raises MT5 Max bars himself, then GUI backfill. | |
+| V-ORDERS | PASS (bench) / PENDING BOSS (app actions) | Boss yes 16:13. Bench run 1 17:14: stopped at order 5/20, close retcode 10004 requote, position left to close by hand (checked after: 0 positions, balance $995.99), exit 0 despite failure. Fix `d130602`: close retries requotes, completed/failures reported, exit 1 if incomplete; new `tests/test_bench.py` 3 passed. Bench run 2 17:18: **20/20 completed, failures 0**, lot 0.01, retcodes [10004, 10009], positions after 0, balance $995.99 -> $993.02 (spread cost). App-click actions (limit+cancel, SL/TP drag, partial, BE, close all, kill switch, journal R) PENDING BOSS. | `d130602` |
+| V-LATENCY | PASS | Bench run 2: send_ms p50 117.1 / p95 147.8 (< 300) / max 290.1; close_ms p50 119.6 / p95 528.4 / max 592.3 (includes requote retries); slippage mean 0.0 worst 0.0. | `d130602` |
+| V-DEMO-FEATURES | SKIPPED (PENDING BOSS) | Step 11 GUI demo clicks. | |
+| V-MANAGE | SKIPPED (PENDING BOSS) | Step 11 GUI demo clicks. | |
+| V-OCO | SKIPPED (PENDING BOSS) | Step 11 GUI demo clicks. | |
+| V-HOTKEYS | SKIPPED (PENDING BOSS) | Step 11 GUI demo clicks (hotkeys + click-to-place on demo only). | |
+| V-JOURNAL-SHOTS | SKIPPED (PENDING BOSS) | Step 11 GUI, needs app demo trades. | |
+| V-EXPOSURE | SKIPPED (PENDING BOSS) | Step 11; trades-per-day part needs broker-midnight timing. | |
+| V-MT5-EMPTY | SKIPPED (PENDING BOSS) | Needs app/engine running with demo flat; not run this session. | |
+| V-COPIER | SKIPPED (PENDING BOSS) | Needs separate yes + second demo account. | |
+| V-DAYSTART | SKIPPED | Next trading day after demo orders; compare meter vs MT5 History. | |
+| V-PROP-GUARD | SKIPPED (PENDING BOSS) | Look-only vs firm dashboard, Boss sets reset time. | |
+| V-WEEKEND | SKIPPED | Next weekend start. | |
+| V-PROP-PRESETS | SKIPPED (PENDING BOSS) | Look-only, Boss opens firm page. | |
+| V-IMPORT | SKIPPED (PENDING BOSS) | Boss exports MT5 History report and imports himself. | |
+| V-RESTART | SKIPPED (PENDING BOSS) | Step 13b GUI/demo items. | |
+| V-BACKUP | SKIPPED (PENDING BOSS) | Step 13b item 6 backup now/list not run this session; restore needs Boss yes. | |
+| V-NOTIFY | SKIPPED (PENDING BOSS) | Boss types Telegram token + chat id himself. | |
+| V-BRIEF | SKIPPED (PENDING BOSS) | Boss sets schedule/provider himself. | |
+| V-AI | SKIPPED (PENDING BOSS) | Boss pastes AI key himself (claude-cli provider found by doctor). | |
+| V-AI-OLLAMA | SKIPPED (PENDING BOSS) | Install needs Boss yes. | |
+| V-CLI | SKIPPED (PENDING BOSS) | Doctor: claude CLI found; AI panel test is Boss GUI. | |
+| V-TELEGRAM | SKIPPED (PENDING BOSS) | Boss types bot token himself. | |
+| V-RITHMIC | SKIPPED (PENDING BOSS) | Boss login + async_rithmic install yes. | |
+| V-REMOTE | SKIPPED (PENDING BOSS) | Tailscale install/login Boss. | |
+| V-CI | SKIPPED (PENDING PUSH) | Check GitHub Actions after pc-fixes push; branch protection is Boss's setting. | |
+| V-UPDATE | SKIPPED (do not run yet) | `scripts\update.ps1` would pull origin/main and undo the pc-fixes merge state; needs Boss yes + clean checkout + nothing open. `update.sh` ref refusal now tested on this PC (see V-INSTALL). | |
+
+
 ## Run: 2026-12-21 (phase 1: V-INSTALL, V-DOCTOR, V-KEYRING, V-FEEDS; phase 2: V-OF-BINANCE, V-PACKAGE, V-APP-DEV automated smoke; via PC SSH terminal, PC only)
 - Commit: `7712760` (branch `pc-fixes`; pre-existing uncommitted changes left untouched: `engine/tt_engine/doctor.py` UTF-8 stdout fix + `engine/tests/test_doctor.py` from 21:13, `desktop/tsconfig.tsbuildinfo`)
 - Windows: Microsoft Windows 11 Home Single Language, build 26300
