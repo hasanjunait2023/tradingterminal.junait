@@ -290,10 +290,23 @@ class MT5Broker(BrokerAdapter):
                 break
         assert res is not None
         t1 = int(time.time() * 1000)
+        ok = res.retcode in OK_CODES
+        filled: Optional[float] = None
+        partial = False
+        if ok and req.get("action") == m.TRADE_ACTION_DEAL:
+            # res.volume is what actually filled; less than requested (retcode 10010) is a partial
+            # fill, never a full one (SEC-04)
+            filled = float(res.volume) if res.volume else None
+            requested = float(req.get("volume") or 0.0)
+            partial = res.retcode == RET_DONE_PARTIAL or (
+                filled is not None and requested > 0 and filled < requested - 1e-9)
+        elif ok and req.get("action") == m.TRADE_ACTION_PENDING:
+            filled = 0.0  # placed, nothing filled yet
         return OrderResult(
-            ok=res.retcode in OK_CODES, unknown=res.retcode in UNKNOWN_CODES,
+            ok=ok, unknown=res.retcode in UNKNOWN_CODES,
             retcode=res.retcode, message=res.comment, order_ticket=res.order or None,
             deal_id=res.deal or None, fill_price=res.price or None, volume=res.volume or None,
+            filled_volume=filled, partial=partial,
             t_engine_ms=t0, t_broker_ack_ms=t1,
         )
 

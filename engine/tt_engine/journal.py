@@ -55,7 +55,7 @@ def rebuild_trade(store: Store, account_id: str, position_id: int) -> Optional[d
     open_ms = ins[0]["time_ms"]
     close_ms = outs[-1]["time_ms"] if closed and outs else None
     risk_row = store.one(
-        "SELECT SUM(risk_money) AS r FROM orders WHERE account_id=? AND position_ticket=? AND status IN ('filled','placed')",
+        "SELECT SUM(risk_money) AS r FROM orders WHERE account_id=? AND position_ticket=? AND status IN ('filled','partially_filled','placed')",
         (account_id, position_id),
     )
     initial_risk = risk_row["r"] if risk_row and risk_row["r"] else None

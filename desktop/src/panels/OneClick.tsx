@@ -87,8 +87,11 @@ export async function oneClickOrder(acc: string, symbol: string, side: 'buy' | '
   const [sl, tp] = await Promise.all([level('sl', cfg.slPips), level('tp', cfg.tpPips)]);
   const r = await api('/orders', { json: { client_order_id: newOrderId('1c'), account_id: acc, symbol, side, type: 'market', volume: cfg.lots, sl, tp, t_ui_ms: Date.now(), comment: 'one-click' } });
   if (r.ok) {
-    const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} filled at ${r.result.fill_price ?? entry}`;
-    toast(msg, 'good'); notify('fill', msg, 'good');
+    const filledVol = r.filled_volume ?? r.result.filled_volume ?? r.decision.volume;
+    const msg = r.partial
+      ? `${side.toUpperCase()} PARTIAL fill ${filledVol} of ${r.decision.volume} ${symbol} at ${r.result.fill_price ?? entry}`
+      : `${side.toUpperCase()} ${filledVol} ${symbol} filled at ${r.result.fill_price ?? entry}`;
+    toast(msg, r.partial ? 'bad' : 'good'); notify('fill', msg, r.partial ? 'bad' : 'good');
   } else {
     toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
   }

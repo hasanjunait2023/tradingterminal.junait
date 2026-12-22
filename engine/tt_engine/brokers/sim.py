@@ -286,7 +286,8 @@ class SimBroker(BrokerAdapter):
                 self._refresh_profit()
                 return OrderResult(ok=True, retcode=RETCODE_DONE, message="done", order_ticket=ticket,
                                    deal_id=self._deals[-1].deal_id, position_ticket=pos.ticket, fill_price=price,
-                                   volume=order.volume, t_broker_ack_ms=int(time.time() * 1000))
+                                   volume=order.volume, filled_volume=order.volume,
+                                   t_broker_ack_ms=int(time.time() * 1000))
             assert order.price is not None
             self._pendings[ticket] = PendingOrder(ticket=ticket, symbol=order.symbol, side=order.side, type=order.type,
                                                   volume=order.volume, price=order.price,
@@ -321,7 +322,7 @@ class SimBroker(BrokerAdapter):
             d = self._close(p, vol, price, "manual")
             self._refresh_profit()
             return OrderResult(ok=True, retcode=RETCODE_DONE, message="closed", deal_id=d.deal_id,
-                               position_ticket=ticket, fill_price=price, volume=vol,
+                               position_ticket=ticket, fill_price=price, volume=vol, filled_volume=vol,
                                t_broker_ack_ms=int(time.time() * 1000))
 
     def cancel_order(self, ticket: int) -> OrderResult:
