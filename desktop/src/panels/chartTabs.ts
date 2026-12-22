@@ -260,3 +260,58 @@ export function linksFromSyncState(
     crosshair: !!state?.crosshair, dateRange: !!state?.viewport,
   };
 }
+
+// ----- open a pair in a NEW tab (watchlist double-click) -----------------------
+// A double-click is preceded by two single clicks, and the first one already
+// switched the live chart to the new symbol. So opening the pair tab must NOT
+// capture the workspace into the previously active tab (captureActive would
+// rename that tab to the new symbol and store the new symbol's document in
+// it, destroying the pair Boss was looking at). The old tab keeps its own
+// symbol/timeframe/doc untouched; only a fresh tab is appended and activated.
+export const MAX_TABS = 40;
+export const PAIR_TAB_EVENT = 'tt:open-pair-tab';
+
+/** A symbol safe to open as a tab, or null for anything else. Broker symbols
+ *  are short alphanumerics (XAUUSD, US30, BTCUSDm); suffix dots/dashes kept. */
+export function normalizePairSymbol(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().toUpperCase();
+  return /^[A-Z0-9][A-Z0-9._-]{1,19}$/.test(s) ? s : null;
+}
+
+/** Append a fresh single-chart tab for `symbol` at the current timeframe and
+ *  activate it, leaving every existing tab exactly as it was. Same symbol may
+ *  open twice (different context), matching addTab. Null when the symbol is
+ *  invalid or the tab cap is reached (parseTabsOrNull also truncates at 40,
+ *  so a 41st tab would silently vanish on restart). */
+export function openPairTab(
+  s: TabsState, symbol: unknown, timeframe: string,
+): { state: TabsState; tab: ChartTab } | null {
+  const sym = normalizePairSymbol(symbol);
+  if (!sym || s.tabs.length >= MAX_TABS) return null;
+  const tab = newTab(sym, timeframe || activeTab(s).timeframe, '1');
+  return { state: addTab(s, tab), tab };
+}
+
+/** One pending pair-tab request for when no main chart panel is mounted yet
+ *  (e.g. double-click in the Market workspace, whose chart is the tab-less
+ *  grid): the watchlist queues it, opens the Chart panel, and that panel
+ *  drains the queue on mount. Requests expire so a stale one can never pop
+ *  a tab open much later in the session. */
+export class PairTabQueue {
+  private pending: { symbol: string; at: number } | null = null;
+  private ttlMs: number;
+  constructor(ttlMs = 10_000) { this.ttlMs = ttlMs; }
+  push(symbol: unknown, now = Date.now()): boolean {
+    const sym = normalizePairSymbol(symbol);
+    if (!sym) return false;
+    this.pending = { symbol: sym, at: now };
+    return true;
+  }
+  take(now = Date.now()): string | null {
+    const p = this.pending;
+    this.pending = null;
+    return p && now - p.at <= this.ttlMs ? p.symbol : null;
+  }
+}
+export const pairTabQueue = new PairTabQueue();

@@ -10,8 +10,9 @@ import { gridTradeTarget, overlayRect, type RectLike } from './gridTrade';
 import { ChartTabsBar } from './ChartTabsBar';
 import { TOOL_GROUPS, FAV_KEY, parseFavourites, toggleFavourite, moveFavourite, toolLabel } from './drawingTools';
 import {
-  CUSTOM_LAYOUTS, DEFAULT_LINKS, activeTab, addTab, activateTab, closeTab, initialTabs,
-  linkSyncKinds, linksFromSyncState, moveTab, newTab, parseLinksOrNull, parseTabsOrNull, patchTab, presetCells,
+  CUSTOM_LAYOUTS, DEFAULT_LINKS, PAIR_TAB_EVENT, activeTab, addTab, activateTab, closeTab, initialTabs,
+  linkSyncKinds, linksFromSyncState, moveTab, newTab, normalizePairSymbol, openPairTab, pairTabQueue,
+  parseLinksOrNull, parseTabsOrNull, patchTab, presetCells,
   seedTabsFromWorkspace, serializeTabsWithReport, tabsEnabledForLayout, workspaceBootPlan,
   type ChartTab, type LinkState, type TabsState,
 } from './chartTabs';
@@ -187,6 +188,23 @@ export function ChartPanel({ layout = false as false | string }) {
     setTabs(addTab(s, tab));
     showTab(tab);
   }, [captureActive, showTab]);
+
+  /** Watchlist double-click: open the pair in a NEW tab. Deliberately no
+   *  captureActive here — the two single clicks before the double-click
+   *  already switched the live chart to this symbol, so capturing would
+   *  rename the previous tab to it and store this symbol's document there.
+   *  The previous tab stays exactly as it was (see openPairTab). */
+  const onOpenPair = useCallback((symbol: unknown) => {
+    const opened = openPairTab(tabsRef.current, symbol, getState().activeTimeframe);
+    if (!opened) {
+      if (normalizePairSymbol(symbol)) toast('Chart tab limit reached — close a tab first', 'bad');
+      return false;
+    }
+    setTabs(opened.state);
+    tabsRef.current = opened.state;
+    showTab(opened.tab);
+    return true;
+  }, [showTab]);
 
   const onClose = useCallback((id: string) => {
     const s = tabsRef.current;
@@ -364,6 +382,22 @@ export function ChartPanel({ layout = false as false | string }) {
 
   // layout switched 1 <-> grid: overlay geometry must be re-read
   useEffect(() => { readGridRef.current(); }, [multi]);
+
+  // Watchlist double-click opens a new pair tab (main panel only; the grid4
+  // panel has no tabs). preventDefault signals "handled" so the watchlist
+  // does not also queue it. On mount, drain a request queued while no chart
+  // panel existed — declared after the workspace effect so wsRef is ready.
+  useEffect(() => {
+    if (!tabsEnabled) return;
+    const onPair = (e: Event) => {
+      const symbol = (e as CustomEvent).detail?.symbol;
+      if (normalizePairSymbol(symbol)) { e.preventDefault(); onOpenPair(symbol); }
+    };
+    window.addEventListener(PAIR_TAB_EVENT, onPair);
+    const queued = pairTabQueue.take();
+    if (queued) onOpenPair(queued);
+    return () => window.removeEventListener(PAIR_TAB_EVENT, onPair);
+  }, [tabsEnabled, onOpenPair]);
 
   const chart = (
     <div className="chart-wrap" ref={wrap}>
