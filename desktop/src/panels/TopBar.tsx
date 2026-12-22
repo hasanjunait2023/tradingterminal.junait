@@ -79,7 +79,13 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
   const activeId = useApp((s) => s.activeAccount);
   const connected = useApp((s) => s.connected);
   const a = accounts[activeId];
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<string | null>(null); // section id to open at, or null = closed
+  // Ctrl+K "Settings: …" commands open the modal at that section (UX-09).
+  useEffect(() => {
+    const on = (ev: any) => setSettings(ev.detail?.section || 'accounts');
+    window.addEventListener('tt:open-settings', on);
+    return () => window.removeEventListener('tt:open-settings', on);
+  }, []);
 
   async function kill() {
     if (!a) return;
@@ -119,10 +125,10 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
       </nav>
       {window.tt && <button onClick={() => window.tt!.newWindow({ workspace })} title="Open another window (drag it to another monitor)" aria-label="New window"><Icon name="window" /></button>}
       <Bell />
-      <button onClick={() => setSettings(true)} title="Accounts and AI keys" aria-label="Settings"><Icon name="settings" /></button>
+      <button onClick={() => setSettings('accounts')} title="Accounts and AI keys" aria-label="Settings"><Icon name="settings" /></button>
       <AppMenu onShortcuts={onShortcuts} />
       <button className={`kill ${a?.kill_switch ? 'on' : ''}`} onClick={kill}>{a?.kill_switch ? 'Kill ON' : 'Kill'}</button>
-      {settings && <Settings onClose={() => setSettings(false)} />}
+      {settings && <Settings key={settings} initialSection={settings} onClose={() => setSettings(null)} />}
     </header>
   );
 }

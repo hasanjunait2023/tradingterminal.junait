@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, isRemote } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { NOTIFY_LABEL, buildNotify, fmtBytes, notifyToForm, restoreConfirmed, type NotifyForm } from './manageRules';
 import { NewsLockRules } from './NewsLockRules';
 import { newsLockProblem } from './newsLock';
 import { riskFormToLoad } from './riskForm';
+import { SETTINGS_SECTIONS, moveSelection, searchSettings } from './navRules';
 
 // Replacing a saved secret needs the ref typed back (the engine refuses a blind overwrite, SEC-06).
 function confirmReplace(ref: string, exists: boolean): string | null {
@@ -15,10 +16,43 @@ function confirmReplace(ref: string, exists: boolean): string | null {
 
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
 // the engine (/secrets is write-only); they are never stored in settings.json or shown again.
-export function Settings({ onClose }: { onClose: () => void }) {
+export function Settings({ onClose, initialSection }: { onClose: () => void; initialSection?: string }) {
   const [s, setS] = useState<any>(null);
   const [form, setForm] = useState({ id: '', name: '', kind: 'demo', platform: 'mt5', broker: 'Exness', server: '', login: '', terminal_path: '', color: '#4c8dff', password: '', symbol_map: '',
     api_host: '', api_environment: 'demo', allow_live_trading: false, allowed_symbols: '', api_key: '', private_key: '' });
+  const [query, setQuery] = useState('');
+  const [resultSel, setResultSel] = useState(0);
+  const [active, setActive] = useState(initialSection || 'accounts');
+  const [flash, setFlash] = useState('');
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const results = query.trim() ? searchSettings(query, 6) : [];
+  // UX-08: rail + search jump to a section and flash it, instead of scroll-and-hunt.
+  const jump = (id: string) => {
+    setActive(id); setQuery(''); setFlash(id);
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(''), 1600);
+    document.getElementById(`settings-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
+  useEffect(() => {
+    if (!initialSection) return;
+    const t1 = setTimeout(() => jump(initialSection), 60);
+    const t2 = setTimeout(() => document.getElementById(`settings-${initialSection}`)?.scrollIntoView({ block: 'start' }), 450);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const onScroll = () => {
+    const box = scrollRef.current; if (!box) return;
+    let current = SETTINGS_SECTIONS[0].id;
+    for (const sec of SETTINGS_SECTIONS) {
+      const el = document.getElementById(`settings-${sec.id}`);
+      if (el && el.getBoundingClientRect().top - box.getBoundingClientRect().top <= 90) current = sec.id;
+    }
+    setActive((a) => (a === current ? a : current));
+  };
+  const secProps = (id: string) => ({
+    id: `settings-${id}`, 'data-settings-section': id,
+    className: `settings-sec${flash === id ? ' flash' : ''}`,
+  });
   const [keyFor, setKeyFor] = useState('');
   const [keyVal, setKeyVal] = useState('');
 
@@ -89,7 +123,40 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const f = (k: keyof typeof form) => ({ value: String(form[k] ?? ''), onChange: (e: any) => setForm({ ...form, [k]: e.target.value }) });
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card wide settings-card" onClick={(e) => e.stopPropagation()}>
+        <div className="settings-head">
+          <h3>Settings</h3>
+          <div className="settings-search">
+            <input value={query} placeholder="Search settings — news lock, exposure, backup…" aria-label="Search settings"
+              role="combobox" aria-expanded={results.length > 0} aria-controls="settings-results"
+              aria-activedescendant={results.length ? `settings-result-${Math.min(resultSel, results.length - 1)}` : undefined}
+              onChange={(e) => { setQuery(e.target.value); setResultSel(0); }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setResultSel((x) => moveSelection(x, e.key === 'ArrowDown' ? 1 : -1, results.length)); }
+                else if (e.key === 'Enter' && results.length) jump(results[Math.min(resultSel, results.length - 1)].id);
+                else if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(''); }
+              }} />
+            {query.trim() && (
+              <div id="settings-results" role="listbox" aria-label="Matching settings sections" className="settings-results">
+                {results.map((r, i) => (
+                  <button key={r.id} id={`settings-result-${i}`} role="option" aria-selected={i === resultSel}
+                    className={i === resultSel ? 'sel' : ''} onMouseEnter={() => setResultSel(i)} onClick={() => jump(r.id)}>{r.label}</button>
+                ))}
+                {!results.length && <div className="muted">No matching section</div>}
+              </div>
+            )}
+          </div>
+          <button onClick={onClose} aria-label="Close settings">×</button>
+        </div>
+        <div className="settings-body">
+          <nav className="settings-rail" aria-label="Settings sections">
+            {SETTINGS_SECTIONS.map((sec) => (
+              <button key={sec.id} className={active === sec.id ? 'on' : ''} aria-current={active === sec.id || undefined}
+                onClick={() => jump(sec.id)}>{sec.label}</button>
+            ))}
+          </nav>
+          <div className="settings-scroll" ref={scrollRef} onScroll={onScroll}>
+        <section {...secProps('accounts')}>
         <h3>Accounts</h3>
         <table><tbody>
           {s?.accounts.map((a: any) => (
@@ -122,8 +189,12 @@ export function Settings({ onClose }: { onClose: () => void }) {
         </div>
         {isApi && <div className="muted">Create the key in Exness Personal Area &gt; API Management (Trading: Full access for one account, or Read-only), add allowed IPs there, and start with a demo/trial account. Orders still pass the risk engine.</div>}
         <div className="modal-actions"><button className="primary" onClick={saveAccount}>Save account</button></div>
-        <RiskRules accounts={s?.accounts ?? []} />
+        </section>
+        <section {...secProps('risk')}><RiskRules accounts={s?.accounts ?? []} /></section>
+        <section {...secProps('ai-keys')}>
         <h4>AI provider keys</h4>
+        <div className="muted">Canonical place: AI panel → AI settings → Providers (presets, models, fallback order). This quick key entry writes the same credential store.
+          {' '}<button onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'ai', title: 'AI' } })); }}>Open AI panel</button></div>
         <div className="form-grid">
           <label>Provider<select value={keyFor} onChange={(e) => setKeyFor(e.target.value)}>
             <option value="">choose…</option>
@@ -133,12 +204,15 @@ export function Settings({ onClose }: { onClose: () => void }) {
         </div>
         <div className="muted">Base URL and model of each provider (OpenAI, OpenRouter, Ollama, your proxy, Claude CLI) are in settings.json in the data folder.</div>
         <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button></div>
-        <TelegramKey />
-        <NotifySettings />
-        <BackupSettings />
-        <RithmicSettings />
-        <RemoteSettings />
+        </section>
+        <section {...secProps('telegram')}><TelegramKey /></section>
+        <section {...secProps('notifications')}><NotifySettings /></section>
+        <section {...secProps('backups')}><BackupSettings /></section>
+        <section {...secProps('rithmic')}><RithmicSettings /></section>
+        <section {...secProps('remote')}><RemoteSettings /></section>
         <div className="modal-actions"><button onClick={onClose}>Close</button></div>
+          </div>
+        </div>
       </div>
     </div>
   );
