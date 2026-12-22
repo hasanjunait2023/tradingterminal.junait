@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
+import { McpConnect } from './McpConnect';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import { servedByNote } from './aiProviderPresets.ts';
 import './ai.css';
@@ -183,6 +184,7 @@ export function AIChat() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMcp, setShowMcp] = useState(false);
   const [routing, setRouting] = useState<{ default_provider?: string; analysis_provider?: string }>({});
   const [fallback, setFallback] = useState('');
   const [deep, setDeep] = useState(false); // off by default; never remembered between starts
@@ -356,10 +358,12 @@ export function AIChat() {
           <button type="button" className="ai-brief-btn" aria-label={`Morning briefs${briefNew ? `, ${briefNew} new` : ''}`} title="Morning briefs (scheduled in AI settings › Routing)"
             onClick={() => (briefs ? setBriefs(null) : openBriefs())}><Icon name="bell" />{briefNew > 0 && <span className="ai-brief-badge">{briefNew}</span>}</button>
           <button onClick={() => { setSession(null); setMsgs([]); setDeepAsk(null); }}>New chat</button>
+          <button onClick={() => setShowMcp(!showMcp)}>Connect AI</button>
           <button className="ai-settings-btn" aria-haspopup="dialog" title="Knowledge base, skills, memory, analyses, instructions and evals"
             onClick={() => setShowSettings(true)}>AI settings</button>
         </div>
       </div>
+      {showMcp && <McpConnect />}
       {showSettings && <AISettings providers={providers} onClose={() => { setShowSettings(false); loadProviders(); }} />}
       <div className="ai-log">
         <div className="muted">Chat for {accountName ?? '—'} ({accountKind}). The AI can only propose; you send.</div>
