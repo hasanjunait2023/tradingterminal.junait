@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const { pathToFileURL } = require('node:url');
+const supervisorPolicy = require('./supervisor-policy.cjs');
 
 // The UI is served from app://local instead of file:// so it has a real origin: workers (Pine runs
 // in one) load from the same origin, and the page CSP applies cleanly. Must run before 'ready'.
@@ -15,6 +16,16 @@ const DIST = path.resolve(__dirname, '..', 'dist');
 let engine = null;          // { port, token, data_dir }
 let engineProc = null;
 const windows = new Set();
+
+// ----- engine supervisor (audit F1) -----------------------------------------------------------------
+// The engine holds trailing/BE/OCO, the equity guard, copier and news lock, so its death
+// must not wait for the user to notice: auto-restart with backoff (policy in
+// supervisor-policy.cjs, max 3 in 5 min), loud banner in every window, positions-open
+// warning, and a dialog when the budget is spent. Clean quit never restarts.
+let quitting = false;
+const supervisor = supervisorPolicy.createSupervisor();
+let restartTimer = null;
+let lastPositions = { count: null, at: null }; // renderer-reported, for the warning text
 
 // ----- one app per PC ---------------------------------------------------------------------------
 // A second copy would start a second engine on the same accounts. The engine also refuses a second
@@ -132,23 +143,95 @@ function pythonCmd() {
   return process.platform === 'win32' ? 'py' : 'python3';
 }
 
+function broadcast(channel, payload) {
+  for (const w of windows) if (!w.isDestroyed()) w.webContents.send(channel, payload);
+}
+
 function startEngine() {
   return new Promise((resolve, reject) => {
     const args = process.platform === 'win32' && pythonCmd() === 'py' ? ['-3', '-m', 'tt_engine'] : ['-m', 'tt_engine'];
-    engineProc = spawn(pythonCmd(), args, { cwd: engineDir(), windowsHide: true, env: { ...process.env, PYTHONUNBUFFERED: '1' } });
-    const rl = readline.createInterface({ input: engineProc.stdout });
-    const timer = setTimeout(() => reject(new Error('engine did not start in 30 s (see engine.log)')), 30000);
+    const proc = spawn(pythonCmd(), args, { cwd: engineDir(), windowsHide: true, env: { ...process.env, PYTHONUNBUFFERED: '1' } });
+    engineProc = proc;
+    const startedAt = Date.now();
+    let settled = false;
+    const fail = (e) => { if (!settled) { settled = true; reject(e); } };
+    const rl = readline.createInterface({ input: proc.stdout });
+    const timer = setTimeout(() => {
+      logLine('engine did not start in 30 s; killing it so the supervisor can retry');
+      try { proc.kill(); } catch { /* already gone */ }
+      fail(new Error('engine did not start in 30 s (see engine.log)'));
+    }, 30000);
     rl.once('line', (line) => {
       clearTimeout(timer);
-      try { engine = JSON.parse(line); resolve(engine); } catch (e) { reject(e); }
+      try { engine = JSON.parse(line); settled = true; resolve(engine); }
+      catch (e) { try { proc.kill(); } catch { /* already gone */ } fail(e); }
     });
     let err = '';
-    engineProc.stderr.on('data', (d) => { err = (err + d.toString()).slice(-4000); });
-    engineProc.on('exit', (code) => {
-      for (const w of windows) w.webContents.send('engine:exit', { code, err });
-      engineProc = null;
-    });
+    proc.stderr.on('data', (d) => { err = (err + d.toString()).slice(-4000); });
+    let exited = false;
+    const onGone = (code, signal) => {
+      if (exited) return; // 'error' (spawn failure) and 'exit' can both fire
+      exited = true;
+      clearTimeout(timer);
+      fail(new Error(`engine exited before it was ready (code ${code})`));
+      onEngineExit(proc, code, signal, err, Date.now() - startedAt);
+    };
+    proc.on('error', (e) => { err = (err + String(e)).slice(-4000); onGone(null, null); });
+    proc.on('exit', (code, signal) => onGone(code, signal));
   });
+}
+
+function onEngineExit(proc, code, signal, err, uptimeMs) {
+  if (proc !== engineProc) return; // a stale process; the current one is unaffected
+  engineProc = null;
+  engine = null;
+  const decision = supervisorPolicy.decideOnExit(supervisor, { now: Date.now(), uptimeMs, quitting });
+  const warning = supervisorPolicy.positionsWarning(
+    lastPositions.count, lastPositions.at === null ? null : Date.now() - lastPositions.at);
+  logLine(`engine exit code=${code} signal=${signal} uptimeMs=${uptimeMs} supervisor=${decision.action}` +
+    (decision.action === 'restart' ? ` attempt=${decision.attempt} delayMs=${decision.delayMs}` : '') +
+    (warning ? ` warning="${warning}"` : ''));
+  if (decision.action === 'none') return; // clean quit: no banner, no restart
+  broadcast('engine:exit', {
+    code, signal, err,
+    restarting: decision.action === 'restart',
+    giveUp: decision.action === 'give-up',
+    attempt: decision.attempt || decision.attempts || 0,
+    maxAttempts: supervisorPolicy.MAX_RESTARTS,
+    delayMs: decision.delayMs || 0,
+    positionsWarning: warning,
+  });
+  for (const w of windows) if (!w.isDestroyed() && !w.isFocused()) w.flashFrame(true);
+  if (decision.action === 'restart') {
+    restartTimer = setTimeout(() => { restartTimer = null; relaunchEngine(); }, decision.delayMs);
+    return;
+  }
+  // Budget spent: stop looping and ask. The banner also carries a restart button.
+  const win = [...windows].find((w) => !w.isDestroyed());
+  dialog.showMessageBox(win, {
+    type: 'error', buttons: ['Restart engine now', 'Leave stopped'], defaultId: 0, cancelId: 1,
+    title: 'Trading Terminal', message: 'The engine keeps stopping and was not restarted again.',
+    detail: `It died ${decision.attempts + 1} times in 5 minutes (last exit code ${code}).` +
+      (warning ? `\n\n${warning}` : '') + '\n\nSee engine.log and desktop.log.',
+  }).then(({ response }) => { if (response === 0) manualRestartEngine(); }).catch(() => {});
+}
+
+function relaunchEngine() {
+  if (quitting || engineProc) return;
+  startEngine()
+    .then((info) => {
+      logLine('engine restarted by supervisor');
+      broadcast('engine:restarted', { info });
+    })
+    .catch((e) => logLine(`engine restart attempt failed: ${e}`)); // exit handler already decided next step
+}
+
+function manualRestartEngine() {
+  if (quitting || engineProc) return false;
+  if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
+  supervisorPolicy.resetSupervisor(supervisor); // the user asked: fresh budget
+  relaunchEngine();
+  return true;
 }
 
 function createWindow(opts = {}) {
@@ -190,6 +273,10 @@ function createWindow(opts = {}) {
 }
 
 ipcMain.handle('engine:info', () => engine);
+ipcMain.handle('engine:restart', () => manualRestartEngine());
+ipcMain.on('engine:positions', (_e, count) => {
+  if (Number.isInteger(count) && count >= 0) lastPositions = { count, at: Date.now() };
+});
 ipcMain.handle('window:new', (_e, opts) => { createWindow(opts || {}); return true; });
 ipcMain.handle('window:displays', () => screen.getAllDisplays().map((d, i) => ({ index: i, label: d.label || `Display ${i + 1}`, bounds: d.bounds })));
 
@@ -206,9 +293,15 @@ function serveApp() {
 
 if (gotLock) app.whenReady().then(async () => {
   serveApp();
-  try { await startEngine(); } catch (e) { engine = { error: String(e) }; }
+  // If the first start dies, the supervisor is already retrying; the window shows the
+  // banner and reloads when the engine comes back, so only record the error as-is.
+  try { await startEngine(); } catch (e) { if (!engine) engine = { error: String(e) }; }
   createWindow({ workspace: 'chart' });
 });
 
 app.on('window-all-closed', () => { app.quit(); });
-app.on('before-quit', () => { if (engineProc) engineProc.kill(); });
+app.on('before-quit', () => {
+  quitting = true; // clean quit: the supervisor must not restart the engine we are killing
+  if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
+  if (engineProc) engineProc.kill();
+});

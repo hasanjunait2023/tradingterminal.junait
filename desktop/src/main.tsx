@@ -2,19 +2,79 @@
 import './styles.css';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { connectEngine, isRemote } from './lib/api';
-import './lib/store';
+import { connectEngine, isRemote, reconnectEngine } from './lib/api';
+import { getState } from './lib/store';
+import { positionsToReport } from './lib/positionsReport';
 import './plugins';
 import './lib/journalShots'; // entry and exit chart pictures for the journal
 
 const root = createRoot(document.getElementById('root')!);
+let appRendered = false;
 connectEngine()
-  .then(() => root.render(<App />))
+  .then(() => { appRendered = true; root.render(<App />); })
   .catch((e) => root.render(<div className="fatal">Engine is not running: {String(e.message || e)}<br />See engine.log in the data folder.</div>));
 
+// Engine supervisor banner (audit F1): one bar, updated in place. The main process
+// auto-restarts a dead engine with backoff and tells us the new port/token; the
+// warning text (open positions unmanaged) comes with the exit event.
+let bannerTimer: ReturnType<typeof setTimeout> | null = null;
+function showEngineBanner(text: string, opts: { ok?: boolean; restartButton?: boolean; autoHideMs?: number } = {}) {
+  let bar = document.getElementById('engine-banner');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'engine-banner';
+    bar.className = 'fatal-bar';
+    document.body.insertAdjacentElement('afterbegin', bar);
+  }
+  bar.style.background = opts.ok ? 'var(--good, #1a7f37)' : '';
+  bar.textContent = text;
+  if (opts.restartButton) {
+    const btn = document.createElement('button');
+    btn.textContent = 'Restart engine';
+    btn.style.marginLeft = '12px';
+    btn.onclick = () => { btn.disabled = true; btn.textContent = 'Restarting…'; window.tt?.restartEngine(); };
+    bar.appendChild(btn);
+  }
+  if (bannerTimer) clearTimeout(bannerTimer);
+  if (opts.autoHideMs) bannerTimer = setTimeout(() => bar?.remove(), opts.autoHideMs);
+}
+
 window.tt?.onEngineExit((info) => {
-  document.body.insertAdjacentHTML('afterbegin', `<div class="fatal-bar">Engine stopped (code ${info.code}). Restart the app. Open positions keep their broker-side SL/TP.</div>`);
+  const warn = info.positionsWarning ? ` ${info.positionsWarning}` : '';
+  if (info.restarting) {
+    showEngineBanner(
+      `⚠ Engine stopped (code ${info.code ?? 'unknown'}). Restarting automatically ` +
+      `(attempt ${info.attempt} of ${info.maxAttempts})…${warn}`);
+  } else if (info.giveUp) {
+    showEngineBanner(
+      `⚠ Engine stopped (code ${info.code ?? 'unknown'}) and auto-restart gave up after ` +
+      `${info.maxAttempts} tries in 5 minutes.${warn}`, { restartButton: true });
+  } else {
+    showEngineBanner(`⚠ Engine stopped (code ${info.code ?? 'unknown'}).${warn}`, { restartButton: true });
+  }
 });
+
+window.tt?.onEngineRestarted(({ info }) => {
+  if (!appRendered) { location.reload(); return; } // window opened while the engine was down
+  reconnectEngine(info);
+  showEngineBanner(
+    'Engine restarted and reconnected. Check the start-up reconciliation report and your open positions.',
+    { ok: true, autoHideMs: 20_000 });
+});
+
+// Tell the supervisor how many positions are open, so its death banner/dialog can
+// warn that they are unmanaged. Cheap poll of the store, no React state per tick.
+// Only while connected: reporting the frozen store while the engine is down
+// would keep the supervisor's count looking fresh forever and defeat its
+// stale-count "check MT5" warning (positionsReport.ts).
+if (window.tt) {
+  const report = () => {
+    const n = positionsToReport(getState());
+    if (n !== null) window.tt?.reportPositions(n);
+  };
+  report();
+  setInterval(report, 5000);
+}
 
 // Phone/browser through the remote gateway: cache the app shell so it opens fast (never API data).
 if (isRemote() && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
