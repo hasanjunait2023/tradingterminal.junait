@@ -10,11 +10,12 @@ Bug hunt (root cause first, a failing test before each fix; tests in `engine/tes
 - The app showed a JSON parse error in place of the real error; AI settings > Instructions could lose typed text when the saved values loaded late; Pine editor function colouring and its console warning; a temp folder per in-memory app; Ctrl+C printed a traceback.
 - Flaky tests fixed at the root (sim clock at import in `test_engine.py`, fixed sleeps in `test_orderflow_extras.py`); browser tests read the engine port from env; `ui_seconds` now really checks bars.
 - Toasts no longer block clicks under them; all 9 phone tabs fit at 390 px; the Vela credit no longer covers Vela's phone toolbar.
-- Not fixed (low): Settings risk form resets unsaved edits when an account connects or disconnects; huge integer query values give a JSON 500 not 400; Electron stops the engine with kill() (WAL keeps the data safe).
+- Fixed later the same day: the Settings risk form no longer resets unsaved edits when an account connects or disconnects (`panels/riskForm.ts`, test `riskForm.test.ts`).
+- Not fixed (low): huge integer query values give a JSON 500 not 400; Electron stops the engine with kill() (WAL keeps the data safe).
 
 UI unslop (method from the unslop skill by Damir Sokolovsky, github.com/heydamir/unslop, CC BY 4.0; text only, none of its scripts run): one graphite token set for dark and light matched to the Vela chart, one accent, red/green only for P/L and direction, amber for prop and warnings, line icons (Lucide, ISC) in place of emoji, sentence-case labels, tabular figures, one radius scale, no gradients or glows. Rules in `docs/DESIGN.md`; screenshots in `docs/screens/before/` and `docs/screens/after/` (40 each, dark and light, desktop and phone).
 
-Tests after this round: engine 606 passed; desktop unit 113 passed; all 21 browser scripts pass on fresh engines with no page or console errors.
+Tests after this round: engine 606 passed; desktop unit 117 passed; all 21 browser scripts pass on fresh engines with no page or console errors.
 
 ## 2026-12-22: trade side, hotkeys, research, order flow, AI, journal and updates
 Six build agents in parallel. All of it is tested here on the simulator, fake brokers and mocked feeds; the live

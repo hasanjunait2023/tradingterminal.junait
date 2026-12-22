@@ -4,6 +4,7 @@ import { toast, useApp } from '../lib/store';
 import { NOTIFY_LABEL, buildNotify, fmtBytes, notifyToForm, restoreConfirmed, type NotifyForm } from './manageRules';
 import { NewsLockRules } from './NewsLockRules';
 import { newsLockProblem } from './newsLockRules';
+import { riskFormToLoad } from './riskForm';
 
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
 // the engine (/secrets is write-only); they are never stored in settings.json or shown again.
@@ -122,7 +123,13 @@ function RiskRules({ accounts }: { accounts: any[] }) {
   const live = Object.values(useApp((st) => st.accounts));
   const [id, setId] = useState('');
   const [r, setR] = useState<any>(null);
-  useEffect(() => { const a = live.find((x) => x.id === (id || live[0]?.id)); if (a) { setId(a.id); setR({ ...a.risk }); } }, [id, live.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [loadedFor, setLoadedFor] = useState('');
+  // Load saved rules only when the chosen account changes: a connect or disconnect must not wipe unsaved edits.
+  useEffect(() => {
+    const want = riskFormToLoad(id, live.map((x) => x.id), loadedFor);
+    const a = want ? live.find((x) => x.id === want) : null;
+    if (a) { setId(a.id); setR({ ...a.risk }); setLoadedFor(a.id); }
+  }, [id, live.length]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!r || !accounts.length) return null;
   const num = (k: string, label: string, step = 1, hint = '') => (
     <label>{label}<input type="number" step={step} min={0} value={r[k] ?? 0} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} />{hint ? <small className="muted">{hint}</small> : null}</label>
