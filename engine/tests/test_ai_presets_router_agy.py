@@ -261,7 +261,11 @@ def test_antigravity_argv_denies_every_tool_and_reads_stdin():
     a = cs.build_argv("antigravity", ["agy"], "gemini-3.8-flash-medium", aux_dir="/tmp/x")
     assert a[0] == "agy" and "-p" not in a  # with stream-json input the prompt comes on stdin; -p would be dropped
     assert a[a.index("--input-format") + 1] == "stream-json" and a[a.index("--output-format") + 1] == "stream-json"
-    assert a[a.index("--settings") + 1] == os.path.join("/tmp/x", cs.AGY_SETTINGS_FILE)
+    # build_argv joins in the style of aux_dir itself (posix here, nt for a Windows path),
+    # so the expected path must not use this machine's os.path.join.
+    assert a[a.index("--settings") + 1] == "/tmp/x/" + cs.AGY_SETTINGS_FILE
+    win = cs.build_argv("antigravity", ["agy"], "", aux_dir=r"C:\Users\J\AppData\Local\Temp\tt-1")
+    assert win[win.index("--settings") + 1] == r"C:\Users\J\AppData\Local\Temp\tt-1" + "\\" + cs.AGY_SETTINGS_FILE
     assert "--sandbox" in a and "--disable-slash-commands" in a and "--dangerously-skip-permissions" not in a
     assert a[-2:] == ["--model", "gemini-3.8-flash-medium"]
     s = cs.AGY_SETTINGS
