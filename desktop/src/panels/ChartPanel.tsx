@@ -7,6 +7,7 @@ import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
 import { gridTradeTarget, overlayRect, type RectLike } from './gridTrade';
 import { ChartTabsBar } from './ChartTabsBar';
+import { TOOL_GROUPS, FAV_KEY, parseFavourites, toggleFavourite, moveFavourite, toolLabel } from './drawingTools';
 import {
   CUSTOM_LAYOUTS, DEFAULT_LINKS, activeTab, addTab, activateTab, closeTab, initialTabs,
   linkSyncKinds, linksFromSyncState, moveTab, newTab, parseLinksOrNull, parseTabsOrNull, patchTab, presetCells,
@@ -87,6 +88,19 @@ export function ChartPanel({ layout = false as false | string }) {
   // trade that cell's symbol, under the same arming rules as the single chart. Unfocused cells
   // show nothing; if the active cell/symbol cannot be proven, no controls render at all.
   const [grid, setGrid] = useState<GridTrade | null>(null);
+  // Drawing favourites (Boss 2026-12-22): persisted by us, restored into every
+  // cell; Vela flyout stars fire drawing:favorites which we save. Bar arms tools.
+  const [favs, setFavs] = useState<string[]>(() => parseFavourites(localStorage.getItem(FAV_KEY)));
+  const favsRef = useRef(favs); favsRef.current = favs;
+  const applyFavs = useCallback((list: string[]) => {
+    setFavs(list);
+    localStorage.setItem(FAV_KEY, JSON.stringify(list));
+    try {
+      const ws: any = wsRef.current;
+      ws?.chart?.drawings?.setFavorites?.(list);
+      for (const c of ws?.cells?.() ?? []) c.chart?.drawings?.setFavorites?.(list);
+    } catch { /* older Vela */ }
+  }, []);
   const readGridRef = useRef<() => void>(() => {});
 
   const droppedToasted = useRef<Set<string>>(new Set());
@@ -222,6 +236,9 @@ export function ChartPanel({ layout = false as false | string }) {
       providers: { mt5: () => createEngineProvider(() => getState().activeAccount) },
       engines: { pine: pineEngine } as any,
       persist: true,
+      // All tools exposed, TradingView-grouped (incl. our tt.* tools, which the
+      // default toolbar buttons did not list).
+      drawings: { groups: TOOL_GROUPS },
       // Link sync only when saved tabs AND saved link toggles drive this
       // panel; otherwise omit it so construction cannot override the sync
       // links in the persisted document.
@@ -233,6 +250,25 @@ export function ChartPanel({ layout = false as false | string }) {
     } as any);
     wsRef.current = ws;
     attachWorkspace(ws);
+    // Favourites restore + star sync; corner attribution mark off (Boss) with
+    // equivalent visible Vela credit rendered by us below the chart (licence).
+    const wireCell = (chart: any) => {
+      try { chart?.drawings?.setFavorites?.(favsRef.current); } catch { /* older Vela */ }
+      try { chart?.renderer?.set?.('attribution', false); } catch { /* older Vela */ }
+      try {
+        chart?.on?.('drawing:favorites', (e: any) => {
+          const list = parseFavourites(JSON.stringify(e?.favorites ?? []));
+          if (JSON.stringify(list) !== JSON.stringify(favsRef.current)) applyFavs(list);
+        });
+      } catch { /* older Vela */ }
+    };
+    wireCell((ws as any).chart);
+    try { for (const c of (ws as any).cells?.() ?? []) wireCell(c.chart); } catch { /* single */ }
+    try {
+      (ws as any).on?.('cell:created', () => {
+        try { for (const c of (ws as any).cells?.() ?? []) wireCell(c.chart); } catch { /* noop */ }
+      });
+    } catch { /* older Vela */ }
     setWsObj(ws);
     if (plan.useSavedTab) {
       const start = activeTab(tabsRef.current);
@@ -331,6 +367,25 @@ export function ChartPanel({ layout = false as false | string }) {
   const chart = (
     <div className="chart-wrap" ref={wrap}>
       <div ref={host} className="chart-host" />
+      {favs.length > 0 && (
+        <div className="fav-tools" aria-label="Favourite drawing tools">
+          <span className="fav-star" aria-hidden>★</span>
+          {favs.map((t, i) => (
+            <span key={t} className="fav-tool" draggable
+              onDragStart={(e) => e.dataTransfer.setData('text/plain', t)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); applyFavs(moveFavourite(favs, e.dataTransfer.getData('text/plain'), i)); }}>
+              <button title={toolLabel(t)} onClick={() => {
+                try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ }
+              }}>{toolLabel(t)}</button>
+              <button className="fav-x" title={`Remove ${toolLabel(t)} from favourites`}
+                onClick={() => applyFavs(toggleFavourite(favs, t))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      <a className="vela-credit" href="https://velacharts.dev" target="_blank" rel="noreferrer"
+        title="Charts by Vela">Vela™</a>
       {!multi && <OneClickStrip />}
       {!multi && <ClickPlace ws={wsObj} wrap={wrap} />}
       {multi && grid && (

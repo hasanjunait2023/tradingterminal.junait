@@ -475,3 +475,11 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .sig-history button:hover, .sig-history button.on { background:var(--hover); border-color:var(--line); }
 .app.narrow .sig-session-name, .app.narrow .sig-chip.wait, .app.narrow .sig-chip.skip, .app.narrow .sig-age { display:none; }
 .app.narrow .signals-panel { left:auto; right:0; transform:none; }
+.fav-tools { position:absolute; top:6px; left:52px; z-index:6; display:flex; gap:4px; align-items:center; background:rgba(20,22,28,.88); border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:3px 6px; max-width:70%; overflow-x:auto; }
+.fav-star { color:#f7b731; font-size:12px; }
+.fav-tool { display:inline-flex; align-items:center; }
+.fav-tool button { background:none; border:none; color:inherit; font-size:11px; cursor:pointer; padding:2px 4px; white-space:nowrap; }
+.fav-tool button:hover { color:#f7b731; }
+.fav-x { opacity:.55; }
+.vela-credit { position:absolute; right:8px; bottom:4px; z-index:5; font-size:10px; opacity:.55; color:inherit; text-decoration:none; }
+.vela-credit:hover { opacity:.9; }
