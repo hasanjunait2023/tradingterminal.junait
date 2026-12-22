@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// Guards the 2026-12-23 chunk split: heavy/non-critical panels must stay
+// code-split and vendor code must stay in named chunks, while the
+// chart/order critical path stays eager (no waterfall before first paint).
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const app = read('../src/App.tsx');
+const topBar = read('../src/panels/TopBar.tsx');
+const vite = read('../vite.config.ts');
+
+test('chunk split: heavy panels are lazy, critical path is eager', () => {
+  for (const mod of ['./panels/Journal', './panels/StrategyTester', './panels/MarketPanels',
+    './panels/Technicals', './panels/Calculator', './orderflow/OrderFlow',
+    './orderflow/MultiVenue', './panels/PropTracker', './panels/Copier',
+    './panels/DataManager', './panels/Alerts', './panels/AIChat']) {
+    assert.ok(app.includes(`import('${mod}')`), `${mod} must be dynamically imported`);
+    assert.ok(!new RegExp(`^import .* from '${mod.replace('/', '\\/')}'`, 'm').test(app),
+      `${mod} must not be statically imported in App.tsx`);
+  }
+  for (const mod of ['./panels/ChartPanel', './panels/OrderTicket', './panels/Positions', './panels/Watchlist']) {
+    assert.ok(app.includes(`from '${mod}'`), `${mod} stays eager for first paint`);
+  }
+  assert.ok(topBar.includes("import('./Settings')"), 'Settings loads on first open');
+  assert.ok(!topBar.includes("from './Settings'"), 'Settings must not be statically imported');
+});
+
+test('chunk split: vendor manualChunks cover the big libraries', () => {
+  for (const chunk of ['vendor-react', 'vendor-dockview', 'vendor-vela', 'vendor-vela-ui',
+    'vendor-vela-pine', 'vendor-pinets', 'vendor-editor']) {
+    assert.ok(vite.includes(`'${chunk}'`), `manualChunks must emit ${chunk}`);
+  }
+  assert.ok(vite.includes('manualChunks'), 'vite config wires manualChunks');
+});

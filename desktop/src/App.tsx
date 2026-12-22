@@ -6,53 +6,67 @@ import { McpGuardBanner } from './panels/McpGuardBanner';
 import { ChartPanel } from './panels/ChartPanel';
 import { OrderTicket } from './panels/OrderTicket';
 import { Positions } from './panels/Positions';
-import { Journal } from './panels/Journal';
 import { AI_PANEL_KEY, aiWidthFromPointer, parseAiPanel, serializeAiPanel, toggleAiPanel, type AiPanelState } from './panels/aiPanel.ts';
-// AI chat is code-split and mounted only on first open: it must never cost the
-// chart/order path a byte or a render before Boss asks for it.
-const AIChat = lazy(() => import('./panels/AIChat').then((m) => ({ default: m.AIChat })));
+// Code-split panels: heavy or non-critical panels load on first open, never
+// on the chart/order first-paint path. Chart, ticket, positions and watchlist
+// stay eager (the default workspace shows them immediately). AI chat was
+// already split this way; the rest follow the same pattern. In Electron the
+// chunks are local files, so first open is a disk read, not a network wait.
+const lazyPanel = <K extends string>(load: () => Promise<Record<K, React.ComponentType<any>>>, key: K) =>
+  lazy(() => load().then((m) => ({ default: m[key] })));
+const AIChat = lazyPanel(() => import('./panels/AIChat'), 'AIChat');
+const Journal = lazyPanel(() => import('./panels/Journal'), 'Journal');
+const Alerts = lazyPanel(() => import('./panels/Alerts'), 'Alerts');
+const StrategyTester = lazyPanel(() => import('./panels/StrategyTester'), 'StrategyTester');
+const Calendar = lazyPanel(() => import('./panels/MarketPanels'), 'Calendar');
+const News = lazyPanel(() => import('./panels/MarketPanels'), 'News');
+const Screener = lazyPanel(() => import('./panels/MarketPanels'), 'Screener');
+const Strength = lazyPanel(() => import('./panels/MarketPanels'), 'Strength');
+const CryptoDerivs = lazyPanel(() => import('./panels/MarketPanels'), 'CryptoDerivs');
+const Technicals = lazyPanel(() => import('./panels/Technicals'), 'Technicals');
+const Calculator = lazyPanel(() => import('./panels/Calculator'), 'Calculator');
+const OrderFlowPanel = lazyPanel(() => import('./orderflow/OrderFlow'), 'OrderFlowPanel');
+const MultiVenuePanel = lazyPanel(() => import('./orderflow/MultiVenue'), 'MultiVenuePanel');
+const PropTracker = lazyPanel(() => import('./panels/PropTracker'), 'PropTracker');
+const Copier = lazyPanel(() => import('./panels/Copier'), 'Copier');
+const DataManager = lazyPanel(() => import('./panels/DataManager'), 'DataManager');
 import { Watchlist } from './panels/Watchlist';
 import { OnboardingTour } from './panels/OnboardingTour';
 import { CommandBar } from './panels/CommandBar';
-import { Alerts } from './panels/Alerts';
-import { StrategyTester } from './panels/StrategyTester';
-import { Calendar, CryptoDerivs, News, Screener, Strength } from './panels/MarketPanels';
-import { Technicals } from './panels/Technicals';
-import { Calculator } from './panels/Calculator';
 import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
-import { OrderFlowPanel } from './orderflow/OrderFlow';
-import { MultiVenuePanel } from './orderflow/MultiVenue';
-import { PropTracker } from './panels/PropTracker';
-import { Copier } from './panels/Copier';
-import { DataManager } from './panels/DataManager';
 import { dismissToast, answerRemote, useApp } from './lib/store';
 import { BottomChevron, BottomPanelBar } from './panels/BottomPanelBar';
 import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
+
+// Fallback fills the panel so a first-open chunk load never shifts layout.
+const panelFallback = <div className="muted" style={{ padding: 12, height: '100%', boxSizing: 'border-box' }}>Loading…</div>;
+const split = (C: React.ComponentType<any>): React.FC<IDockviewPanelProps> =>
+  () => <Suspense fallback={panelFallback}><C /></Suspense>;
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
   chart: () => <ChartPanel />,
   grid4: () => <ChartPanel layout="4" />,
   ticket: () => <OrderTicket />,
   positions: () => <Positions />,
-  journal: () => <Journal />,
+  journal: split(Journal),
   // kept registered only so a pre-2026-12-22 saved layout still parses; load() removes it (AI lives left now)
   ai: () => <Suspense fallback={null}><AIChat /></Suspense>,
   watchlist: () => <Watchlist />,
-  calendar: () => <Calendar />,
-  news: () => <News />,
-  backtest: () => <StrategyTester />,
-  alerts: () => <Alerts />,
-  screener: () => <Screener />,
-  strength: () => <Strength />,
-  orderflow: () => <OrderFlowPanel />,
-  venues: () => <MultiVenuePanel />,
-  derivs: () => <CryptoDerivs />,
-  technicals: () => <Technicals />,
-  calculator: () => <Calculator />,
-  prop: () => <PropTracker />,
-  copier: () => <Copier />,
-  data: () => <DataManager />,
+  calendar: split(Calendar),
+  news: split(News),
+  backtest: split(StrategyTester),
+  alerts: split(Alerts),
+  screener: split(Screener),
+  strength: split(Strength),
+  orderflow: split(OrderFlowPanel),
+  venues: split(MultiVenuePanel),
+  derivs: split(CryptoDerivs),
+  technicals: split(Technicals),
+  calculator: split(Calculator),
+  prop: split(PropTracker),
+  copier: split(Copier),
+  data: split(DataManager),
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -326,7 +340,7 @@ function MobileView() {
   ];
   return (
     <div className="mobile">
-      <div className="mobile-body">{tabs.find((t) => t[0] === tab)![2]}</div>
+      <div className="mobile-body"><Suspense fallback={panelFallback}>{tabs.find((t) => t[0] === tab)![2]}</Suspense></div>
       <nav className="mobile-tabs">{tabs.map(([id, label]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>)}</nav>
     </div>
   );
