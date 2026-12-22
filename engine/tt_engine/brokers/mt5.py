@@ -239,6 +239,7 @@ class MT5Broker(BrokerAdapter):
             out.append(PendingOrder(
                 ticket=o.ticket, symbol=o.symbol, side=side, type=typ, volume=o.volume_current,
                 price=o.price_open, stop_limit_price=o.price_stoplimit or None, sl=o.sl or None, tp=o.tp or None,
+                expiry="day" if getattr(o, "type_time", 0) == getattr(self.mt5, "ORDER_TIME_DAY", 1) else "gtc",
                 time_ms=int(o.time_setup_msc) - self.offset_ms, comment=o.comment,
             ))
         return out
@@ -332,7 +333,8 @@ class MT5Broker(BrokerAdapter):
                 (Side.BUY, OrderType.STOP_LIMIT): m.ORDER_TYPE_BUY_STOP_LIMIT,
                 (Side.SELL, OrderType.STOP_LIMIT): m.ORDER_TYPE_SELL_STOP_LIMIT,
             }
-            req.update(action=m.TRADE_ACTION_PENDING, type=types[(order.side, order.type)], price=float(order.price or 0))
+            req.update(action=m.TRADE_ACTION_PENDING, type=types[(order.side, order.type)], price=float(order.price or 0),
+                       type_time=m.ORDER_TIME_DAY if order.expiry == "day" else m.ORDER_TIME_GTC)
             if order.type is OrderType.STOP_LIMIT:
                 req["stoplimit"] = float(order.stop_limit_price or 0)
             fills = [m.ORDER_FILLING_RETURN] + [f for f in self._filling(order.symbol) if f != m.ORDER_FILLING_RETURN]

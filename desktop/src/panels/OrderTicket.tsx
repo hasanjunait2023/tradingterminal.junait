@@ -6,9 +6,12 @@ import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, quoteStaleness, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
+import { TicketExtras } from './TicketExtras';
+import { DEFAULT_DEVIATION_POINTS, validateTicketExtras, type OrderPreset, type TicketExpiry } from './ticketRules';
 
 type Side = 'buy' | 'sell';
-type OType = 'market' | 'limit' | 'stop';
+type OType = 'market' | 'limit' | 'stop' | 'stop_limit';
+const TYPE_LABEL: Record<OType, string> = { market: 'market', limit: 'limit', stop: 'stop', stop_limit: 'stop-limit' };
 type Unit = StableUnit;
 type SizeBy = 'risk' | 'lots';
 
@@ -49,6 +52,9 @@ export function OrderTicket() {
   const [side, setSide] = useState<Side>('buy');
   const [type, setType] = useState<OType>('market');
   const [price, setPrice] = useState('');
+  const [stopLimitPrice, setStopLimitPrice] = useState('');
+  const [expiry, setExpiry] = useState<TicketExpiry>('gtc');
+  const [deviation, setDeviation] = useState(String(DEFAULT_DEVIATION_POINTS));
   const [sizeBy, setSizeBy] = useState<SizeBy>('risk');
   const [lots, setLots] = useState('0.01');
   const [sl, setSl] = useState('');
@@ -93,7 +99,8 @@ export function OrderTicket() {
   const units: Unit[] = sizeBy === 'lots' ? ['price', 'pips', 'money', 'equity_pct'] : ['price', 'pips'];
   useEffect(() => { if (!units.includes(slUnit)) setSlUnit('price'); if (![...units, 'r'].includes(tpUnit)) setTpUnit('price'); }, [sizeBy]);
 
-  const inputKey = ticketInputKey({ accountId, symbol, side, type, price, sizeBy, lots, riskPct, sl, slUnit, tp, tpUnit });
+  const inputKey = ticketInputKey({ accountId, symbol, side, type, price, sizeBy, lots, riskPct, sl, slUnit, tp, tpUnit }) + `|${stopLimitPrice}|${expiry}|${deviation}`;
+  const extrasError = validateTicketExtras({ side, type, price, stopLimitPrice, expiry, deviation });
   const specs: PreviewSpecs | null = inst ? { ...inst.instrument, pip_size: inst.pip_size } : null;
   const digits = inst?.instrument.digits ?? 2;
 
@@ -105,7 +112,7 @@ export function OrderTicket() {
     const q = s.quotes[`${accountId}|${symbol}`];
     const a = s.accounts[accountId];
     return {
-      entry: type === 'market' ? (q ? (side === 'buy' ? q.ask : q.bid) : null) : (Number(price) || null),
+      entry: type === 'market' ? (q ? (side === 'buy' ? q.ask : q.bid) : null) : (Number(type === 'stop_limit' ? stopLimitPrice : price) || null),
       equity: a?.equity ?? inst?.equity ?? null,
       leverage: a?.leverage ?? inst?.leverage ?? null,
       quoteTimeMs: q?.time_ms ?? null,
@@ -126,7 +133,7 @@ export function OrderTicket() {
   const gate = sendGate({
     busy,
     localOk: !!local?.ok,
-    localProblem: levels.err || (local && !local.ok ? local.problem : null),
+    localProblem: extrasError || levels.err || (local && !local.ok ? local.problem : null),
     serverForInputs: serverFresh && decision ? { allowed: decision.allowed, reasons: decision.reasons } : null,
   });
 
@@ -134,10 +141,12 @@ export function OrderTicket() {
   // never blanked on a keystroke or a tick; it is simply not "for these inputs" until the
   // new answer lands, and Send does not wait for it (server re-checks the actual order).
   useEffect(() => {
-    if (!accountId || levels.sl == null || (type !== 'market' && !(Number(price) > 0)) || (sizeBy === 'lots' && !(Number(lots) > 0))) return;
+    if (!accountId || extrasError || levels.sl == null || (type !== 'market' && !(Number(price) > 0)) || (type === 'stop_limit' && !(Number(stopLimitPrice) > 0)) || (sizeBy === 'lots' && !(Number(lots) > 0))) return;
     const my = ++seq.current;
     const myKey = inputKey;
-    const req: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : Number(price), sl: levels.sl, tp: levels.tp };
+    const req: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : Number(price), sl: levels.sl, tp: levels.tp, deviation_points: Number(deviation) || 0 };
+    if (type === 'stop_limit') req.stop_limit_price = Number(stopLimitPrice) || null;
+    if (type !== 'market') req.expiry = expiry;
     if (sizeBy === 'lots') req.volume = Number(lots); else req.risk_pct = Number(riskPct) || undefined;
     const t = setTimeout(async () => {
       try {
@@ -165,7 +174,7 @@ export function OrderTicket() {
       const s = getState();
       const q = s.quotes[`${accountId}|${symbol}`];
       const a = s.accounts[accountId];
-      const freshEntry = type === 'market' ? (q ? (side === 'buy' ? q.ask : q.bid) : null) : (Number(price) || null);
+      const freshEntry = type === 'market' ? (q ? (side === 'buy' ? q.ask : q.bid) : null) : (Number(type === 'stop_limit' ? stopLimitPrice : price) || null);
       const sendLevels = resolveLevels({
         side, entry: freshEntry, sl, slUnit, tp, tpUnit,
         lots: Number(lots) || 0, equity: a?.equity ?? snap.equity ?? 0, specs, digits,
@@ -174,7 +183,9 @@ export function OrderTicket() {
       const seenVolume = local?.ok ? local.volume : null;
       const serverVolume = serverFresh && decision?.allowed ? decision.volume : null;
       const cap = volumeCap(seenVolume, serverVolume);
-      const body: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : Number(price), sl: sendLevels.sl, tp: sendLevels.tp };
+      const body: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : Number(price), sl: sendLevels.sl, tp: sendLevels.tp, deviation_points: Number(deviation) || 0 };
+      if (type === 'stop_limit') body.stop_limit_price = Number(stopLimitPrice) || null;
+      if (type !== 'market') body.expiry = expiry;
       if (sizeBy === 'lots') body.volume = Number(lots);
       else { body.risk_pct = Number(riskPct) || undefined; if (cap) body.max_volume = cap; }
       if (acctKind === 'live' && !confirm(`LIVE account ${acctName}: ${side.toUpperCase()} ${cap ?? lots} ${symbol}. Send?`)) return;
@@ -219,13 +230,17 @@ export function OrderTicket() {
       {mode === 'hotkeys' ? <HotkeySettings /> : mode === 'oneclick' ? <OneClickSettings /> : (
         <>
           <div className="seg">
-            {(['market', 'limit', 'stop'] as OType[]).map((t) => (
-              <button key={t} className={type === t ? 'on' : ''} onClick={() => setType(t)}>{t}</button>
+            {(['market', 'limit', 'stop', 'stop_limit'] as OType[]).map((t) => (
+              <button key={t} className={type === t ? 'on' : ''} onClick={() => setType(t)}>{TYPE_LABEL[t]}</button>
             ))}
           </div>
           {type !== 'market' && (
-            <Field label="Price" value={price} onChange={setPrice}
+            <Field label={type === 'stop_limit' ? 'Stop price' : 'Price'} value={price} onChange={setPrice}
               onStep={(d) => step(setPrice, price, 'price', d, snap.entry)} />
+          )}
+          {type === 'stop_limit' && (
+            <Field label="Limit price" value={stopLimitPrice} onChange={setStopLimitPrice}
+              onStep={(d) => step(setStopLimitPrice, stopLimitPrice, 'price', d, Number(price) || null)} />
           )}
           <div className="seg small">
             <button className={sizeBy === 'risk' ? 'on' : ''} onClick={() => setSizeBy('risk')}>Size by risk %</button>
@@ -240,6 +255,16 @@ export function OrderTicket() {
           <Field label="Take profit" value={tp} onChange={setTp} unit={tpUnit} units={[...units, 'r']} onUnit={setTpUnit}
             hint={tpUnit !== 'price' && levels.tp ? levels.tp.toFixed(digits) : undefined}
             onStep={(d) => step(setTp, tp, tpUnit, d, snap.entry)} />
+          <TicketExtras symbol={symbol} pending={type !== 'market'} expiry={expiry} onExpiry={setExpiry}
+            deviation={deviation} onDeviation={setDeviation}
+            onSlTp={(v) => { setSl(v.sl); setSlUnit(v.slUnit); setTp(v.tp); setTpUnit(v.tpUnit); }}
+            current={{ side, type, sizeBy, lots, riskPct, sl, slUnit, tp, tpUnit, expiry, deviation }}
+            onApplyPreset={(pr: OrderPreset) => {
+              setSide(pr.side); setType(pr.type); setSizeBy(pr.sizeBy); setLots(pr.lots); setRiskPct(pr.riskPct);
+              setSl(pr.sl); setSlUnit(pr.slUnit); setTp(pr.tp); setTpUnit(pr.tpUnit);
+              setExpiry(pr.expiry); setDeviation(pr.deviation);
+              toast(`Preset "${pr.name}" loaded; check the prices, then send`, 'info');
+            }} />
           <label className="field"><span>Setup / playbook <small className="muted">(journal, optional)</small></span>
             <span className="field-in"><input value={setup} onChange={(e) => setSetup(e.target.value)} list="tt-playbooks" placeholder="e.g. London breakout" maxLength={60} /></span>
             <datalist id="tt-playbooks">{playbooks.map((n) => <option key={n} value={n} />)}</datalist>
@@ -248,6 +273,7 @@ export function OrderTicket() {
             <span className="field-in"><input value={planNote} onChange={(e) => setPlanNote(e.target.value)} placeholder="one line: why this trade, where you are wrong" maxLength={500} /></span>
           </label>
           <div className="preview" aria-live="off">
+            {extrasError && <div className="bad">✕ {extrasError}</div>}
             {levels.err && <div className="bad">✕ {levels.err}</div>}
             {serverFresh && decision ? (
               <>

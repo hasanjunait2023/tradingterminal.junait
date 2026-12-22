@@ -5,7 +5,8 @@ import { isRealMoney } from './tradeRules.ts';
 
 // ----- actions ------------------------------------------------------------------------------------
 
-export type HotkeyAction = 'buy' | 'sell' | 'flatten' | 'breakeven' | 'cancelPendings' | 'reverse';
+export type HotkeyAction = 'buy' | 'sell' | 'flatten' | 'breakeven' | 'cancelPendings' | 'reverse'
+  | 'partialClose' | 'closeAll' | 'cancelAll' | 'sizeUp' | 'sizeDown';
 export const HOTKEY_ACTIONS: { id: HotkeyAction; label: string; sends: boolean }[] = [
   { id: 'buy', label: 'Buy market (one-click lots and SL / TP)', sends: true },
   { id: 'sell', label: 'Sell market (one-click lots and SL / TP)', sends: true },
@@ -13,7 +14,29 @@ export const HOTKEY_ACTIONS: { id: HotkeyAction; label: string; sends: boolean }
   { id: 'breakeven', label: 'Break-even: stop loss to entry on this symbol', sends: false },
   { id: 'cancelPendings', label: 'Cancel pending orders on this symbol', sends: false },
   { id: 'reverse', label: 'Reverse: close this symbol, open the other side', sends: true },
+  { id: 'partialClose', label: 'Partial close: close part of this symbol (set % below)', sends: false },
+  { id: 'closeAll', label: 'Close ALL positions and pending orders (asks first)', sends: false },
+  { id: 'cancelAll', label: 'Cancel ALL pending orders', sends: false },
+  { id: 'sizeUp', label: 'Size up: one-click lots + one step', sends: false },
+  { id: 'sizeDown', label: 'Size down: one-click lots − one step', sends: false },
 ];
+
+/** A suggested key set the trader may load in one click. Loading binds keys only: it never arms
+ *  anything, and it never overwrites a key the trader bound themselves. */
+export const SUGGESTED_BINDINGS: HotkeyBindings = {
+  buy: 'Alt+B', sell: 'Alt+S', flatten: 'Alt+Shift+F', breakeven: 'Alt+E',
+  cancelPendings: 'Alt+Shift+C', reverse: 'Alt+Shift+R', partialClose: 'Alt+P',
+  closeAll: 'Alt+Shift+X', cancelAll: 'Alt+Shift+K', sizeUp: 'Alt+Up', sizeDown: 'Alt+Down',
+};
+/** Current bindings plus the suggested keys for actions still unbound (conflicts are skipped). */
+export function mergeSuggestedBindings(bindings: HotkeyBindings): HotkeyBindings {
+  const out = { ...bindings };
+  for (const a of HOTKEY_ACTIONS) {
+    const c = SUGGESTED_BINDINGS[a.id];
+    if (c && !out[a.id] && !bindingConflict(c, a.id, out)) out[a.id] = c;
+  }
+  return out;
+}
 export type HotkeyBindings = Partial<Record<HotkeyAction, string>>;
 
 // ----- key combos ---------------------------------------------------------------------------------
@@ -158,7 +181,34 @@ export function hotkeyBlocked(action: HotkeyAction, arm: HotkeyArm, prefs: Prefs
   return null;
 }
 
-interface PosLike { side: string; volume: number; symbol: string }
+interface PosLike { side: string; volume: number; symbol: string; ticket?: number }
+
+/** Partial-close % the trader set, kept sane: 10–90, default 50. */
+export function clampPartialPct(pct: number): number {
+  if (!Number.isFinite(pct)) return 50;
+  return Math.max(10, Math.min(90, Math.round(pct)));
+}
+/** Lots to close per position on the symbol at pct%: floored to the lot step, and a position is
+ *  skipped when either side of the split would fall below the minimum lot (no dust, no full close). */
+export function partialClosePlan(positions: readonly PosLike[], symbol: string, pct: number,
+                                 lotStep = 0.01, minLot = 0.01): { ticket: number; volume: number }[] {
+  const p = clampPartialPct(pct) / 100;
+  const out: { ticket: number; volume: number }[] = [];
+  for (const pos of positions) {
+    if (pos.symbol !== symbol || pos.ticket == null) continue;
+    const vol = Math.round(Math.floor((pos.volume * p) / lotStep + 1e-9) * lotStep * 1e8) / 1e8;
+    if (vol >= minLot - 1e-9 && pos.volume - vol >= minLot - 1e-9) out.push({ ticket: pos.ticket, volume: vol });
+  }
+  return out;
+}
+/** One-click lots one step up/down: floored at one step, capped at the real-money lot cap when given. */
+export function sizeStep(lots: number, dir: 1 | -1, step = 0.01, cap?: number): number {
+  const cur = Number.isFinite(lots) && lots > 0 ? lots : 0;
+  let next = Math.round((cur + dir * step) / step) * step;
+  next = Math.max(step, next);
+  if (cap != null && cap > 0) next = Math.min(next, cap);
+  return Math.round(next * 1e8) / 1e8;
+}
 /** Reverse: the net position on the symbol and the order that takes its place. null when flat. */
 export function reversePlan(positions: readonly PosLike[], symbol: string): { close: number; side: 'buy' | 'sell'; volume: number } | null {
   const mine = positions.filter((p) => p.symbol === symbol);
@@ -170,8 +220,10 @@ export function reversePlan(positions: readonly PosLike[], symbol: string): { cl
 /** Is there anything for a symbol action to do? A reason string when there is not. */
 export function nothingToDo(action: HotkeyAction, positions: readonly PosLike[], pendings: readonly { symbol: string }[], symbol: string): string | null {
   const pos = positions.filter((p) => p.symbol === symbol).length;
-  if ((action === 'flatten' || action === 'breakeven') && !pos) return `no open position on ${symbol}`;
+  if ((action === 'flatten' || action === 'breakeven' || action === 'partialClose') && !pos) return `no open position on ${symbol}`;
   if (action === 'cancelPendings' && !pendings.some((o) => o.symbol === symbol)) return `no pending order on ${symbol}`;
+  if (action === 'cancelAll' && !pendings.length) return 'no pending order on this account';
+  if (action === 'closeAll' && !positions.length && !pendings.length) return 'nothing open on this account';
   if (action === 'reverse' && !reversePlan(positions, symbol)) return `no net position on ${symbol} to reverse`;
   return null;
 }

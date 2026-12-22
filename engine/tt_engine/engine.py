@@ -842,7 +842,7 @@ class Engine:
             border = BrokerOrder(
                 client_order_id=req.client_order_id, symbol=bsym, side=req.side, type=req.type,
                 volume=decision.volume, price=req.price, stop_limit_price=req.stop_limit_price, sl=req.sl, tp=req.tp,
-                deviation_points=req.deviation_points, comment=req.client_order_id[:31],
+                deviation_points=req.deviation_points, expiry=req.expiry, comment=req.client_order_id[:31],
             )
             self.store.execute(
                 "INSERT INTO orders(client_order_id,account_id,symbol,broker_symbol,side,type,volume,price,sl,tp,status,"
