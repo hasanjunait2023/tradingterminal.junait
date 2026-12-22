@@ -98,18 +98,26 @@ function checkSignedIn(res: Response) {
   if (isRemote() && res.status === 401) location.href = '/login';
 }
 
-export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const { json, ...rest } = init;
+export async function api<T = any>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}): Promise<T> {
+  const { json, timeoutMs, ...rest } = init;
   let res: Response;
+  // Opt-in timeout (chart bars): a fetch with no timeout hung forever behind a
+  // saturated account pipe and the retry loop never fired (blank chart 2026-12-22).
+  const ctl = timeoutMs ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
   try {
     res = await fetch(base() + path, {
     ...rest,
+    signal: ctl ? ctl.signal : rest.signal,
     method: rest.method || (json !== undefined ? 'POST' : 'GET'),
     headers: { ...authHeaders(), ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(rest.headers || {}) },
       body: json !== undefined ? JSON.stringify(json) : rest.body,
     });
-  } catch {
+  } catch (e) {
+    if (ctl?.signal.aborted) throw new Error('Engine request timed out — retry');
     throw new Error('Cannot reach the engine — check it is running, then retry');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   checkSignedIn(res);
   const r = readBody(res.status, await res.text());
@@ -230,8 +238,8 @@ function openSocket() {
       for (let i = 0; i < n; i++) ws.send(JSON.stringify({ type: 'of_watch', key, on: true }));
     }
     for (const key of watched.keys()) {
-      const [account_id, symbol] = key.split('|');
-      ws.send(JSON.stringify({ type: 'watch', account_id, symbol, on: true }));
+      const [account_id, symbol, kind] = key.split('|');
+      ws.send(JSON.stringify({ type: 'watch', account_id, symbol, on: true, chart: kind === 'chart' }));
     }
     emitLocal({ type: 'engine_connected' });
   };
@@ -261,12 +269,12 @@ export function onEvent(cb: (e: EngineEvent) => void): () => void {
   return () => listeners.delete(cb);
 }
 
-export function watch(account_id: string, symbol: string, on = true) {
-  const key = `${account_id}|${symbol}`;
+export function watch(account_id: string, symbol: string, on = true, chart = false) {
+  const key = `${account_id}|${symbol}|${chart ? 'chart' : 'list'}`;
   const n = (watched.get(key) || 0) + (on ? 1 : -1);
   if (n <= 0) watched.delete(key); else watched.set(key, n);
   if (socket?.readyState === WebSocket.OPEN && (on ? n === 1 : n <= 0)) {
-    socket.send(JSON.stringify({ type: 'watch', account_id, symbol, on }));
+    socket.send(JSON.stringify({ type: 'watch', account_id, symbol, on, chart }));
   }
 }
 

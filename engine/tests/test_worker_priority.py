@@ -97,8 +97,10 @@ def test_trade_methods_outrank_poll_tick_and_history():
     assert method_priority("modify_position") < method_priority("tick")
     assert method_priority("close_position") < method_priority("bars")
     assert method_priority("cancel_order") < method_priority("positions")
-    assert method_priority("bars") == method_priority("account_info")  # chart history: normal lane (blank-chart fix)
-    assert method_priority("ticks") > method_priority("account_info")  # tick history stays bulk
+    # chart-hang permanent fix: visible-chart bars beat refresh, ticks and bulk
+    assert method_priority("bars") < method_priority("account_info")
+    assert method_priority("account_info") < method_priority("tick")
+    assert method_priority("tick") < method_priority("ticks")
 
 
 def test_order_jumps_queued_poll_tick_and_history():
@@ -121,9 +123,9 @@ def test_order_jumps_queued_poll_tick_and_history():
         for t, box in queued:
             t.join(timeout=5)
             assert "error" not in box, box
-        # trades first (FIFO among themselves), then poll/tick, history last
+        # trades first, then chart bars, then refresh, then tick polls
         assert fake.order == ["account_info", "send", "close_position",
-                              "positions", "tick:XAUUSD", "bars"]
+                              "bars", "positions", "tick:XAUUSD"]
         assert w.last_trade_queue_wait_ms is not None and w.last_trade_queue_wait_ms >= 0
     finally:
         fake.release.set()
@@ -172,11 +174,12 @@ def test_bounded_queue_rejects_bulk_but_trade_evicts_it():
         fake.release.set()
         for t in (blocker, bars_t, pos_t, send_t):
             t.join(timeout=5)
-        assert isinstance(bars_box.get("error"), WorkerQueueFull)
-        assert "not executed" in str(bars_box["error"])
+        # trade evicts the refresh call, never the visible-chart bars
+        assert isinstance(pos_box.get("error"), WorkerQueueFull)
+        assert "not executed" in str(pos_box["error"])
         assert send_box["result"] == "send"
-        assert pos_box["result"] == "positions"
-        assert fake.order == ["account_info", "send", "positions"]  # evicted bars never ran
+        assert bars_box["result"] == "bars"
+        assert fake.order == ["account_info", "send", "bars"]
     finally:
         fake.release.set()
         w.stop()
@@ -218,7 +221,7 @@ def test_bulk_call_ages_so_polls_cannot_starve_it_forever():
         fake.release.set()
         for t in (blocker, bars_t, pos_t, send_t):
             t.join(timeout=5)
-        # trade still first; aged history then beats the later poll (FIFO at equal lane)
+        # trade first, chart bars next, refresh last
         assert fake.order == ["account_info", "send", "bars", "positions"]
     finally:
         fake.release.set()
@@ -314,4 +317,42 @@ def test_worker_restarts_after_stop_through_same_lane():
     try:
         assert w.call("send", object()) == "send"
     finally:
+        w.stop()
+
+
+def test_chart_bars_jump_watchlist_and_screener_burst():
+    """Load sim (Boss 2026-12-22 11:57 PM): 45 watchlist ticks + screener bulk bars
+    queued; 2 visible-chart cells (USOIL 1m+15m) must run next, fast."""
+    fake = FakeBroker()
+    w = InProcessWorker(fake)
+    w.start()
+    try:
+        blocker, _ = _call_in_thread(w, "account_info")
+        assert fake.started.wait(timeout=5)
+        queued = [_call_in_thread(w, "tick", f"SYM{i}") for i in range(45)]
+        queued += [_call_in_thread(w, "bars", f"SYM{i}", "D", None, None, 300) for i in range(10)]
+        # bulk screener bars carry the hint; submit them via acall-style kwarg
+        bulk = []
+        def bulk_call(i):
+            box = {}
+            def run():
+                try: box["result"] = w.call("bars", f"B{i}", "D", None, None, 300, _priority="bulk")
+                except BaseException as e: box["error"] = e
+            t = threading.Thread(target=run, daemon=True); t.start(); return t, box
+        bulk = [bulk_call(i) for i in range(10)]
+        chart = [_call_in_thread(w, "bars", "USOIL", "1", None, None, 1500),
+                 _call_in_thread(w, "bars", "USOIL", "15", None, None, 1500)]
+        _wait_queued(w, 45 + 10 + 10 + 2)
+        t0 = time.monotonic()
+        fake.release.set()
+        for t, box in chart:
+            t.join(timeout=5)
+            assert box.get("result") == "bars", box
+        assert time.monotonic() - t0 < 2.0  # chart cells first, not after 65 queued calls
+        # execution order: blocker, then the two chart bars, everything else after
+        assert fake.order[:3] == ["account_info", "bars", "bars"]
+        for t, _ in queued + bulk:
+            t.join(timeout=10)
+    finally:
+        fake.release.set()
         w.stop()

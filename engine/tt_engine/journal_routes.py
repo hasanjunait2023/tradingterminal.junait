@@ -239,7 +239,7 @@ def register(app: FastAPI, engine: Any, deps: list[Any]) -> None:
         else:
             end = min(now_ms(), m["time_ms"] + 3 * 86_400_000)
             try:
-                bars = await engine.bars(acc, m["symbol"], "1", m["time_ms"] - 60_000, end, 5000)
+                bars = await engine.bars(acc, m["symbol"], "1", m["time_ms"] - 60_000, end, 5000, priority="bulk")
                 out = missed.outcome(bars, m["side"], m["time_ms"], m["entry"], m["sl"], m["tp"], 3 * 86_400_000)
             except Exception as e:  # noqa: BLE001 - a symbol the broker lacks, a disconnect
                 out = {"result": "no_data", "r": None, "detail": f"could not read prices: {e}"[:200]}

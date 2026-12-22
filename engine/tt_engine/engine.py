@@ -142,6 +142,9 @@ class Engine:
         self.accounts: dict[str, AccountRuntime] = {}
         self._subscribers: set[asyncio.Queue] = set()
         self._tick_subs: dict[tuple[str, str], int] = {}
+        self._chart_subs: dict[tuple[str, str], int] = {}  # visible-chart symbols: tick priority
+        self._tick_rr = 0  # watchlist round-robin cursor
+        self._screen_cache: dict[tuple, tuple[float, list]] = {}
         self._tasks: list[asyncio.Task] = []
         self._order_locks: dict[str, asyncio.Lock] = {}
         self._order_lock_owner: dict[str, Optional[asyncio.Task]] = {}  # the task sending an order right now
@@ -248,13 +251,19 @@ class Engine:
             except asyncio.QueueFull:
                 pass  # a slow window drops ticks, never blocks the engine
 
-    def watch_symbol(self, account_id: str, symbol: str, on: bool = True) -> None:
+    def watch_symbol(self, account_id: str, symbol: str, on: bool = True, chart: bool = False) -> None:
         key = (account_id, symbol)
         n = self._tick_subs.get(key, 0) + (1 if on else -1)
         if n <= 0:
             self._tick_subs.pop(key, None)
         else:
             self._tick_subs[key] = n
+        if chart:
+            c = self._chart_subs.get(key, 0) + (1 if on else -1)
+            if c <= 0:
+                self._chart_subs.pop(key, None)
+            else:
+                self._chart_subs[key] = c
 
     # ----- reads -----------------------------------------------------------------------
     def rt(self, account_id: str) -> AccountRuntime:
@@ -1128,12 +1137,16 @@ class Engine:
 
     # ----- market data ------------------------------------------------------------------------
     async def bars(self, account_id: str, symbol: str, timeframe: str, from_ms: Optional[int], to_ms: Optional[int],
-                   limit: int) -> list[dict[str, Any]]:
+                   limit: int, priority: str = "chart") -> list[dict[str, Any]]:
+        """Chart bars by default (lane 1, only trades ahead). Analytics callers
+        (screener, alerts, backtests) pass priority="bulk" so a 45-symbol burst
+        can never hang the chart Boss is looking at (2026-12-22 night)."""
         rt = self.rt(account_id)
         sub = sub_minute(timeframe)
         if sub:
             return await self._tick_bars(rt, rt.broker_symbol(symbol), sub, from_ms, to_ms, limit)
-        bars = await self._call(rt, "bars", rt.broker_symbol(symbol), timeframe, from_ms, to_ms, limit)
+        bars = await self._call(rt, "bars", rt.broker_symbol(symbol), timeframe, from_ms, to_ms, limit,
+                                _priority=priority)
         return [b.model_dump() for b in bars]
 
     MAX_TICKS = 500_000
@@ -1274,22 +1287,39 @@ class Engine:
                 log.exception("poll pass failed; the next pass runs in 0.5 s")
             await asyncio.sleep(0.5)
 
+    TICK_WATCHLIST_BATCH = 8   # watchlist symbols per pass (round-robin, ~1.4s each at 45)
+    TICK_QUEUE_SKIP = 16       # shed watchlist ticks when the account pipe is backed up
+
     async def _tick_loop(self) -> None:
+        """Visible-chart symbols tick every pass; watchlist symbols round-robin in
+        small batches. The old serial sweep of all ~45 subs saturated the account
+        pipe and chart bars queued behind it (blank chart, 2026-12-22 night)."""
         while True:
-            for (acc, sym) in list(self._tick_subs):
+            subs = list(self._tick_subs)
+            chart = [k for k in subs if k in self._chart_subs]
+            rest = [k for k in subs if k not in self._chart_subs]
+            if rest:
+                start = self._tick_rr % len(rest)
+                batch = [rest[(start + i) % len(rest)] for i in range(min(self.TICK_WATCHLIST_BATCH, len(rest)))]
+                self._tick_rr = start + len(batch)
+            else:
+                batch = []
+            for (acc, sym) in chart + batch:
                 rt = self.accounts.get(acc)
                 if not rt or rt.status != "connected":
                     continue
+                if (acc, sym) not in self._chart_subs and rt.worker.queued_count() > self.TICK_QUEUE_SKIP:
+                    continue  # pipe backed up: watchlist yields, chart/trade never wait on it
                 try:
                     t: Tick = await self._call(rt, "tick", rt.broker_symbol(sym))
                     self.emit({"type": "tick", "account_id": acc, "symbol": sym, "bid": t.bid, "ask": t.ask,
                                "time_ms": t.time_ms})
                 except Exception:  # noqa: BLE001
                     pass
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.1 if chart else 0.25)
 
     async def _alert_bars(self, account_id: str, symbol: str, timeframe: str, limit: int) -> list[dict[str, Any]]:
-        return await self.bars(account_id, symbol, timeframe, None, None, limit)
+        return await self.bars(account_id, symbol, timeframe, None, None, limit, priority="bulk")
 
     async def _alert_loop(self) -> None:
         while True:
@@ -1322,7 +1352,7 @@ class Engine:
         out: list[dict[str, Any]] = []
         end = to_ms
         while len(out) < max_bars:
-            raw = await self.bars(account_id, symbol, timeframe, from_ms, end, 5000)
+            raw = await self.bars(account_id, symbol, timeframe, from_ms, end, 5000, priority="bulk")
             page = [b for b in raw if b["time"] < end] if out else raw
             if not page:
                 break
@@ -1381,18 +1411,26 @@ class Engine:
         return list(await asyncio.gather(*(gate(c) for c in coros)))
 
     async def screen(self, account_id: str, symbols: list[str], timeframe: str, condition: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
+        # Watchlist stats refresh every 30s for ~45 symbols; cache 25s so a second
+        # window/panel never doubles the burst on the account pipe.
+        cache_key = (account_id, timeframe, tuple(symbols[:200]), str(condition))
+        hit = self._screen_cache.get(cache_key)
+        if hit and time.monotonic() - hit[0] < 25.0:
+            return hit[1]
         async def one(sym: str) -> dict[str, Any]:
             try:
-                return market.screen_row(sym, await self.bars(account_id, sym, timeframe, None, None, 300), condition)
+                return market.screen_row(sym, await self.bars(account_id, sym, timeframe, None, None, 300, priority="bulk"), condition)
             except Exception as e:  # noqa: BLE001
                 return {"symbol": sym, "error": str(e)}
-        return list(await self._limited(one(s) for s in symbols[:200]))
+        rows = list(await self._limited(one(s) for s in symbols[:200]))
+        self._screen_cache[cache_key] = (time.monotonic(), rows)
+        return rows
 
     async def technicals(self, account_id: str, symbol: str, timeframe: str) -> dict[str, Any]:
-        bars = await self.bars(account_id, symbol, timeframe, None, None, 400)
+        bars = await self.bars(account_id, symbol, timeframe, None, None, 400, priority="bulk")
         out = technicals.analyse(bars)
         try:
-            daily = await self.bars(account_id, symbol, "D", None, None, 5)
+            daily = await self.bars(account_id, symbol, "D", None, None, 5, priority="bulk")
             out["pivots"] = technicals.pivots_from_daily(daily)
         except Exception as e:  # noqa: BLE001 - pivots are optional
             out["pivots"] = None
@@ -1403,7 +1441,7 @@ class Engine:
     async def technicals_mtf(self, account_id: str, symbol: str) -> list[dict[str, Any]]:
         async def one(tf: str) -> dict[str, Any]:
             try:
-                r = technicals.rating_only(await self.bars(account_id, symbol, tf, None, None, 300))
+                r = technicals.rating_only(await self.bars(account_id, symbol, tf, None, None, 300, priority="bulk"))
                 return {"timeframe": tf, "rating": r, "label": technicals.label(r)}
             except Exception as e:  # noqa: BLE001
                 return {"timeframe": tf, "rating": None, "label": "No data", "error": str(e)}
@@ -1413,7 +1451,7 @@ class Engine:
         """Currency ranking from 28 pairs against their EMA (default 1h EMA 200)."""
         async def vote(pair: str) -> tuple[str, Optional[int]]:
             try:
-                return pair, technicals.above_ema(await self.bars(account_id, pair, timeframe, None, None, length + 50), length)
+                return pair, technicals.above_ema(await self.bars(account_id, pair, timeframe, None, None, length + 50, priority="bulk"), length)
             except Exception:  # noqa: BLE001 - a pair the broker does not offer is left out
                 return pair, None
         votes = dict(await self._limited(vote(p) for p in technicals.FX_PAIRS))
@@ -1429,7 +1467,7 @@ class Engine:
                 return tf, None
         per_tf = dict(await self._limited(one(tf) for tf in timeframes))
         try:
-            adx = technicals.adx_last(await self.bars(account_id, symbol, adx_timeframe, None, None, 200))
+            adx = technicals.adx_last(await self.bars(account_id, symbol, adx_timeframe, None, None, 200, priority="bulk"))
         except Exception:  # noqa: BLE001
             adx = None
         out = technicals.mtf_trend(per_tf, adx)

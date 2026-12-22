@@ -391,7 +391,7 @@ class Backfiller:
             if any(x <= start and end <= y for x, y in covered):
                 end = start - MIN
                 continue
-            raw = await self.engine.bars(account_id, symbol, "1", start, end, 5000)
+            raw = await self.engine.bars(account_id, symbol, "1", start, end, 5000, priority="bulk")
             page = [b for b in raw if start <= b["time"] <= end]
             if page:
                 stored += await asyncio.to_thread(self.store.put_m1, src, bsym, page)
@@ -445,7 +445,7 @@ class Backfiller:
         ph = 0
         try:
             tf = {120: "120", 180: "180", 240: "240", 360: "360", 480: "480", 720: "720", 1440: "D"}.get(minutes, str(minutes))
-            raw = await self.engine.bars(account_id, symbol, tf, None, None, 3)
+            raw = await self.engine.bars(account_id, symbol, tf, None, None, 3, priority="bulk")
             if raw:
                 ph = int(raw[-1]["time"]) % size
         except Exception:  # noqa: BLE001 - offline: buckets on UTC
