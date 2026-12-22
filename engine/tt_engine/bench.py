@@ -53,6 +53,23 @@ def pct(xs: list[float], q: float) -> float:
     return s[min(len(s) - 1, int(round(q * (len(s) - 1))))]
 
 
+REQUOTE_RETCODES = {10004, 10020}  # requote / price changed: retry with a fresh price
+
+
+def close_with_retry(worker: Any, ticket: int, attempts: int = 5) -> tuple[Any, list[int]]:
+    """Close a bench position, retrying requotes. A single requote used to abort the
+    whole bench and leave the position open (2026-12-22: order 5 of 20, retcode 10004)."""
+    codes: list[int] = []
+    res = None
+    for attempt in range(attempts):
+        res = worker.call("close_position", ticket)
+        codes.append(res.retcode)
+        if res.ok or res.retcode not in REQUOTE_RETCODES:
+            break
+        time.sleep(0.3)
+    return res, codes
+
+
 def run(account: str, symbol: str, orders: int, settings_path: Path | None) -> dict[str, Any]:
     settings = load_settings(settings_path)
     cfg = settings.account(account)
@@ -65,6 +82,8 @@ def run(account: str, symbol: str, orders: int, settings_path: Path | None) -> d
         inst = worker.call("instrument", bsym)
         sl_points = max(inst.stops_level_points + 50, 500)
         opens, closes, slips, codes = [], [], [], []
+        completed = 0
+        failures = 0
         for i in range(min(orders, MAX_ORDERS)):
             check_demo(cfg, worker.call("account_info"))  # the terminal could have switched accounts
             tick = worker.call("tick", bsym)
@@ -76,21 +95,25 @@ def run(account: str, symbol: str, orders: int, settings_path: Path | None) -> d
             opens.append((time.perf_counter() - t0) * 1000)
             codes.append(res.retcode)
             if not res.ok or not res.position_ticket:
+                failures += 1
                 print(f"order {i}: not filled, retcode {res.retcode} {res.message}", file=sys.stderr)
                 continue
             if res.fill_price:
                 slips.append((res.fill_price - tick.ask) / inst.point)
             t1 = time.perf_counter()
-            cres = worker.call("close_position", res.position_ticket)
+            cres, ccodes = close_with_retry(worker, res.position_ticket)
             closes.append((time.perf_counter() - t1) * 1000)
-            codes.append(cres.retcode)
+            codes.extend(ccodes)
             if not cres.ok:
+                failures += 1
                 print(f"order {i}: CLOSE FAILED retcode {cres.retcode} {cres.message}; close ticket {res.position_ticket} by hand", file=sys.stderr)
                 break
+            completed += 1
             time.sleep(1.0)
         r = lambda xs: {"p50": round(pct(xs, 0.5), 1), "p95": round(pct(xs, 0.95), 1), "max": round(max(xs), 1) if xs else None}
         return {
-            "account": account, "symbol": bsym, "orders": len(opens), "lot": inst.min_lot,
+            "account": account, "symbol": bsym, "orders": len(opens), "completed": completed,
+            "failures": failures, "lot": inst.min_lot,
             "send_ms": r(opens), "close_ms": r(closes),
             "slippage_points": {"mean": round(statistics.fmean(slips), 2) if slips else None, "worst": max(slips, key=abs) if slips else None},
             "retcodes": sorted(set(codes)),
@@ -111,10 +134,14 @@ def main(argv: list[str] | None = None) -> int:
         print("refused: pass --confirm-demo only after Junait has said yes to a demo order test", file=sys.stderr)
         return 2
     try:
-        print(json.dumps(run(a.account, a.symbol, a.orders, a.settings), indent=1))
+        result = run(a.account, a.symbol, a.orders, a.settings)
+        print(json.dumps(result, indent=1))
     except Refused as e:
         print(str(e), file=sys.stderr)
         return 3
+    if result["failures"] or result["completed"] < min(a.orders, MAX_ORDERS):
+        print("bench incomplete: not every order round-tripped", file=sys.stderr)
+        return 1
     return 0
 
 
