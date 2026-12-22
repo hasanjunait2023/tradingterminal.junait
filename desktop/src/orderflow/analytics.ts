@@ -2,6 +2,7 @@
 // walls and absorption hints, as computed by the engine (/orderflow/analytics). The pure helpers are
 // unit-tested; the draw functions only paint what they are given.
 import type { FpBar } from './model.ts';
+import { topWalls, wallLabel } from './bookmap.ts';
 
 export interface Zone { t: number; side: 'buy' | 'sell'; lo: number; hi: number; rows: number; ended_t: number | null }
 export interface NakedPoc { t: number; price: number; scope: 'bar' | 'day'; volume: number }
@@ -195,7 +196,8 @@ export function drawFootprintOverlay(ctx: CanvasRenderingContext2D, g: FpGeom, b
 
 /** Walls as bars along the right edge of the price area, on the footprint and the heatmap alike. */
 export function drawWalls(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, rowY: (p: number) => number, rowH: number,
-  walls: Wall[], fmt: (q: number) => string, width = 70) {
+  wallsIn: Wall[], fmt: (q: number) => string, width = 70, nowMs = Date.now(), dec = 2) {
+  const walls = topWalls(wallsIn, 8);
   if (!walls.length) return;
   const max = Math.max(...walls.map((w) => w.size));
   ctx.save();
@@ -211,7 +213,13 @@ export function drawWalls(ctx: CanvasRenderingContext2D, mainW: number, mainH: n
     ctx.strokeStyle = c + 'a0'; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(0, Math.round(y + h / 2) + 0.5); ctx.lineTo(mainW - len, Math.round(y + h / 2) + 0.5); ctx.stroke();
     ctx.setLineDash([]);
-    if (rowH >= 8) { ctx.fillStyle = '#ffffffe0'; ctx.fillText(`${fmt(w.size)} ×${w.ratio.toFixed(0)}`, mainW - 4, y + h / 2); }
+    if (rowH >= 8) {
+      const txt = wallLabel(w, nowMs, fmt, dec);
+      const tw = ctx.measureText(txt).width;
+      ctx.fillStyle = '#000000a8'; ctx.fillRect(mainW - tw - 10, y + h / 2 - 8, tw + 8, 16);
+      ctx.fillStyle = w.persistent ? '#ffffffe0' : '#ffffff90'; // flash walls read fainter than held ones
+      ctx.fillText(txt, mainW - 6, y + h / 2);
+    }
   }
   ctx.restore();
 }

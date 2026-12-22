@@ -10,11 +10,12 @@ import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percenti
 import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
+import { classifyBook, depthSeries, heatScale, rasterizeHeat, thinDepth, uniformCols, visibleRange, type BookInfo, type HeatRaster } from './bookmap';
 import { ReplayBar } from './ReplayBar';
 
 type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
-const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 48, RIGHT_PAD = 36;
+const AXIS_W = 66, DOM_W = 210, CVD_H = 60, STATS_H = 48, DEPTH_H = 46, RIGHT_PAD = 36;
 const LUT = heatPalette();
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
@@ -28,6 +29,7 @@ export function OrderFlowPanel() {
   const [step, setStep] = useState(() => localStorage.getItem('tt.of.step') || 'auto');
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('tt.of.mode') as Mode) || 'heatmap');
   const [showDom, setShowDom] = useState(true);
+  const [showDepth, setShowDepth] = useState(() => localStorage.getItem('tt.of.depth') !== '0');
   const [sources, setSources] = useState<{ id: string; label: string }[]>([]);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -46,6 +48,13 @@ export function OrderFlowPanel() {
     ? (resolution.kind === 'mapped' ? { source: resolution.mapping.source, symbol: resolution.mapping.symbol } : null)
     : { source, symbol };
   const effSource = eff?.source ?? '', effSymbol = eff?.symbol ?? '';
+  // Book kind is labelled in EVERY mode (follow or manual): real crypto venue book vs
+  // FX/gold futures proxy vs sim/replay. A proxy must never read as the broker instrument.
+  const book: BookInfo | null = effSource && effSymbol ? classifyBook(effSource, effSymbol, {
+    chart: following && resolution.kind === 'mapped' ? resolution.chart : undefined,
+    proxy: following && resolution.kind === 'mapped' ? resolution.mapping.proxy : undefined,
+    note: following && resolution.kind === 'mapped' ? resolution.mapping.note : undefined,
+  }) : null;
   const saveMappings = (rows: OfMapping[] | null) => {
     if (rows === null) { localStorage.removeItem('tt.of.map'); setMappings(loadMappings(null)); }
     else { localStorage.setItem('tt.of.map', JSON.stringify(rows)); setMappings(rows); }
@@ -56,8 +65,9 @@ export function OrderFlowPanel() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const model = useRef(new OrderFlowModel());
   const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0 });
-  const ui = useRef({ mode, showDom, dirty: true, hover: null as null | { x: number; y: number }, fx, cluster });
-  ui.current.mode = mode; ui.current.showDom = showDom; ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
+  const ui = useRef({ mode, showDom, showDepth, book, dirty: true, hover: null as null | { x: number; y: number }, fx, cluster });
+  ui.current.mode = mode; ui.current.showDom = showDom; ui.current.showDepth = showDepth; ui.current.book = book;
+  ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
   const markDirty = useCallback(() => { ui.current.dirty = true; }, []);
   const openReplay = (sid: string) => {
     if (source !== 'replay') localStorage.setItem('tt.of.prev', JSON.stringify({ source, symbol }));
@@ -73,7 +83,8 @@ export function OrderFlowPanel() {
     localStorage.setItem('tt.of.src', source); localStorage.setItem('tt.of.sym', symbol);
     localStorage.setItem('tt.of.tf', String(tf)); localStorage.setItem('tt.of.step', step); localStorage.setItem('tt.of.mode', mode);
     localStorage.setItem('tt.of.follow', follow ? '1' : '0'); localStorage.setItem('tt.of.cluster', cluster);
-  }, [source, symbol, tf, step, mode, follow, cluster]);
+    localStorage.setItem('tt.of.depth', showDepth ? '1' : '0');
+  }, [source, symbol, tf, step, mode, follow, cluster, showDepth]);
 
   useEffect(() => { api('/orderflow/sources').then(setSources).catch(() => {}); }, []);
 
@@ -120,6 +131,7 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleCols: -1 };
     let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
@@ -138,7 +150,7 @@ export function OrderFlowPanel() {
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw(ctx, off, offCtx, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.hover, ui.current.fx, ui.current.cluster);
+      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster);
     };
     raf = requestAnimationFrame(loop);
 
@@ -217,11 +229,13 @@ export function OrderFlowPanel() {
           <span className={sl.kind === 'proxy' ? 'warn' : sl.kind === 'real' ? 'good' : 'muted'} title={sl.title}>{sl.text}</span>
         ); })() : null}
         <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder (display only — clicking it never places an order)">DOM · display only</button>
+        <button className={showDepth ? 'on' : ''} onClick={() => setShowDepth(!showDepth)} title="Depth-history strip under the heatmap: total resting bid vs ask size in the visible band over time">Depth history</button>
+        {book ? <span className={`of-book-badge of-book-${book.kind}`} title={book.detail}>{book.badge}</span> : null}
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan · double-click: follow</span>
       </div>
-      {following && resolution.kind === 'mapped' && resolution.mapping.proxy
-        ? <div className="of-banner" role="note">⚠ {bannerText(resolution)}</div> : null}
+      {book?.warn
+        ? <div className="of-banner" role="note">⚠ {following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}</div> : null}
       {following && resolution.kind === 'unmapped'
         ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
       {showMap ? <MappingTable mappings={mappings} onChange={saveMappings} /> : null}
@@ -232,13 +246,17 @@ export function OrderFlowPanel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
-  w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, hover: { x: number; y: number } | null,
+interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleCols: number }
+
+function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D, cache: HeatCache,
+  w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, showDepth: boolean,
+  book: BookInfo | null, hover: { x: number; y: number } | null,
   fx: FxSettings = FX_DEFAULT, cluster: ClusterMode = 'bidask') {
   const domW = showDom ? DOM_W : 0;
   const mainW = w - AXIS_W - domW;
   const statsH = mode === 'footprint' ? STATS_H : 0;
-  const mainH = h - CVD_H - statsH;
+  const depthH = mode === 'heatmap' && showDepth ? DEPTH_H : 0;
+  const mainH = h - CVD_H - statsH - depthH;
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
   ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
   ctx.textBaseline = 'middle';
@@ -272,7 +290,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     const y = Math.round(rowY(p)) + 0.5;
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mainW, y); ctx.stroke();
   }
-  if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, mainW, mainH, m, v, topRow, nRows, rowY);
+  if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, cache, mainW, mainH, m, v, topRow, nRows, rowY, book);
   else if (mode === 'tpo') drawTpo(ctx, mainW, mainH, m, v, rowY);
   else drawFootprint(ctx, mainW, mainH, m, v, rowY, cluster, fx.ratio);
   if (mode === 'footprint') {
@@ -280,7 +298,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     const xOfIndex = (i: number) => mainW - RIGHT_PAD / 2 - (n - first - i) * bw + (v.barOff - first) * bw;
     drawFootprintOverlay(ctx, { mainW, mainH, rowH: v.rowH, barW: bw, xOfIndex, rowY }, m.bars, m.analytics, fx);
   }
-  if (fx.walls && m.analytics && mode !== 'tpo') drawWalls(ctx, mainW, mainH, rowY, v.rowH, m.analytics.walls, fmtQty);
+  if (fx.walls && m.analytics && mode !== 'tpo') drawWalls(ctx, mainW, mainH, rowY, v.rowH, m.analytics.walls, fmtQty, 70, m.nowMs(), dec);
   // last price line
   const ly = Math.round(yOf(m.last)) + 0.5;
   ctx.strokeStyle = C.last; ctx.setLineDash([4, 3]);
@@ -290,7 +308,8 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   drawAxis(ctx, mainW, mainH, m, v, nRows, rowPrice, rowY, yOf, dec, every);
   if (showDom) drawDom(ctx, mainW + AXIS_W, domW, mainH, m, v, nRows, rowPrice, rowY);
   if (mode === 'footprint') drawStats(ctx, mainW, mainH, m, v);
-  drawCvd(ctx, mainW, mainH + statsH, m, v, mode);
+  if (depthH) drawDepthHistory(ctx, mainW, mainH, depthH, m, v, book);
+  drawCvd(ctx, mainW, mainH + statsH + depthH, m, v, mode);
 
   if (hover && hover.x < mainW && hover.y < mainH) {
     const p = m.rowOf(v.center + ((mainH / 2 - hover.y) / v.rowH) * step);
@@ -317,46 +336,58 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
 }
 
 function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
-  mainW: number, mainH: number, m: OrderFlowModel, v: View, topRow: number, nRows: number, rowY: (p: number) => number) {
+  cache: HeatCache, mainW: number, mainH: number, m: OrderFlowModel, v: View, topRow: number, nRows: number,
+  rowY: (p: number) => number, book: BookInfo | null) {
   const now = m.nowMs() - v.timeOff;
   const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
   const step = m.step;
-  // visible columns
-  let i0 = m.heat.length;
-  while (i0 > 0 && xOf(m.heat[i0 - 1].t) > -4) i0--;
-  const cols = m.heat.slice(i0).filter((c) => xOf(c.t) < mainW);
-  if (cols.length) {
-    const sample: number[] = [];
-    for (let k = Math.max(0, cols.length - 120); k < cols.length; k++) for (const s of cols[k].sizes) if (s > 0) sample.push(s);
-    const scale = percentile(sample, 0.97);
-    if (off.width !== cols.length || off.height !== nRows) { off.width = cols.length; off.height = nRows; }
-    const img = offCtx.createImageData(cols.length, nRows);
-    const data = img.data;
-    cols.forEach((c, x) => {
-      for (let j = 0; j < c.sizes.length; j++) {
-        const s = c.sizes[j];
-        if (!(s > 0)) continue;
-        const p = c.base + j * c.step;
-        const r = Math.round((topRow - p) / step);
-        if (r < 0 || r >= nRows) continue;
-        const k = Math.min(255, Math.floor(Math.pow(Math.min(1, s / scale), 0.6) * 255));
-        const o = (r * cols.length + x) * 4, l = k * 4;
-        data[o] = LUT[l]; data[o + 1] = LUT[l + 1]; data[o + 2] = LUT[l + 2]; data[o + 3] = LUT[l + 3];
+  // visible columns by binary search (no scan/slice/filter allocation per frame)
+  const [i0, i1] = visibleRange(m.heat, now - (mainW + 8) * v.msPerPx, now + RIGHT_PAD * v.msPerPx);
+  if (i1 > i0) {
+    // Colour scale + raster are recomputed only when a column lands or the price window
+    // moves — a pure time-scroll frame reuses the raster and costs one drawImage.
+    if (cache.scaleCols !== m.heat.length) { cache.scale = heatScale(m.heat, i0, i1); cache.scaleCols = m.heat.length; }
+    const key = `${i0}:${i1}:${topRow}:${step}:${nRows}:${cache.scale}`;
+    if (cache.key !== key) {
+      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster);
+      if (off.width !== cache.raster.width || off.height !== cache.raster.height) {
+        off.width = cache.raster.width; off.height = cache.raster.height; cache.img = null;
       }
-    });
-    offCtx.putImageData(img, 0, 0);
+      if (!cache.img) cache.img = offCtx.createImageData(cache.raster.width, cache.raster.height);
+      cache.img.data.set(cache.raster.data);
+      offCtx.putImageData(cache.img, 0, 0);
+      cache.key = key;
+    }
     ctx.imageSmoothingEnabled = false;
-    const yTop = rowY(topRow);
-    for (let x = 0; x < cols.length; x++) {
-      const x0 = xOf(cols[x].t);
-      const x1 = x + 1 < cols.length ? xOf(cols[x + 1].t) : Math.min(mainW - RIGHT_PAD, x0 + m.heatEveryMs / v.msPerPx);
-      if (x1 - x0 > 0) ctx.drawImage(off, x, 0, 1, nRows, x0, yTop, Math.max(1, x1 - x0), nRows * v.rowH);
+    const yTop = rowY(topRow), hPx = nRows * v.rowH;
+    if (uniformCols(m.heat, i0, i1, m.heatEveryMs)) {
+      const x0 = xOf(m.heat[i0].t);
+      const x1 = Math.min(mainW - RIGHT_PAD, xOf(m.heat[i1 - 1].t) + m.heatEveryMs / v.msPerPx);
+      if (x1 > x0) ctx.drawImage(off, 0, 0, i1 - i0, nRows, x0, yTop, Math.max(1, x1 - x0), hPx);
+    } else {
+      for (let x = i0; x < i1; x++) {
+        const x0 = xOf(m.heat[x].t);
+        const x1 = x + 1 < i1 ? xOf(m.heat[x + 1].t) : Math.min(mainW - RIGHT_PAD, x0 + m.heatEveryMs / v.msPerPx);
+        if (x1 - x0 > 0) ctx.drawImage(off, x - i0, 0, 1, nRows, x0, yTop, Math.max(1, x1 - x0), hPx);
+      }
     }
   }
-  // trade bubbles
-  const qtys = m.dots.slice(-800).map((d) => d.qty);
-  const ref = m.bigTrade > 0 ? m.bigTrade : percentile(qtys, 0.98);
-  for (const d of m.dots) {
+  // book-kind corner label: the canvas itself says real vs proxy, even in a screenshot
+  if (book) {
+    ctx.font = 'bold 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left';
+    const tw = ctx.measureText(book.badge).width;
+    ctx.fillStyle = book.kind === 'real' ? '#12351fdc' : '#4a3410dc';
+    ctx.fillRect(6, 6, tw + 12, 18);
+    ctx.fillStyle = book.kind === 'real' ? '#7ee2a8' : '#ffd479';
+    ctx.fillText(book.badge, 12, 15);
+    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
+  }
+  // trade bubbles (visible window only, newest 800)
+  const ref = m.bigTrade > 0 ? m.bigTrade : percentile(m.dots.slice(-800).map((d) => d.qty), 0.98);
+  let d0 = m.dots.length;
+  while (d0 > 0 && xOf(m.dots[d0 - 1].t) > -24) d0--;
+  for (let di = Math.max(d0, m.dots.length - 800); di < m.dots.length; di++) {
+    const d = m.dots[di];
     const x = xOf(d.t);
     if (x < -20 || x > mainW) continue;
     const y = rowY(m.rowOf(d.price)) + v.rowH / 2;
@@ -385,6 +416,37 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     const x = xOf(t);
     if (x > 20 && x < mainW - 20) ctx.fillText(new Date(t).toTimeString().slice(0, 8), x, mainH - 8);
   }
+}
+
+/** Depth-history strip: resting bid vs ask totals in the heatmap band over the visible time
+ *  window (same x axis as the heatmap), with the current imbalance. History is the sampled
+ *  columns the engine already sends — up to 30 min held live. */
+function drawDepthHistory(ctx: CanvasRenderingContext2D, mainW: number, y0: number, hgt: number,
+  m: OrderFlowModel, v: View, book: BookInfo | null) {
+  ctx.fillStyle = '#141518'; ctx.fillRect(0, y0, mainW + AXIS_W, hgt);
+  ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
+  const now = m.nowMs() - v.timeOff;
+  const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
+  const pts = thinDepth(depthSeries(m.heat, now - mainW * v.msPerPx, now), Math.max(60, Math.floor(mainW / 2)));
+  ctx.font = '10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = C.muted;
+  const last = pts[pts.length - 1];
+  const label = last
+    ? `Depth history${book?.kind === 'proxy' ? ' (proxy book)' : ''}  bid ${fmtQty(last.bid)}  ask ${fmtQty(last.ask)}  imbalance ${last.imbalance >= 0 ? '+' : ''}${(last.imbalance * 100).toFixed(0)}%`
+    : 'Depth history — waiting for book columns…';
+  ctx.fillText(label, 6, y0 + 9);
+  if (pts.length < 2) return;
+  let hi = 1;
+  for (const p of pts) hi = Math.max(hi, p.bid, p.ask);
+  const yOf = (q: number) => y0 + hgt - 3 - (q / hi) * (hgt - 20);
+  const line = (pick: (p: typeof pts[number]) => number, color: string, fill: string) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => { const x = xOf(p.t), y = yOf(pick(p)); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
+    ctx.lineTo(xOf(pts[pts.length - 1].t), y0 + hgt - 3); ctx.lineTo(xOf(pts[0].t), y0 + hgt - 3); ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+  };
+  line((p) => p.bid, '#3d8bfd', '#3d8bfd22');
+  line((p) => p.ask, '#ff6b6b', '#ff6b6b22');
 }
 
 function drawFootprint(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View,
@@ -575,7 +637,11 @@ function drawDom(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: nu
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = C.muted; ctx.textAlign = 'center';
   ctx.fillText('Bids', x0 + colW / 2, 8); ctx.fillText('Asks', x0 + colW * 1.5, 8); ctx.fillText('Traded', x0 + colW * 2.5, 8);
   ctx.fillStyle = '#1a1b1e'; ctx.fillRect(x0, mainH - 16, w, 16);
-  ctx.fillStyle = C.muted; ctx.fillText('DOM · display only', x0 + w / 2, mainH - 8);
+  ctx.fillStyle = C.muted;
+  const bidTot = rows.reduce((a, r) => a + r.bid, 0), askTot = rows.reduce((a, r) => a + r.ask, 0);
+  const imb = bidTot + askTot > 0 ? ((bidTot - askTot) / (bidTot + askTot)) * 100 : 0;
+  const spread = bb != null && ba != null ? `spread ${fmtQty(ba - bb)} · ` : '';
+  ctx.fillText(`${spread}imb ${imb >= 0 ? '+' : ''}${imb.toFixed(0)}% · DOM display only`, x0 + w / 2, mainH - 8);
 }
 
 function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View) {

@@ -184,17 +184,27 @@ class Book:
 
     def grouped(self, step: float, rows: int) -> tuple[float, list[float]]:
         """Sizes bucketed by step around mid, `rows` buckets each side. Returns (lowest row price, sizes)."""
+        base, sizes, _depth = self.grouped_depth(step, rows)
+        return (base, sizes)
+
+    def grouped_depth(self, step: float, rows: int) -> tuple[float, list[float], list[float]]:
+        """grouped() plus depth=[mid, bid_total, ask_total] inside the same band, so the UI can
+        draw a depth-history strip (resting size per side over time) without re-splitting the
+        merged heatmap sizes. Totals count only levels that land in the band."""
         m = self.mid()
         if m is None:
-            return (0.0, [])
+            return (0.0, [], [])
         base = bucket(m, step) - rows * step
         out = [0.0] * (2 * rows + 1)
-        for side in (self.bids, self.asks):
+        totals = [0.0, 0.0]  # bids, asks
+        for k, side in enumerate((self.bids, self.asks)):
             for p, q in side.items():
                 i = int(round((bucket(p, step) - base) / step))
                 if 0 <= i < len(out):
                     out[i] += q
-        return (round(base, 10), [round(x, 8) for x in out])
+                    totals[k] += q
+        depth = [round(m, 10), round(totals[0], 8), round(totals[1], 8)]
+        return (round(base, 10), [round(x, 8) for x in out], depth)
 
 
 class HeatmapHistory:
@@ -203,19 +213,19 @@ class HeatmapHistory:
     def __init__(self, every_ms: int = 500, max_cols: int = 1200, rows: int = 150) -> None:
         self.every_ms = every_ms
         self.rows = rows
-        self.cols: deque[tuple[int, float, float, list[float]]] = deque(maxlen=max_cols)  # (t, base, step, sizes)
+        self.cols: deque[tuple[int, float, float, list[float], list[float]]] = deque(maxlen=max_cols)  # (t, base, step, sizes, depth)
         self._last = 0
 
-    def sample(self, now_ms: int, book: Book, step: float) -> Optional[tuple[int, float, float, list[float]]]:
+    def sample(self, now_ms: int, book: Book, step: float) -> Optional[tuple[int, float, float, list[float], list[float]]]:
         if now_ms - self._last < self.every_ms:
             return None
-        base, sizes = book.grouped(step, self.rows)
+        base, sizes, depth = book.grouped_depth(step, self.rows)
         if not sizes:
             return None
         self._last = now_ms
-        col = (now_ms, base, step, sizes)
+        col = (now_ms, base, step, sizes, depth)
         self.cols.append(col)
         return col
 
     def snapshot(self, n: int = 1200) -> list[list[Any]]:
-        return [[t, b, s, z] for t, b, s, z in list(self.cols)[-n:]]
+        return [[t, b, s, z, d] for t, b, s, z, d in list(self.cols)[-n:]]
