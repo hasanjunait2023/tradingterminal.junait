@@ -22,7 +22,8 @@
     "test:e2e": "playwright test",
     "test:e2e:smoke": "playwright test --project=smoke",
     "test:e2e:legacy": "playwright test --project=legacy",
-    "test:e2e:install": "playwright install chromium"
+    "test:e2e:install": "playwright install chromium",
+    "perf:budget": "node scripts/perf-budget.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
