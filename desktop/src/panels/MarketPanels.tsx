@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { useApp, toast } from '../lib/store';
 import { setChartSymbol } from '../lib/chartBridge';
 import { digitsFor, formatPrice } from './watchlistRules';
+import { NEWS_CURRENCIES, filterNews, newsAgeLabel, newsStaleBanner, newsTags, type NewsItem } from './newsRules.ts';
 
 const rating = (v: number | null | undefined) => (v == null ? '—' : v > 0.5 ? 'Strong buy' : v > 0.1 ? 'Buy' : v >= -0.1 ? 'Neutral' : v >= -0.5 ? 'Sell' : 'Strong sell');
 const ratingTone = (v: number | null | undefined) => (v == null ? '' : v > 0.1 ? 'good' : v < -0.1 ? 'bad' : 'muted');
@@ -88,20 +89,43 @@ export function Calendar() {
 }
 
 export function News() {
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<NewsItem[]>([]);
   const [q, setQ] = useState('');
+  const [cur, setCur] = useState('');
+  const [imp, setImp] = useState('');
   const [err, setErr] = useState('');
-  const load = (force = false) => api<any[]>(`/news${force ? '?force=true' : ''}`).then((r) => { setItems(r); setErr(r.length ? '' : 'No headlines (the PC may be offline, or the feeds are unreachable).'); }).catch((e) => setErr(e.message));
+  const [now, setNow] = useState(Date.now());
+  const load = (force = false) => api<NewsItem[]>(`/news${force ? '?force=true' : ''}`).then((r) => { setItems(r); setNow(Date.now()); setErr(r.length ? '' : 'No headlines (the PC may be offline, or the feeds are unreachable).'); }).catch((e) => setErr(e.message));
   useEffect(() => { load(); const t = setInterval(() => load(), 300_000); return () => clearInterval(t); }, []);
-  const shown = items.filter((n) => !q || (n.title + n.summary).toLowerCase().includes(q.toLowerCase()));
+  const shown = filterNews(items, q, cur, imp);
+  const banner = newsStaleBanner(items, now);
   return (
     <div className="table-panel">
-      <div className="panel-bar"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter (gold, fed, ecb…)" /><button onClick={() => load(true)}>Refresh</button></div>
+      <div className="panel-bar wrap">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter (gold, fed, XAUUSD…)" />
+        <select value={cur} onChange={(e) => setCur(e.target.value)} aria-label="News currency"><option value="">All currencies</option>{NEWS_CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select>
+        <select value={imp} onChange={(e) => setImp(e.target.value)} aria-label="News importance" title="Importance is a keyword heuristic, not a wire rating">
+          <option value="">All importance</option><option value="medium">High + medium</option><option value="high">High only</option>
+        </select>
+        <span className="muted">importance: keyword heuristic</span>
+        <button onClick={() => load(true)}>Refresh</button>
+      </div>
       {err && <div className="placeholder">{err}</div>}
-      <div className="news">{shown.map((n, i) => (
-        <a key={i} className="news-item" href={n.link} target="_blank" rel="noreferrer">
-          <span className="muted">{n.time_ms ? new Date(n.time_ms).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : ''} · {n.source}</span>
-          <b>{n.title}</b>{n.summary && <span className="muted">{n.summary}</span>}
+      {banner && <div className="placeholder warn">{banner}</div>}
+      {!err && items.length > 0 && shown.length === 0 && <div className="placeholder">No headlines match this filter.</div>}
+      <div className="news">{shown.map((n) => (
+        <a key={n.link} className="news-item" href={n.link} target="_blank" rel="noreferrer">
+          <span className="muted">
+            {n.time_ms ? new Date(n.time_ms).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'no date'}
+            {newsAgeLabel(n.time_ms, now) && ` (${newsAgeLabel(n.time_ms, now)})`} · {n.source}
+            {(n.sources?.length ?? 1) > 1 && ` +${(n.sources?.length ?? 1) - 1} more`}
+            {(n.importance === 'high' || n.importance === 'medium') && <span className={`news-imp ${n.importance}`}> {n.importance}</span>}
+            {n.partial ? <span className="news-stale"> partial</span>
+              : n.stale && <span className="news-stale"> stale</span>}
+          </span>
+          <b>{n.title}</b>
+          {newsTags(n) && <span className="news-tags">{newsTags(n)}</span>}
+          {n.summary && <span className="muted">{n.summary}</span>}
         </a>
       ))}</div>
     </div>

@@ -124,7 +124,7 @@ Start the app again (`scripts\start.ps1`), still on Paper. Same pattern: Junait 
    Metrics, equity and trades appear, and the Monte Carlo panel under the result runs and shows percentiles and the
    chance of hitting the drawdown limit. Then Optimize: one or two parameters, Sweep (heatmap) gives a heatmap;
    Walk-forward gives folds with an efficiency %. Also run one Pine library strategy and check its Monte Carlo panel.
-8. **Pine templates**: the Library lists 28 templates; add one of the new ones (for example "Trend: Parabolic SAR flip")
+8. **Pine templates**: the Library lists 36 templates; add one of the new ones (for example "Trend: Ichimoku cloud breakout")
    to the chart. If a toast says the Pine engine file is missing, run `cd desktop; npm run pine-worker; cd ..`,
    restart, and log it.
 9. **Trader indicators** (indicator search): "EMA stack", "EMA 9/15 cross with EMA 200 filter", "ATR trailing stop

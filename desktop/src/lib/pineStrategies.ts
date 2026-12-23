@@ -1,6 +1,6 @@
 // Classic strategy library (trend, breakout, reversal, candles), written for this app from the
 // textbook rules of each idea. Every one sizes by risk % with a stop, like the other templates.
-import type { PineTemplate } from './pineLibrary';
+import type { PineTemplate } from './pineLibrary.ts';
 
 const header = (title: string) => `//@version=5
 strategy("${title}", overlay=true, initial_capital=10000, default_qty_type=strategy.fixed, commission_type=strategy.commission.cash_per_contract, commission_value=0, pyramiding=0)
@@ -250,5 +250,186 @@ if ta.crossover(close, ts)
     strategy.entry("L", strategy.long, qty=qtyFor(close, ts))
 if ta.crossunder(close, ts)
     strategy.entry("S", strategy.short, qty=qtyFor(close, ts))
+`),
+  // ----- more classics (2026-12-23): each with an explicit stop exit, no lookahead -----
+  S('ichimoku-cloud', 'Trend', 'Ichimoku cloud breakout', `
+tenkanLen = input.int(9, "Tenkan length")
+kijunLen = input.int(26, "Kijun length")
+senkouLen = input.int(52, "Senkou B length")
+rr = input.float(2.0, "Target R")
+mid(len) => (ta.highest(high, len) + ta.lowest(low, len)) / 2
+tenkan = mid(tenkanLen)
+kijun = mid(kijunLen)
+senkouA = (tenkan + kijun) / 2
+senkouB = mid(senkouLen)
+// the cloud under the current bar was plotted from values 26 bars ago: no lookahead
+cloudTop = math.max(senkouA[26], senkouB[26])
+cloudBot = math.min(senkouA[26], senkouB[26])
+plot(tenkan, "Tenkan", color.blue)
+plot(kijun, "Kijun", color.red)
+plot(senkouA, "Senkou A", color.green, offset=26)
+plot(senkouB, "Senkou B", color.orange, offset=26)
+var float longStop = na
+var float shortStop = na
+if ta.crossover(close, cloudTop) and tenkan > kijun and strategy.position_size == 0
+    longStop := math.min(cloudBot, close - atrStop * a)
+    strategy.entry("L", strategy.long, qty=qtyFor(close, longStop))
+    strategy.exit("L x", "L", stop=longStop, limit=close + rr * (close - longStop))
+if ta.crossunder(close, cloudBot) and tenkan < kijun and strategy.position_size == 0
+    shortStop := math.max(cloudTop, close + atrStop * a)
+    strategy.entry("S", strategy.short, qty=qtyFor(close, shortStop))
+    strategy.exit("S x", "S", stop=shortStop, limit=close - rr * (shortStop - close))
+`),
+  S('ema-pullback', 'Trend', 'EMA pullback continuation', `
+fastLen = input.int(20, "Fast EMA")
+slowLen = input.int(50, "Slow EMA")
+adxMin = input.int(20, "ADX at least")
+rr = input.float(2.0, "Target R")
+fast = ta.ema(close, fastLen)
+slow = ta.ema(close, slowLen)
+[_, _, adx] = ta.dmi(14, 14)
+plot(fast, "Fast EMA", color.orange)
+plot(slow, "Slow EMA", color.blue)
+trendUp = fast > slow and close > slow and adx >= adxMin
+trendDn = fast < slow and close < slow and adx >= adxMin
+// price dipped to the fast EMA inside the trend and closes back through it
+if trendUp and ta.crossover(close, fast) and strategy.position_size == 0
+    stop = math.min(ta.lowest(low, 5), close - a)
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop, limit=close + rr * (close - stop))
+if trendDn and ta.crossunder(close, fast) and strategy.position_size == 0
+    stop = math.max(ta.highest(high, 5), close + a)
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop, limit=close - rr * (stop - close))
+`),
+  S('opening-range', 'Breakout', 'Opening range breakout (UTC)', `
+startHour = input.int(13, "Range start hour UTC")
+rangeMins = input.int(30, "Range minutes", minval=5)
+endHour = input.int(20, "Close all hour UTC")
+mins = hour(time, "UTC") * 60 + minute(time, "UTC")
+dayKey = dayofmonth(time, "UTC") + month(time, "UTC") * 32
+var int lastDay = na
+var float rHi = na
+var float rLo = na
+var bool traded = false
+if dayKey != lastDay
+    lastDay := dayKey
+    rHi := na
+    rLo := na
+    traded := false
+inRange = mins >= startHour * 60 and mins < startHour * 60 + rangeMins
+if inRange
+    rHi := na(rHi) ? high : math.max(rHi, high)
+    rLo := na(rLo) ? low : math.min(rLo, low)
+plot(rHi, "Range high", color.teal, style=plot.style_linebr)
+plot(rLo, "Range low", color.teal, style=plot.style_linebr)
+afterRange = mins >= startHour * 60 + rangeMins and mins < endHour * 60
+if afterRange and not traded and strategy.position_size == 0 and not na(rHi) and close > rHi
+    traded := true
+    strategy.entry("L", strategy.long, qty=qtyFor(close, rLo))
+    strategy.exit("L x", "L", stop=rLo, limit=close + (rHi - rLo))
+if afterRange and not traded and strategy.position_size == 0 and not na(rLo) and close < rLo
+    traded := true
+    strategy.entry("S", strategy.short, qty=qtyFor(close, rHi))
+    strategy.exit("S x", "S", stop=rHi, limit=close - (rHi - rLo))
+if mins >= endHour * 60
+    strategy.close_all("Session end")
+`),
+  S('obv-breakout', 'Breakout', 'Price breakout confirmed by OBV (tick volume on FX)', `
+len = input.int(20, "Channel length")
+rr = input.float(2.0, "Target R")
+hi = ta.highest(high, len)[1]
+lo = ta.lowest(low, len)[1]
+obv = ta.obv
+obvTrend = ta.ema(obv, len)
+plot(hi, "Upper", color.teal)
+plot(lo, "Lower", color.teal)
+if close > hi and obv > obvTrend and obv > obv[1] and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop, limit=close + rr * (close - stop))
+if close < lo and obv < obvTrend and obv < obv[1] and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop, limit=close - rr * (stop - close))
+`),
+  S('bb-keltner-squeeze', 'Breakout', 'Bollinger inside Keltner squeeze breakout', `
+len = input.int(20, "Length")
+bbMult = input.float(2.0, "BB StdDev")
+kcMult = input.float(1.5, "Keltner ATR multiple")
+rr = input.float(2.0, "Target R")
+[mid, up, dn] = ta.bb(close, len, bbMult)
+kMid = ta.ema(close, len)
+kUp = kMid + kcMult * ta.atr(len)
+kDn = kMid - kcMult * ta.atr(len)
+squeeze = up < kUp and dn > kDn
+fired = squeeze[1] and not squeeze
+plot(up, "BB upper", color.blue)
+plot(dn, "BB lower", color.blue)
+plot(kMid, "Keltner mid", color.gray)
+bgcolor(squeeze ? color.new(color.orange, 90) : na, title="Squeeze")
+if fired and close > kMid and close > up[1] and strategy.position_size == 0
+    stop = math.min(dn, close - atrStop * a)
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop, limit=close + rr * (close - stop))
+if fired and close < kMid and close < dn[1] and strategy.position_size == 0
+    stop = math.max(up, close + atrStop * a)
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop, limit=close - rr * (stop - close))
+`),
+  S('vwap-reversion', 'Reversal', 'Session VWAP band re-entry', `
+mult = input.float(2.0, "Band stdev")
+[v, up, dn] = ta.vwap(hlc3, timeframe.change("D"), mult)
+plot(v, "VWAP", color.orange, 2)
+plot(up, "Upper band", color.gray)
+plot(dn, "Lower band", color.gray)
+// stretched past the band, then closes back inside: fade toward VWAP
+if not na(v) and ta.crossover(close, dn) and close < v and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop, limit=v)
+if not na(v) and ta.crossunder(close, up) and close > v and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop, limit=v)
+`),
+  S('cci-reversion', 'Reversal', 'CCI extreme re-entry with trend filter', `
+len = input.int(20, "CCI length")
+level = input.int(100, "Extreme level")
+useTrend = input.bool(true, "EMA 200 trend filter")
+rr = input.float(1.5, "Target R")
+c = ta.cci(close, len)
+trend = ta.ema(close, 200)
+plot(trend, "EMA 200", color.gray)
+if ta.crossover(c, -level) and (not useTrend or close > trend) and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop, limit=close + rr * (close - stop))
+if ta.crossunder(c, level) and (not useTrend or close < trend) and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop, limit=close - rr * (stop - close))
+`),
+  S('rsi2-reversion', 'Reversal', 'RSI(2) mean reversion with SMA 200 filter', `
+len = input.int(2, "RSI length")
+loLevel = input.int(10, "Buy below")
+hiLevel = input.int(90, "Sell above")
+exitLong = input.int(65, "Exit long above")
+exitShort = input.int(35, "Exit short below")
+r = ta.rsi(close, len)
+trend = ta.sma(close, 200)
+plot(trend, "SMA 200", color.gray)
+if r < loLevel and close > trend and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+if r > hiLevel and close < trend and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+if strategy.position_size > 0 and r > exitLong
+    strategy.close("L", "RSI recovered")
+if strategy.position_size < 0 and r < exitShort
+    strategy.close("S", "RSI recovered")
 `),
 ];
