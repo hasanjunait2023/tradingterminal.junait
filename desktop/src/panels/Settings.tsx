@@ -7,6 +7,7 @@ import { newsLockProblem } from './newsLockRules';
 import { riskFormToLoad } from './riskForm';
 import { AccountsLive, OpenConfirm, withConfirm, type PendingConfirm } from './AccountsLive';
 import { AppWindowSettings } from './AppWindowSettings';
+import { DesktopNotifySettings } from './DesktopNotifySettings';
 import { formFromAccount, needsReconnect, savedText } from './accountRules';
 
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
@@ -118,6 +119,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <RithmicSettings />
         <RemoteSettings />
         <AppWindowSettings />
+        <DesktopNotifySettings />
         <div className="modal-actions"><button onClick={onClose}>Close</button></div>
       </div>
     </div>

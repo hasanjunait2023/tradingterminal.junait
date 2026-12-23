@@ -67,7 +67,7 @@ const RESERVED: Record<string, string> = {
   'Ctrl+K': 'Command bar', 'Ctrl+/': 'Keyboard shortcuts', 'Alt+T': 'Switch theme',
   'Alt+1': 'Chart workspace', 'Alt+2': 'Market workspace', 'Alt+3': 'Quant workspace', 'Alt+4': 'Order flow workspace', 'Alt+5': 'Technicals workspace',
   'Ctrl+Z': 'Undo', 'Ctrl+Y': 'Redo', 'Ctrl+Shift+Z': 'Redo', 'Ctrl+Up': 'Zoom in', 'Ctrl+Down': 'Zoom out', 'Left': 'Step one candle', 'Right': 'Step one candle',
-  'Alt+R': 'Back to the default view', 'Alt+L': 'Log scale', 'Alt+A': 'Set alert', 'Alt+G': 'Jump to a date', 'Alt+Enter': 'Full-size chart in a grid', 'Ctrl+Alt+S': 'Save chart image',
+  'Alt+R': 'Back to the default view', 'Alt+L': 'Log scale', 'Alt+A': 'Price alert at the cursor', 'Alt+G': 'Jump to a date', 'Alt+Enter': 'Full-size chart in a grid', 'Ctrl+Alt+S': 'Save chart image',
   'Shift+Down': 'Replay play / pause', 'Shift+Right': 'Replay one candle ahead', 'Ctrl+Enter': 'Run Pine script',
   'Ctrl+C': 'Copy', 'Ctrl+V': 'Paste', 'Ctrl+X': 'Cut', 'Ctrl+A': 'Select all', 'Ctrl+F': 'Find', 'Ctrl+S': 'Save',
   'Ctrl+R': 'Reload', 'Ctrl+Shift+R': 'Reload', 'F5': 'Reload', 'Ctrl+W': 'Close window', 'Ctrl+Q': 'Quit', 'Ctrl+N': 'New window', 'Ctrl+T': 'New tab',

@@ -124,6 +124,10 @@ def test_every_real_write_route_is_reviewed(tmp_path):
         ("PUT", "/journal/{account_id}/{position_id}"),
         # read-only previews: a bracket template's SL / TP prices, and the risk of moving a pending order
         ("POST", "/brackets/levels"), ("POST", "/orders/{account_id}/{ticket}/move/preview"),
+        # what-if replay of closed journal trades: read-only, one heavy job at a time (like Monte Carlo)
+        ("POST", "/journal/whatif"),
+        # alert message preview: fills placeholders from the latest bars; saves and sends nothing
+        ("POST", "/alerts/preview"),
     }
     app = create_app(Engine(default_settings(), Store(tmp_path / "t.db")), "tok", start_engine=False)
     unreviewed = []

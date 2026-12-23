@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { useApp, toast } from '../lib/store';
 import { setChartSymbol } from '../lib/chartBridge';
+import { TF_LABEL } from './alertForm';
 
 const rating = (v: number | null | undefined) => (v == null ? '—' : v > 0.5 ? 'Strong buy' : v > 0.1 ? 'Buy' : v >= -0.1 ? 'Neutral' : v >= -0.5 ? 'Sell' : 'Strong sell');
 const ratingTone = (v: number | null | undefined) => (v == null ? '' : v > 0.1 ? 'good' : v < -0.1 ? 'bad' : 'muted');
@@ -13,6 +14,9 @@ export function Screener() {
   const [universe, setUniverse] = useState(() => localStorage.getItem('tt.scr.u') || DEFAULT_UNIVERSE);
   const [tf, setTf] = useState('60');
   const [cond, setCond] = useState(() => localStorage.getItem('tt.scr.c') || '');
+  // higher-timeframe trend filter (multi-timeframe condition, engine mtf.py: closed bars only)
+  const [trend, setTrend] = useState<{ tf: string; len: number; dir: string }>(() => { try { return JSON.parse(localStorage.getItem('tt.scr.t') || '') || { tf: '', len: 50, dir: 'rising' }; } catch { return { tf: '', len: 50, dir: 'rising' }; } });
+  useEffect(() => { localStorage.setItem('tt.scr.t', JSON.stringify(trend)); }, [trend]);
   const [rows, setRows] = useState<any[]>([]);
   const [sort, setSort] = useState<[string, number]>(['change_pct', -1]);
   const [busy, setBusy] = useState(false);
@@ -22,11 +26,16 @@ export function Screener() {
     if (!acc) return;
     let condition: any = null;
     if (cond.trim()) { try { condition = JSON.parse(cond); } catch (e) { toast(`Condition JSON: ${(e as Error).message}`, 'bad'); return; } }
+    if (trend.tf) {
+      const t = { left: { ind: 'ema', len: Number(trend.len) || 50, tf: trend.tf }, op: trend.dir };
+      condition = condition ? { all: [t, condition] } : t;
+    }
     setBusy(true);
     try { setRows(await api('/screener', { json: { account_id: acc, symbols: universe.split(',').map((s) => s.trim()).filter(Boolean), timeframe: tf, condition } })); }
     catch (e) { toast(`Screener: ${(e as Error).message}`, 'bad'); } finally { setBusy(false); }
   };
-  useEffect(() => { run(); }, [acc, tf]);
+  useEffect(() => { run(); }, [acc, tf, trend.tf, trend.dir]);
+  const filtered = !!cond || !!trend.tf;
   const sorted = useMemo(() => [...rows].sort((a, b) => ((a[sort[0]] ?? -1e18) > (b[sort[0]] ?? -1e18) ? 1 : -1) * sort[1]), [rows, sort]);
   const th = (k: string, label: string) => <th className="clickable" onClick={() => setSort([k, sort[0] === k ? -sort[1] : -1])}>{label}{sort[0] === k ? (sort[1] > 0 ? ' ▲' : ' ▼') : ''}</th>;
 
@@ -36,16 +45,21 @@ export function Screener() {
         <input value={universe} onChange={(e) => setUniverse(e.target.value.toUpperCase())} style={{ flex: 2, minWidth: 200 }} title="Symbols, comma separated" />
         <select value={tf} onChange={(e) => setTf(e.target.value)}>{['15', '60', '240', '1D'].map((t) => <option key={t}>{t}</option>)}</select>
         <input value={cond} onChange={(e) => setCond(e.target.value)} placeholder='optional condition, e.g. {"left":{"ind":"rsi","len":14},"op":"<","right":30}' style={{ flex: 3, minWidth: 200 }} />
+        <select value={trend.tf} aria-label="Higher-timeframe trend" title="Higher-timeframe trend filter (closed bars only)" onChange={(e) => setTrend({ ...trend, tf: e.target.value })}>
+          <option value="">No HTF trend</option>{['15', '60', '240', 'D'].map((t) => <option key={t} value={t}>{TF_LABEL[t]} trend</option>)}
+        </select>
+        {trend.tf && <><input value={trend.len} aria-label="Trend EMA length" style={{ width: 52 }} onChange={(e) => setTrend({ ...trend, len: Number(e.target.value) || 0 })} title="EMA length" />
+          <select value={trend.dir} aria-label="Trend direction" onChange={(e) => setTrend({ ...trend, dir: e.target.value })}><option value="rising">EMA rising</option><option value="falling">EMA falling</option></select></>}
         <button className="primary" disabled={busy} onClick={run}>{busy ? 'Scanning…' : 'Scan'}</button>
       </div>
       <table>
-        <thead><tr>{th('symbol', 'Symbol')}{th('last', 'Last')}{th('change_pct', 'Chg %')}{th('atr_pct', 'ATR %')}{th('rsi', 'RSI')}{th('rating', 'Rating')}{cond && th('match', 'Match')}</tr></thead>
+        <thead><tr>{th('symbol', 'Symbol')}{th('last', 'Last')}{th('change_pct', 'Chg %')}{th('atr_pct', 'ATR %')}{th('rsi', 'RSI')}{th('rating', 'Rating')}{filtered && th('match', 'Match')}</tr></thead>
         <tbody>{sorted.map((r) => (
           <tr key={r.symbol} className="clickable" onClick={() => setChartSymbol(r.symbol)}>
             <td>{r.symbol}</td>
             {r.error ? <td colSpan={5} className="bad">{r.error}</td> : <>
               <td>{r.last}</td><td className={r.change_pct >= 0 ? 'good' : 'bad'}>{r.change_pct?.toFixed(2)}</td><td>{r.atr_pct ?? '—'}</td><td>{r.rsi ?? '—'}</td>
-              <td className={ratingTone(r.rating)}>{rating(r.rating)}</td>{cond && <td>{r.match ? '✓' : ''}</td>}</>}
+              <td className={ratingTone(r.rating)}>{rating(r.rating)}</td>{filtered && <td>{r.match ? '✓' : ''}</td>}</>}
           </tr>
         ))}</tbody>
       </table>

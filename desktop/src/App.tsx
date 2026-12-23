@@ -22,6 +22,7 @@ import { PropTracker } from './panels/PropTracker';
 import { Copier } from './panels/Copier';
 import { DataManager } from './panels/DataManager';
 import { answerRemote, useApp } from './lib/store';
+import { HelpHost, PanelHelpButton } from './panels/HelpCenter';
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
   chart: () => <ChartPanel />,
@@ -110,6 +111,8 @@ function preset(api: DockviewApi, ws: string) {
   api.getPanel('positions')?.api.setActive();
 }
 
+const NAV_TITLES: Record<string, string> = { alerts: 'Alerts', positions: 'Positions', journal: 'Journal', ai: 'AI' };
+
 export function App() {
   const [workspace, setWorkspace] = useState(() => new URLSearchParams(location.search).get('workspace') || localStorage.getItem('tt.ws') || 'chart');
   const apiRef = useRef<DockviewApi | null>(null);
@@ -131,6 +134,8 @@ export function App() {
     apiRef.current = e.api;
     // open a panel that a saved layout does not have yet (command bar: "Open …")
     window.addEventListener('tt:open-panel', (ev: any) => { const { id, title } = ev.detail || {}; if (!components[id]) return; const p = e.api.getPanel(id); if (p) p.api.setActive(); else e.api.addPanel({ id, component: id, title }); });
+    // a Windows notification was clicked (electron/main.cjs): open its panel
+    window.tt?.onNavigate?.((id) => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id, title: NAV_TITLES[id] || id } })));
     load(workspace);
     e.api.onDidLayoutChange(() => localStorage.setItem(`tt.layout.${workspaceRef.current}`, JSON.stringify(e.api.toJSON())));
   };
@@ -148,12 +153,13 @@ export function App() {
       <TopBar workspace={workspace} onWorkspace={switchWs} onShortcuts={openShortcuts} />
       {narrow ? <MobileView /> : (
         <div className="dock">
-          <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} />
+          <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} rightHeaderActionsComponent={PanelHelpButton} onReady={onReady} />
         </div>
       )}
       {!narrow && <StatusBar />}
       <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
       <TradeHotkeysHost />
+      <HelpHost />
       {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
       {remotePending.map((d) => (
         <div key={d.id} className="remote-ask">

@@ -2,6 +2,58 @@
 
 Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 387 of 406 present, 13 partial, 0 still to build, 6 not possible free). Improvement backlog: `docs/ROADMAP.md`.
 
+## 2026-12-22 evening: improvement round 2
+
+- **Alert lines on the chart** (ROADMAP 7; `lib/chartTools.ts`, `panels/ChartTools.tsx`, `plugins/alertLine.ts`): Alt+A or right-click > "Add alert here" makes a price alert at the cursor (crossing, once); every active price-level alert of the chart's account and symbol is a dashed line with a bell; drag moves it, × or Delete removes it; lines are rebuilt from the engine. Alerts only notify.
+- **Position tool to order** (ROADMAP 9; `panels/PositionOrder.tsx`): "Place order from this plan" on Vela's Long/Short Position drawing opens a confirm with side, entry, SL and TP from the drawing (limit or stop from where the entry sits, or market), sized by the ticket's risk %, the engine's risk preview always shown; nothing is sent before Place; LIVE/PROP need the real-money box.
+- **Alert placeholders and watchlist alerts** (ROADMAP 10; `alert_text.py`, `alert_multi.py`, `alert_routes.py`, `panels/AlertFormExtras.tsx`): `{{symbol}}`, `{{close}}`, `{{time}}`… from a fixed whitelist (unknown ones left as written, one pass, nothing evaluated), live preview in the form; one condition over a whole watchlist, each symbol armed on its own, a per-pass symbol budget.
+- **Multi-timeframe conditions** (ROADMAP 11; `mtf.py`): any series may name its own timeframe (e.g. H1 EMA(50) rising and M5 EMA cross), computed on that timeframe's closed bars only (no look-ahead), in alerts and the screener.
+- **Windows notifications** (ROADMAP 8; `electron/notifyRules.cjs`, `lib/desktopNotify.ts`, `panels/DesktopNotifySettings.tsx`): alerts, fills, risk locks and guard actions show a native notification only while the window is hidden or minimised; per-kind switches, quiet hours, duplicate throttle; click opens the panel. No token crosses to the page.
+- Security pass (`test_security_review5.py`): watchlist alerts capped at 64 symbol checks per pass, what-if capped at 60,000 M1 bars per trade and 1,000,000 per run, checklist re-check throttled, chart lines never change a watchlist alert, desktop notifications hard-capped at 20 a minute.
+- Round 2 was cut off by a usage limit on 2026-12-22 and finished on 2026-12-23: engine 821 passed, desktop 196, browser ui_chart_tools, ui_alerts2, ui_whatif_help, and the Electron notify and tray smoke runs pass.
+- **What-if on past trades** (ROADMAP 13; `engine/tt_engine/whatif.py`, Journal > What-if `desktop/src/panels/WhatIf.tsx`,
+  `whatIf.ts`, `whatif.css`). `POST /journal/whatif {rules | [up to 4], since, until, filters (account, symbol, setup,
+  session, side), spread_pips, fallback_risk_pips}` and `GET /journal/whatif/presets` (BE at 1R, TP 2R fixed, Trail 1.5
+  ATR on M15, Time stop 4h). Each closed trade is replayed on M1 bars from `engine.history` (local store, else the
+  broker; another connected account's prices when the trade's own account is offline, as the Missed tab does) with
+  the same entry, size and direction; 1R = his first stop from the orders table (trades placed outside the terminal
+  are "no stop" unless a fallback 1R in pips is given). Order per bar: his own exit (exit "actual"), the time stop (at
+  the bar's open), then stop and target; both in one bar = the stop, flagged; a gap through the stop fills at the open;
+  break-even (bar high/low trigger) and trailing (from the close; ATR/swing on closed bars of their timeframe built from
+  M1, the `trade_manager` models reused) move the stop for the next bar, only tighter, never at or beyond the price.
+  The entry minute is skipped. Bars are bid; a sell's exits pay the median stored-tick spread, else the fixed one.
+  Commission in R on both sides, swap left out. No bars, a hole over 30 minutes (FX weekend hours not counted) at the
+  start or the end = "no data", left out and counted. Result: per trade, totals (net R, win rate, expectancy, max DD
+  in R, profit factor, money via each trade's 1R), by setup and by session, an equity line per rule set. Runs in the
+  one-at-a-time heavy slot (429 while an optimisation, Monte Carlo or import runs); newest 500 trades. `/journal/whatif`
+  is allowed from the phone (read-only, reviewed in `test_security_review3.py`).
+- **First-run checklist and in-app help** (ROADMAP 12; `engine/tt_engine/checklist.py`, `desktop/src/panels/HelpCenter.tsx`,
+  `checklistRules.ts`, `help.css`, `lib/helpMarkdown.ts`, pages in `desktop/src/help/*.md`). `GET /setup/checklist`
+  (read-only; `?fresh=true` skips the 60 s cache of the doctor checks) lists 10 items with ok / needs you / info / not on
+  this OS, an English and a Bangla hint and the place that fixes it: data folder, MT5 terminal path (Windows), an MT5
+  or Exness API demo account connected, ceilings 1/5/20 and every account's rules within them, MT5 AI Assistant trading
+  and MCP server (`doctor.mt5_ai_checks`), Telegram token + chat id with **Send test** (`POST /setup/telegram-test`, his
+  click, one message to his own chat; PC only in `remote.py` and by `X-TT-Remote`), an AI provider whose last Test
+  connection passed (read from the AI audit log; the checklist never runs a test), backups (last good one within 2
+  days), BitLocker (`doctor.bitlocker_check`), update channel (git branch and `runtime/update-last.json`). The panel
+  opens at start until "Done, don't show at start" (`localStorage tt.checklist.dismissed`), then from ☰ > Setup checklist
+  or Ctrl+K. Buttons open ⚙ Settings at the section (TopBar listens for `tt:open-settings`), AI settings > Providers
+  (AIChat listens for `tt:open-ai-settings`) or a help page. Help: a **?** in every Dockview panel header
+  (`rightHeaderActionsComponent`) opens that panel's page (chart, order form/one-click/hotkeys, positions, alerts,
+  journal incl. what-if, strategy tester, order flow, AI, prop, copier, data manager, settings/risk, index), each with a
+  Bangla summary first, written from the README and code. Pages are bundled (`import.meta.glob ?raw`), so they work in
+  Electron, dev and the phone; the renderer builds React elements only (no `dangerouslySetInnerHTML`, raw tags shown as
+  text, links only `help:topic` or plain https).
+- Tests: `engine/tests/test_whatif.py` (21), `engine/tests/test_checklist.py` (8, doctor mocked), `desktop/test/whatIfHelp.test.ts`
+  (6, incl. Markdown escaping through react-dom/server), `tests-ui/ui_whatif_help.mjs` (43 checks: 3 paper trades held
+  70 s, what-if with 3 presets + a custom set, 5 summary rows and 5 lines, ? on the Journal and Chart headers, help
+  links, no HTML from pages, checklist at first start with 10 items, button to Settings > Accounts, Ctrl+K and menu,
+  dismissal kept over a reload; zero page errors). Screens: `/tmp/ref-whatif-dark.png`, `/tmp/ref-help-dark.png`,
+  `/tmp/ref-checklist-dark.png` (not in the repo). Engine suite at the end: 814 passed, 1 failed:
+  `test_every_real_write_route_is_reviewed` on `POST /alerts/preview`, a route of the parallel alerts agent that its
+  own work still has to review. Desktop: typecheck clean, 190 unit tests passed.
+- Added to VERIFY-ON-PC as 57-58.
+
 ## 2026-12-22 night: tray keep-alive and accounts without restart (ROADMAP 1 and 6)
 
 - **Engine keeps running when the window closes** (`desktop/electron/trayRules.cjs` pure rules, `tray.cjs`,
@@ -378,6 +430,17 @@ Added to VERIFY-ON-PC below as 17-26.
 56. Bracket template on an Exness demo (his yes for the order): pick a template (e.g. SL 30 pips, 50% at 1R, 50% at
     2R, break-even at 1R) on the order form, buy 0.01 on gold; Positions shows the Managed badge with the template's
     rules; when price reaches 1R, half closes once (MT5 History) and the stop moves to break-even.
+57. Setup checklist on Windows: ☰ > Setup checklist (or Ctrl+K "checklist"). MT5 terminal found = OK for each MT5
+    account; the demo account item says Connected while MT5 runs; "MT5 AI Assistant trading and MCP server off" says
+    what `python -m tt_engine.doctor` says (needs you until `--ack-mt5-ai`; FAIL if MCP port 22346 answers); BitLocker
+    shows the real state or "needs an administrator prompt"; Telegram **Send test** (his click) reaches his phone;
+    the AI item turns OK after a Test connection in AI settings > Providers. Nothing in Settings changes by opening it.
+58. What-if on his real Exness demo history (after a few closed trades): Journal > What-if, Last 90 days, presets BE at
+    1R and TP 2R fixed, Run. Trades placed from this terminal replay ("no stop" only for trades placed in MT5 itself;
+    try a fallback 1R in pips); spot-check one trade's alternative exit on the M1 chart (stop or target hit first);
+    "no data" only where the broker has no M1 bars (Data manager > Backfill fills them).
+59. Windows notification on his PC: hide the app to the tray, let a demo price alert fire; a Windows notification shows and clicking it opens the Alerts panel; quiet hours hold it back.
+60. Chart alert line and position tool on a demo chart: Alt+A on gold makes the alert, drag moves it; a Long Position drawing > Place order from this plan shows the preview (his yes before Place).
 The agent runbook with exact commands and PASS checks for all of these: `docs/PC_SETUP_AGENT.md`.
 
 ## Review pass (fresh-context subagent, 15 findings)

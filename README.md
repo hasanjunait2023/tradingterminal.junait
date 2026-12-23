@@ -22,6 +22,7 @@ Everything runs on your PC. Passwords and API keys stay in Windows Credential Ma
 - Exposure guard (risk per currency, asset class and correlated group, trades per day), prop-firm presets with a rule
   tracker and cost ledger, trade copier (off by default).
 - Armed trading hotkeys and click-to-place limit/stop orders on the chart, both with the engine's risk checks.
+- Alert lines on the chart (Alt+A, drag to move, × to remove) and orders from the Long/Short Position drawing.
 - Research: local market-data store, variable spread and real-tick fills in backtests, look-ahead/repaint checker,
   paper forward tests.
 - Order flow recorder, replay and Binance backfill, footprint analytics, multi-venue heatmap (Binance, Bybit, OKX).
@@ -77,6 +78,11 @@ The app opens with the Paper (simulator) account. Click ⚙ (top right):
   paste a key if it needs one, press Test connection.
 
 ## 5. Daily use
+- **Setup checklist** (opens at the first start; later ☰ > Setup checklist or Ctrl+K "checklist"): read-only checks of
+  the data folder, MT5 terminal path, a connected MT5 demo account, risk ceilings and your rules, MT5's own AI/MCP off,
+  Telegram (with Send test), an AI provider that passed Test connection, backups, disk encryption and the update
+  channel. Each item says OK / needs you / info / not on this OS in English and Bangla, and its button opens the place
+  to fix it; nothing changes by itself. **Help**: the ? in each panel's header opens that panel's page.
 - Ctrl+K: command bar (`XAUUSD M5`, `eurusd h1`, `market`, `quant`, `close all`).
 - Order ticket: type the stop loss; the lot is sized to your risk %. The button stays off with the reason
   when a rule blocks it. SL/TP lines on the chart can be dragged.
@@ -107,6 +113,16 @@ The app opens with the Paper (simulator) account. Click ⚙ (top right):
   need the tick), Escape puts the line back. The engine checks the move like a new order and refuses a price that
   would fill or trigger at once. Offered on the simulator, MT5 and the Exness Trader API; SL/TP lines of a pending
   order drag like a position's.
+- **Alert lines**: Alt+A on the chart (or right-click > Add alert here) sets a price alert at the cursor (at the
+  market when the cursor is off the price pane): crossing either way, once, app toast and sound. It shows as a dashed
+  amber line with a bell label and its price on the axis. Drag the line to move the alert; its × (or select it and press
+  Delete) removes it. Every active price alert of the chart's account and symbol is drawn, also ones made in the Alerts
+  panel; a fired "once" alert leaves the chart. Alerts only notify, never trade.
+- **Position tool to order**: draw a Long/Short Position (Measurements group), click it and press the send icon on its
+  toolbar (or right-click it > Place order from this plan). The confirm takes side, entry, SL and TP from the drawing:
+  a limit or a stop from where the entry sits against the market, or "Market now" with the same SL/TP; size by the
+  order ticket's risk % (else the account's risk per trade); the engine's risk preview is shown. Nothing is sent until
+  you press Place (LIVE/PROP, or an account whose kind is not known yet, also need the tick); Escape cancels.
 - **Unknown orders**: when a send broke off mid-way the account is blocked and a banner lists the order. Look in MT5,
   then mark it executed or not executed (PC only; "not executed" is refused while the engine sees it at the broker).
 - After this update, a layout you saved earlier does not show the new panels (Prop firm, Copier, Data manager):
@@ -183,6 +199,13 @@ Journal upgrade:
   slippage against the price the order was decided at in pips and money (negative = worse for you), rejects by MT5
   code and broker message, by session (UTC: Asia 21-07, London 07-12, New York 12-21), symbol and hour of your day,
   and the latest orders. Simulator orders never mix into the real figures (switch Real / Simulator).
+- **What-if** tab: your closed trades replayed on one-minute bars with other exit rules, beside what you did. Presets
+  BE at 1R, TP 2R fixed, Trail 1.5 ATR, Time stop 4h, or your own set (SL yours / in R / in pips, TP yours / none / R /
+  pips, break-even, trailing, time stop; ends at your own exit or only by the rules). Same entry and size, 1R = your
+  first stop; a bar that touches both the stop and the target counts as the stop; a sell's exits pay the spread
+  (stored ticks, else the fixed spread you type). Trades without bars or without a known stop are counted and left out
+  (a fallback 1R in pips brings trades placed in MT5 back in). Net R, win rate, expectancy, max drawdown, by setup and
+  session, and an equity line each. It waits its turn while an optimisation or import runs.
 - **Price alerts never miss a wick**: an alert on a price level or drawn line (above, below, crosses) fires when the
   price touched the level at any time since the last check (every 2 s), from live ticks of open charts and M1 bars,
   not only from the last close. A spike through the level and back fires once. Alerts on indicators still use the close.

@@ -1,12 +1,13 @@
 // Electron main process: starts the Python engine, opens windows, hands the engine
 // address + token to the renderer through the preload bridge. One engine, many windows.
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, screen, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, screen, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const { pathToFileURL } = require('node:url');
 const trayRules = require('./trayRules.cjs');
+const notifyRules = require('./notifyRules.cjs');
 const tray = require('./tray.cjs');
 
 // The UI is served from app://local instead of file:// so it has a real origin: workers (Pine runs
@@ -219,6 +220,43 @@ ipcMain.handle('prefs:get', () => prefs);
 ipcMain.handle('prefs:set', (_e, patch) => { prefs = tray.writePrefs(app, { ...prefs, ...trayRules.settablePrefs(patch) }); return prefs; });
 ipcMain.handle('app:quit', (e) => { requestQuit(BrowserWindow.fromWebContents(e.sender)); return true; });
 
+// ----- Windows notifications (decisions in notifyRules.cjs) -------------------------------------------------------
+// A window turns an engine event into a notice and sends it here (preload tt.notify, one way). It is shown only when no
+// window is in front (hidden to the tray or minimised), per Settings > Notifications, outside quiet hours, once per
+// key a minute however many windows send it. Clicking it brings the window back at the notice's panel.
+const notifyState = notifyRules.newState();
+const liveNotes = new Set();  // a shown Notification must stay referenced, or its click handler can be collected
+const testHooks = process.env.TT_TEST_HOOKS === '1';  // smoke tests read what was shown and press it (no native UI headless)
+if (testHooks) globalThis.__ttNotify = { shown: [], skipped: [], click: null };
+ipcMain.on('notify:show', (e, payload) => {
+  const sender = BrowserWindow.fromWebContents(e.sender);
+  if (!sender || !windows.has(sender)) return;  // only this app's own windows
+  const n = notifyRules.cleanNotice(payload);
+  if (!n) return;
+  const wins = [...windows].filter((w) => !w.isDestroyed()).map((w) => ({ visible: w.isVisible(), minimized: w.isMinimized(), focused: w.isFocused() }));
+  const d = notifyRules.decide(n, prefs && prefs.notify, wins, Date.now(), new Date(), notifyState);
+  if (testHooks) (d.show ? globalThis.__ttNotify.shown : globalThis.__ttNotify.skipped).push({ ...n, reason: d.reason });
+  if (d.show) showNotice(n);
+});
+function showNotice(n) {
+  const open = () => {
+    showWindows();
+    const live = [...windows].filter((w) => !w.isDestroyed());
+    const w = live[live.length - 1];
+    if (w && n.panel) w.webContents.send('nav:panel', n.panel);
+  };
+  if (testHooks) globalThis.__ttNotify.click = open;
+  try {
+    if (!Notification.isSupported()) { logLine('desktop notifications not supported here'); return; }
+    const note = new Notification({ title: n.title, body: n.body, silent: !(n.kind === 'alert' || n.kind === 'risk') });
+    liveNotes.add(note);
+    note.on('click', () => { liveNotes.delete(note); open(); });
+    note.on('close', () => liveNotes.delete(note));
+    note.show();
+    setTimeout(() => liveNotes.delete(note), 10 * 60 * 1000).unref();
+  } catch (err) { logLine(`notification failed: ${err}`); }
+}
+
 // ----- close, hide to tray, quit ---------------------------------------------------------------------------------
 function onWindowClose(e, win) {
   const others = [...windows].filter((w) => w !== win && !w.isDestroyed() && w.isVisible()).length;
@@ -283,6 +321,7 @@ function serveApp() {
 
 if (gotLock) app.whenReady().then(async () => {
   prefs = tray.readPrefs(app);
+  if (process.platform === 'win32') app.setAppUserModelId('local.junait.tradingterminal');  // Windows toasts need it
   // camera, microphone, location, notifications, USB and the rest: refused (trayRules.permissionAllowed)
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(trayRules.permissionAllowed(permission)));
   serveApp();

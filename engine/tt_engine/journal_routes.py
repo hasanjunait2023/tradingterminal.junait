@@ -13,6 +13,7 @@ reviews, and the exposure file the update script reads.
     GET    /journal/replay/{account_id}/{position_id}          trade, deals and first SL/TP for a replay
     GET    /journal/reviews, GET /journal/reviews/{week}       weekly auto reviews (POST .../regenerate)
     GET    /journal/exec-quality?account&since&tz_min          execution quality (exec_quality.py)
+    POST   /journal/whatif, GET /journal/whatif/presets        past trades with other exit rules (whatif.py)
 """
 from __future__ import annotations
 
@@ -155,6 +156,8 @@ def register(app: FastAPI, engine: Any, deps: list[Any]) -> None:
     watch_exposure(engine, Path(store.path).parent if file_db else None)
     from . import exec_quality  # GET /journal/exec-quality: round trip, slippage, rejects
     exec_quality.register(app, engine, deps)
+    from . import whatif  # POST /journal/whatif: past trades replayed with other exit rules
+    whatif.register(app, engine, deps)
     state = {"pruned_ms": 0}
 
     async def maybe_prune() -> None:

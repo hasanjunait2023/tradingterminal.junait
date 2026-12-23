@@ -170,6 +170,22 @@ Start the app on Paper. Junait clicks, you look and log.
    Brier and proposal-outcome tables; the audit Verify button says the chain is intact.
 PASS: all items as written. Close the app.
 
+## 6e. Setup checklist, help and what-if (V-CHECKLIST, V-HELP, V-WHATIF; VERIFY-ON-PC 57-58)
+Start the app. Junait clicks, you look and log. Nothing here changes a setting or sends an order.
+1. **Checklist**: ☰ > Setup checklist (or Ctrl+K "checklist"). PASS: 10 items, each with a status chip and an English
+   and a Bangla line; "MT5 terminal found" is OK for every MT5 account; the MT5 AI/MCP item matches
+   `python -m tt_engine.doctor` (step 10b); BitLocker shows a state or "needs an administrator prompt"; the item
+   buttons open ⚙ Settings at the right section and AI settings > Providers. **Send test** under Telegram only after
+   his yes (it sends one message to his own chat): PASS the message arrives. "Done, don't show at start", reload:
+   PASS it stays closed.
+2. **Help**: the ? at the right of a panel's tab strip (Chart, Order, Positions, Journal, Strategy tester, Order flow,
+   AI, Prop firm, Copier, Data manager). PASS: each opens its page with a Bangla summary on top; links between pages work.
+3. **What-if** (after a few closed demo trades): Journal > What-if, Last 90 days, BE at 1R + TP 2R fixed, Run. PASS:
+   the counts line says how many replayed; trades placed in MT5 itself show "no stop" until a fallback 1R in pips is
+   typed; pick one trade and check on the M1 chart that the alternative exit (stop, target, break-even) really came
+   first. "no data" only where the broker has no M1 bars (Data manager > Backfill fills them).
+PASS: each item as written.
+
 ## 7. Packaged exe (V-PACKAGE)
 ```powershell
 cd desktop; npm run dist; cd ..

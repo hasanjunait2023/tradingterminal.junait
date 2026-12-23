@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { api, isRemote, onEvent, type EngineEvent } from './api';
 import { noticeDedupeKey, notifyTone, riskEventPairsWith, riskEventText, riskEventTone, type GuardLevel } from '../panels/manageRules';
 import type { NewsLockView } from '../panels/newsLockRules';
+import { sendDesktopNotice } from './desktopNotify';
 
 export interface AccountView {
   id: string; name: string; color: string; kind: 'live' | 'demo' | 'prop'; platform: string; broker: string;
@@ -142,7 +143,11 @@ export function toast(text: string, tone: 'info' | 'good' | 'bad' = 'info') {
   setTimeout(() => setState({ toasts: state.toasts.filter((t) => t.id !== id) }), 6000);
 }
 
+// events a Windows notification may repeat as they come; risk ones are sent where the app shows them (below)
+const DESKTOP_DIRECT = new Set(['alert', 'order', 'trade_closed', 'ai_brief']);
+
 onEvent((e: EngineEvent) => {
+  if (DESKTOP_DIRECT.has(e.type)) sendDesktopNotice(e, accName);  // shown only when the window is hidden or minimised
   switch (e.type) {
     case 'engine_connected': setState({ connected: true }); refreshStartupReport(); break;
     case 'startup_report': takeStartupReport(e.report); break;
@@ -157,6 +162,7 @@ onEvent((e: EngineEvent) => {
       const tone = notifyTone(e.severity);
       toast(e.message, tone);
       notify(e.kind === 'manage' ? 'info' : 'risk', text, tone);
+      sendDesktopNotice(e, accName);
       if (e.severity === 'critical' && sounds.alerts) beep();
       break;
     }
@@ -166,6 +172,7 @@ onEvent((e: EngineEvent) => {
       if (seenRecently(noticeDedupeKey(acc, e.text))) break;
       const tone: Notice['tone'] = e.tone === 'bad' ? 'bad' : e.tone === 'good' ? 'good' : 'info';
       toast(`${e.title ? `${e.title}: ` : ''}${e.text}`, tone);
+      sendDesktopNotice(e, accName);
       notify(e.kind === 'risk' ? 'risk' : 'system', `${acc ? `${accName(acc)}: ` : ''}${e.text}`, tone);
       break;
     }
@@ -226,6 +233,7 @@ onEvent((e: EngineEvent) => {
         if (e.action === 'blocked') toast(`Blocked: ${e.rule}`, 'bad');
         else toast(riskEventText(e.rule, e.action), riskEventTone(e.action));
         notify('risk', `${accName(e.account_id)}: ${riskEventText(e.rule, e.action)}`, riskEventTone(e.action));
+        sendDesktopNotice(e, accName);
       };
       const pairKind = riskEventPairsWith(e.action);
       if (!pairKind) { show(); break; }

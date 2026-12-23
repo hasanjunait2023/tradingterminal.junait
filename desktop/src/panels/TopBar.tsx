@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { Settings } from './Settings';
 import { AppMenu, Bell } from './AppChrome';
@@ -60,6 +60,8 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
   const connected = useApp((s) => s.connected);
   const a = accounts[activeId];
   const [settings, setSettings] = useState(false);
+  // the setup checklist's buttons open Settings (HelpCenter.tsx)
+  useEffect(() => { const f = () => setSettings(true); window.addEventListener('tt:open-settings', f); return () => window.removeEventListener('tt:open-settings', f); }, []);
 
   async function kill() {
     if (!a) return;

@@ -30,10 +30,12 @@ test('no tray: minimise on Windows and Linux (taskbar and a second launch bring 
 });
 
 test('prefs: defaults keep running in the tray; junk is ignored', () => {
-  assert.deepEqual(rules.normPrefs(null), { quitOnClose: false, trayNoticeShown: false });
-  assert.deepEqual(rules.normPrefs({ quitOnClose: 'yes', trayNoticeShown: 1, other: 5 }), { quitOnClose: false, trayNoticeShown: false });
-  assert.deepEqual(rules.normPrefs({ quitOnClose: true, trayNoticeShown: true }), { quitOnClose: true, trayNoticeShown: true });
+  const notify = rules.normPrefs(null).notify;  // desktop notification settings (notifyRules.test.ts)
+  assert.deepEqual(rules.normPrefs(null), { quitOnClose: false, trayNoticeShown: false, notify });
+  assert.deepEqual(rules.normPrefs({ quitOnClose: 'yes', trayNoticeShown: 1, other: 5 }), { quitOnClose: false, trayNoticeShown: false, notify });
+  assert.deepEqual(rules.normPrefs({ quitOnClose: true, trayNoticeShown: true }), { quitOnClose: true, trayNoticeShown: true, notify });
   assert.deepEqual(rules.settablePrefs({ quitOnClose: true, trayNoticeShown: true, x: 1 }), { quitOnClose: true });
+  assert.equal(rules.settablePrefs({ notify: { enabled: false } }).notify.enabled, false);
   assert.deepEqual(rules.settablePrefs({ quitOnClose: 'no' }), {});
 });
 

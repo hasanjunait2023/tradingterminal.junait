@@ -858,4 +858,8 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     pending_move.register(app, engine, A)
     from . import account_runtime  # accounts started / restarted / stopped live; quit summary and graceful shutdown
     account_runtime.register(app, engine, A, settings_file)
+    from . import checklist  # first-run setup checklist (read-only checks) and the Telegram test message
+    checklist.register(app, engine, A)
+    from . import alert_routes  # alert message placeholders and their preview
+    alert_routes.register(app, engine, A)
     return app

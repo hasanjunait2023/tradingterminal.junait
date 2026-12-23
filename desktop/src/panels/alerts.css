@@ -1,0 +1,5 @@
+/* Alert form: placeholder chips and the message preview (tokens: docs/DESIGN.md) */
+.alert-message { display:flex; flex-direction:column; gap:4px; }
+.alert-message .chips { margin-top:2px; }
+.alert-message .chips button { font-family:var(--mono, ui-monospace, monospace); font-size:11px; padding:1px 6px; }
+.alert-preview { padding:6px 8px; border:1px solid var(--line); border-radius:var(--r); background:var(--raised); color:var(--text); font-size:12px; white-space:pre-wrap; word-break:break-word; }

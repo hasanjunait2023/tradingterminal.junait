@@ -139,6 +139,8 @@ export function AppMenu({ onShortcuts }: { onShortcuts: () => void }) {
           <div className="menu-item" onClick={() => { sounds.set('closes', !sounds.closes); force((x) => x + 1); }}>Sound when a trade closes <span className="muted">{sounds.closes ? 'On' : 'Off'}</span></div>
           <div className="menu-sep" />
           <div className="menu-item" onClick={() => { setOpen(false); onShortcuts(); }}>Keyboard shortcuts <span className="kbd">Ctrl+/</span></div>
+          <div className="menu-item" onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent('tt:checklist')); }}>Setup checklist</div>
+          <div className="menu-item" onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent('tt:help', { detail: { topic: 'index' } })); }}>Help</div>
           <div className="menu-sep" />
           <div className="menu-item" onClick={() => { exportWorkspace(); setOpen(false); }}>Export workspace…</div>
           <div className="menu-item" onClick={() => file.current?.click()}>Import workspace…</div>
@@ -183,7 +185,7 @@ async function importWorkspace(f: File) {
 // ----- keyboard shortcuts sheet ---------------------------------------------------------------
 export const SHORTCUTS: [string, [string, string][]][] = [
   ['App', [['Command bar: symbol, timeframe, workspace, actions', 'Ctrl+K'], ['Keyboard shortcuts', 'Ctrl+/'], ['Switch theme', 'Alt+T'], ['Chart workspace', 'Alt+1'], ['Market workspace', 'Alt+2'], ['Quant workspace', 'Alt+3'], ['Order flow workspace', 'Alt+4'], ['Technicals workspace', 'Alt+5']]],
-  ['Chart', [['Change symbol', 'type any letter'], ['Change timeframe', 'type a number'], ['Indicators', '/'], ['Undo / redo', 'Ctrl+Z / Ctrl+Y'], ['Zoom in / out', 'Ctrl+↑ / Ctrl+↓'], ['Step one candle', '← / →'], ['Back to the default view', 'Alt+R'], ['Log scale', 'Alt+L'], ['Set alert', 'Alt+A'], ['Jump to a date', 'Alt+G'], ['Full-size chart in a grid', 'Alt+Enter'], ['Save chart image', 'Alt+Ctrl+S']]],
+  ['Chart', [['Change symbol', 'type any letter'], ['Change timeframe', 'type a number'], ['Indicators', '/'], ['Undo / redo', 'Ctrl+Z / Ctrl+Y'], ['Zoom in / out', 'Ctrl+↑ / Ctrl+↓'], ['Step one candle', '← / →'], ['Back to the default view', 'Alt+R'], ['Log scale', 'Alt+L'], ['Price alert at the cursor (right-click: Add alert here)', 'Alt+A'], ['Remove the selected alert line', 'Delete'], ['Jump to a date', 'Alt+G'], ['Full-size chart in a grid', 'Alt+Enter'], ['Save chart image', 'Alt+Ctrl+S']]],
   ['Trading', [['Drag a SL or TP line to move it', 'drag the line'], ['Close a position', '✕ in Positions'], ['Bulk close menu', '▾ beside Close all'], ['One-click Buy / Sell on the chart', 'turn on in Order → One-click'], ['Place a limit / stop order at a chart price (confirm first)', '⊕ Place order on the chart, or Alt+click'], ['Kill switch: block orders and close all', 'Kill (top bar)']]],
   ['Replay', [['Play or pause', 'Shift+↓'], ['One candle ahead', 'Shift+→']]],
 ];

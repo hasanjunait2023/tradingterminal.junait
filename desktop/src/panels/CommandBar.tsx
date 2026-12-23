@@ -46,6 +46,8 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
       ['Open Prop firm tracker', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'prop', title: 'Prop firm' } }))],
       ['Open Trade copier', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'copier', title: 'Copier' } }))],
       ['Open Data manager (local market data)', () => window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'data', title: 'Data manager' } }))],
+      ['Setup checklist (first-run checks)', () => window.dispatchEvent(new CustomEvent('tt:checklist'))],
+      ['Help', () => window.dispatchEvent(new CustomEvent('tt:help', { detail: { topic: 'index' } }))],
       ['Close all positions (active account)', () => { if (confirm('Close every position and order?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: {} }); }],
       ['Close profitable positions (active account)', () => { if (confirm('Close every profitable position?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: { which: 'profitable' } }); }],
       ['Close losing positions (active account)', () => { if (confirm('Close every losing position?')) api(`/accounts/${encodeURIComponent(getState().activeAccount)}/close_all`, { json: { which: 'losing' } }); }],

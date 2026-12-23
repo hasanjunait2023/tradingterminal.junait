@@ -179,6 +179,8 @@ ALWAYS_BLOCKED = [
     ("PUT", r"^/ai/providers-fallback$"),
     # named bracket templates (SL distance, TP ladder, BE, trail attached on fill): PC only
     ("POST", r"^/brackets/?$"), ("PUT", r"^/brackets/[^/]+$"), ("DELETE", r"^/brackets/[^/]+$"),
+    # the setup checklist's Telegram test sends a message with the stored bot token: PC only
+    ("POST", r"^/setup/telegram-test$"),
 ]
 # The AI's knowledge base and memory: pinned items go into every system prompt and act like instructions, so any
 # write (create, import, edit, pin, delete, restore) is PC only. Confirming a pending AI action from the phone would

@@ -1,5 +1,12 @@
 // Engine client: REST with the per-start token, plus one WebSocket event stream with reconnect.
 export interface EngineInfo { port: number; token: string; data_dir?: string; error?: string }
+export interface NotifyPrefs {
+  enabled: boolean;
+  kinds: { alert: boolean; fill: boolean; risk: boolean; brief: boolean };
+  whenUnfocused: boolean;
+  quiet: { enabled: boolean; start: string; end: string; riskThrough: boolean };
+}
+export interface DesktopPrefs { quitOnClose: boolean; trayNoticeShown: boolean; notify?: NotifyPrefs }
 
 declare global {
   interface Window {
@@ -9,9 +16,12 @@ declare global {
       displays: () => Promise<{ index: number; label: string }[]>;
       onEngineExit: (cb: (info: { code: number; err: string }) => void) => void;
       // tray keep-alive (electron/main.cjs); absent in an older desktop build
-      prefs?: () => Promise<{ quitOnClose: boolean; trayNoticeShown: boolean } | null>;
-      setPrefs?: (patch: { quitOnClose?: boolean }) => Promise<{ quitOnClose: boolean; trayNoticeShown: boolean }>;
+      prefs?: () => Promise<DesktopPrefs | null>;
+      setPrefs?: (patch: { quitOnClose?: boolean; notify?: NotifyPrefs }) => Promise<DesktopPrefs>;
       quit?: () => Promise<boolean>;
+      // Windows notifications (electron/notifyRules.cjs, lib/desktopNotify.ts)
+      notify?: (notice: { kind: string; title: string; body: string; key: string; panel: string; critical?: boolean }) => void;
+      onNavigate?: (cb: (panel: string) => void) => void;
     };
   }
 }

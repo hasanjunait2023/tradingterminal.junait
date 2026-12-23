@@ -14,9 +14,12 @@ A *series* is a JSON object:
     {"line": [t1, p1, t2, p2]}               a drawn line through two (time ms, price) points, extended
     {"of": <series>, "shift": 1}             the series one bar ago
 Any indicator takes "src" (default close) where it reads one series.
+Any series may name its own timeframe, e.g. {"ind": "ema", "len": 50, "tf": "60"}: it is computed on that
+timeframe's closed bars and stepped onto the rule's bars (alerts and the screener; see tt_engine/mtf.py).
 
 A *condition* is:
     {"left": <series>, "op": ">"|"<"|">="|"<="|"crosses_above"|"crosses_below"|"crosses", "right": <series>}
+    {"left": <series>, "op": "rising"|"falling", "bars": 1}   above / below itself `bars` bars ago (in its own timeframe)
     {"all": [<condition>, ...]}   {"any": [<condition>, ...]}   {"not": <condition>}
     {"session": "London"}         bar opens inside a session (UTC): Sydney, Tokyo, London, New York
     {"hours": [7, 16]}            bar opens between these UTC hours (end exclusive, wraps past midnight)
@@ -25,6 +28,7 @@ Evaluation returns one boolean per bar (numpy array); warm-up bars are False.
 """
 from __future__ import annotations
 
+import contextvars
 from typing import Any, Sequence
 
 import numpy as np
@@ -36,6 +40,11 @@ SESSIONS = {"Sydney": (21 * 60, 6 * 60), "Tokyo": (0, 9 * 60), "London": (7 * 60
 
 class ConditionError(ValueError):
     pass
+
+
+# A series with its own timeframe ({"tf": "60", ...}) is resolved by tt_engine/mtf.py, which sets this hook while it
+# evaluates; anywhere else (backtester, forward tests) such a series is refused rather than computed on the wrong bars.
+TF_HOOK: contextvars.ContextVar = contextvars.ContextVar("tt_condition_tf_hook", default=None)
 
 
 def _arr(bars: Bars, key: str) -> np.ndarray:
@@ -126,6 +135,11 @@ def series(bars: Bars, spec: Any, _depth: int = 0) -> np.ndarray:
         return np.full(n, float(spec))
     if not isinstance(spec, dict):
         raise ConditionError(f"bad series: {spec!r}")
+    if "tf" in spec:
+        hook = TF_HOOK.get()
+        if hook is None:
+            raise ConditionError("a timeframe on an operand works in alerts and the screener only")
+        return hook(bars, spec, _depth)
     if "value" in spec:
         return np.full(n, float(spec["value"]))
     if "line" in spec:
@@ -276,6 +290,15 @@ def evaluate(bars: Bars, cond: Any, _depth: int = 0) -> np.ndarray:
         a, z = cond["hours"]
         return _in_window(minutes, int(a) % 24 * 60, int(z) % 24 * 60)
     op = cond.get("op")
+    if op in ("rising", "falling"):
+        k = cond.get("bars", 1)
+        lspec = cond.get("left")
+        if not isinstance(k, int) or isinstance(k, bool) or not 1 <= k <= MAX_LEN or not isinstance(lspec, dict):
+            raise ConditionError("rising / falling needs a series on the left and bars 1..2000")
+        prev: dict[str, Any] = {"of": {kk: vv for kk, vv in lspec.items() if kk != "tf"}, "shift": k}
+        if "tf" in lspec:
+            prev["tf"] = lspec["tf"]  # one bar ago in the series' own timeframe, not the rule's
+        return evaluate(bars, {"left": lspec, "op": ">" if op == "rising" else "<", "right": prev}, _depth + 1)
     left = series(bars, cond.get("left"))
     right = series(bars, cond.get("right", {"value": 0}))
     with np.errstate(invalid="ignore"):
@@ -310,6 +333,8 @@ def describe(cond: Any) -> str:
             return f"{x['value']:g}"
         if "line" in x:
             return "drawn line"
+        if "tf" in x:
+            return f"{tf_label(x['tf'])} {s({k: v for k, v in x.items() if k != 'tf'})}"
         if "of" in x:
             return f"{s(x['of'])}[{x.get('shift', 1)}]"
         if "ind" in x:
@@ -327,4 +352,15 @@ def describe(cond: Any) -> str:
         return f"in {cond['session']} session"
     if "hours" in cond:
         return f"between {cond['hours'][0]}:00 and {cond['hours'][1]}:00 UTC"
+    if cond.get("op") in ("rising", "falling"):
+        return f"{s(cond.get('left'))} {cond['op']}"
     return f"{s(cond.get('left'))} {cond.get('op', '').replace('_', ' ')} {s(cond.get('right', 0))}"
+
+
+def tf_label(tf: Any) -> str:
+    """'60' -> 'H1', '5' -> 'M5', 'D' -> 'D1' (for descriptions)."""
+    t = str(tf).strip()
+    if t.isdigit():
+        m = int(t)
+        return f"H{m // 60}" if m >= 60 and m % 60 == 0 else f"M{m}"
+    return {"D": "D1", "1D": "D1", "W": "W1", "1W": "W1", "M": "MN", "1M": "MN"}.get(t, t)

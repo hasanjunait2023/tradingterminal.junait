@@ -1,6 +1,7 @@
 // Pure rules for the tray and keep-alive (no Electron here, so node:test covers them):
 // what closing a window does, the one-time notice, desktop prefs, and the quit confirm text.
 'use strict';
+const notifyRules = require('./notifyRules.cjs');
 
 /** What a window's close (X button, Alt+F4, Ctrl+W) does.
  *  close: let it close · hide: hide to the tray · minimize: no tray, keep it in the taskbar · quit: ask to quit. */
@@ -14,13 +15,14 @@ function closeAction({ quitting, quitOnClose, otherWindows, trayOk, platform }) 
 
 function normPrefs(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
-  return { quitOnClose: r.quitOnClose === true, trayNoticeShown: r.trayNoticeShown === true };
+  return { quitOnClose: r.quitOnClose === true, trayNoticeShown: r.trayNoticeShown === true, notify: notifyRules.normNotify(r.notify) };
 }
 
 /** Only these may be changed from a window (the notice flag is the main process's own). */
 function settablePrefs(patch) {
   const out = {};
   if (patch && typeof patch.quitOnClose === 'boolean') out.quitOnClose = patch.quitOnClose;
+  if (patch && patch.notify && typeof patch.notify === 'object') out.notify = notifyRules.normNotify(patch.notify);  // Settings > Notifications
   return out;
 }
 

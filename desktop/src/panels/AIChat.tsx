@@ -183,6 +183,9 @@ export function AIChat() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'providers' | undefined>(undefined);
+  // the setup checklist opens AI settings > Providers (HelpCenter.tsx)
+  useEffect(() => { const f = () => { setSettingsTab('providers'); setShowSettings(true); }; window.addEventListener('tt:open-ai-settings', f); return () => window.removeEventListener('tt:open-ai-settings', f); }, []);
   const [routing, setRouting] = useState<{ default_provider?: string; analysis_provider?: string }>({});
   const [fallback, setFallback] = useState('');
   const [deep, setDeep] = useState(false); // off by default; never remembered between starts
@@ -359,7 +362,7 @@ export function AIChat() {
             onClick={() => setShowSettings(true)}>AI settings</button>
         </div>
       </div>
-      {showSettings && <AISettings providers={providers} onClose={() => { setShowSettings(false); loadProviders(); }} />}
+      {showSettings && <AISettings providers={providers} initialTab={settingsTab} onClose={() => { setShowSettings(false); setSettingsTab(undefined); loadProviders(); }} />}
       <div className="ai-log">
         <div className="muted">Chat for {account?.name ?? '—'} ({account?.kind}). The AI can only propose; you send.</div>
         {briefs && (

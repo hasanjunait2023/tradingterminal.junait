@@ -156,6 +156,7 @@ class Engine:
         # with a warning (tt_engine/news_lock.py), the prop lock has nothing to lock on
         self.news: Optional[list[risk.NewsEvent]] = None
         self.alerts = AlertService(store, self._alert_bars, self.emit)
+        self.alerts.context = self._alert_context  # account name and symbol digits for {{placeholders}}
         self.notifier = AccountNotifier(store, self.emit, self.alerts._post)
         from .trade_manager import TradeManager
         self.manager = TradeManager(self)
@@ -1062,6 +1063,17 @@ class Engine:
     async def _alert_bars(self, account_id: str, symbol: str, timeframe: str, limit: int) -> list[dict[str, Any]]:
         return await self.bars(account_id, symbol, timeframe, None, None, limit)
 
+    async def _alert_context(self, account_id: str, symbol: str) -> dict[str, Any]:
+        rt = self.accounts.get(account_id)
+        if rt is None:
+            return {}
+        out: dict[str, Any] = {"account": rt.cfg.name or account_id}
+        try:
+            out["digits"] = (await self.instrument(rt, rt.broker_symbol(symbol))).digits
+        except Exception:  # noqa: BLE001 - the message falls back to the digits in the bars
+            pass
+        return out
+
     async def _alert_loop(self) -> None:
         q = self.subscribe_events()  # tick events feed the alerts' tick tape (wick-safe level alerts, wick.py)
         while True:
@@ -1154,9 +1166,21 @@ class Engine:
         return list(await asyncio.gather(*(gate(c) for c in coros)))
 
     async def screen(self, account_id: str, symbols: list[str], timeframe: str, condition: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
+        from . import mtf  # operands on other timeframes: closed bars only, no look-ahead
+        has_tf = bool(condition) and bool(mtf.timeframes(condition))
+        if condition:
+            mtf.validate(condition, timeframe)  # a bad condition is one 400, not an error on every row
+
         async def one(sym: str) -> dict[str, Any]:
             try:
-                return market.screen_row(sym, await self.bars(account_id, sym, timeframe, None, None, 300), condition)
+                bars = await self.bars(account_id, sym, timeframe, None, None, 300)
+                if not has_tf:
+                    return market.screen_row(sym, bars, condition)
+                row = market.screen_row(sym, bars, None)
+                if "error" not in row:
+                    frames = await mtf.fetch_frames(self._alert_bars, account_id, sym, timeframe, condition, len(bars))
+                    row["match"] = mtf.match_last(bars, timeframe, condition, frames, now_ms())
+                return row
             except Exception as e:  # noqa: BLE001
                 return {"symbol": sym, "error": str(e)}
         return list(await self._limited(one(s) for s in symbols[:200]))

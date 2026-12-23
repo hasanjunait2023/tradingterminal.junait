@@ -6,6 +6,7 @@ import { getState, toast } from '../lib/store';
 import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
 import { PendingMove } from './PendingMove';
+import { ChartTools } from './ChartTools';
 
 import { PineWorkerEngine } from '@luxalgo/vela-pinets';
 
@@ -57,6 +58,7 @@ export function ChartPanel({ layout = false as false | string }) {
       {!layout && <OneClickStrip />}
       {!layout && <ClickPlace ws={wsObj} wrap={wrap} />}
       {!layout && <PendingMove />}
+      {!layout && <ChartTools ws={wsObj} />}
     </div>
   );
 }

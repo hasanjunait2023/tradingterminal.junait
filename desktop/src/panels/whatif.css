@@ -1,0 +1,28 @@
+/* Journal > What-if (WhatIf.tsx). Tokens from styles.css only; line colours stay off red/green (P/L only). */
+.wi-toolbar { flex-wrap:wrap; gap:8px; }
+.wi-toolbar .chips button.on { background:var(--hover); color:var(--text); border-color:var(--line-strong); }
+.wi-num { width:56px; }
+.wi-custom { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px 12px; border:1px solid var(--line); border-radius:var(--r-lg); padding:8px 10px; margin:8px 0; }
+.wi-custom label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--text-2); }
+.wi-pair { display:flex; align-items:center; gap:6px; color:var(--text-2); }
+.wi-counts { margin:8px 0; font-size:12px; }
+.wi table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.wi th, .wi td { padding:4px 8px; text-align:right; border-bottom:1px solid var(--line-soft); white-space:nowrap; }
+.wi th:first-child, .wi td:first-child { text-align:left; }
+.wi th { color:var(--muted); font-weight:500; font-size:12px; }
+.wi-desc { font-size:11px; white-space:normal; }
+.wi-swatch { display:inline-block; width:10px; height:2px; margin-right:6px; vertical-align:middle; background:currentColor; }
+.wi-l0 { color:var(--text); } .wi-l1 { color:var(--accent-text); } .wi-l2 { color:var(--warn); } .wi-l3 { color:var(--text-2); } .wi-l4 { color:var(--muted); }
+.wi-chart { margin:12px 0; }
+.wi-chart h4, .wi-cols h4, .wi-h { margin:8px 0 6px; font-size:13px; font-weight:500; }
+.wi-chart svg { width:100%; height:180px; border:1px solid var(--line); border-radius:var(--r); background:var(--panel); }
+.wi-line { fill:none; stroke:currentColor; stroke-width:1.6; vector-effect:non-scaling-stroke; }
+.wi-line.wi-l0 { stroke-width:2; }
+.wi-line.wi-l3, .wi-line.wi-l4 { stroke-dasharray:4 3; }
+.wi-zero { stroke:var(--line-strong); stroke-width:1; stroke-dasharray:2 3; vector-effect:non-scaling-stroke; }
+.wi-legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--text-2); margin-top:4px; }
+.wi-cols { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.wi-scroll { max-height:360px; overflow:auto; }
+.wi-trades tr.wi-out td { color:var(--muted); }
+.wi-why { font-size:11px; }
+@media (max-width: 900px) { .wi-cols { grid-template-columns:1fr; } }

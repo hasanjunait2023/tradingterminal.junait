@@ -7,4 +7,8 @@ contextBridge.exposeInMainWorld('tt', {
   prefs: () => ipcRenderer.invoke('prefs:get'),
   setPrefs: (patch) => ipcRenderer.invoke('prefs:set', patch),
   quit: () => ipcRenderer.invoke('app:quit'),
+  // Windows notifications (notifyRules.cjs): a one-way notice to the main process, which decides whether to show it;
+  // nothing comes back, and the page never sees the engine's control token
+  notify: (notice) => ipcRenderer.send('notify:show', notice),
+  onNavigate: (cb) => ipcRenderer.on('nav:panel', (_e, panel) => cb(String(panel))),
 });
