@@ -52,6 +52,7 @@ export class OrderFlowModel {
   static MAX_HEAT = 3600; // 30 min of 500 ms columns held live (engine snapshot seeds the last 10)
   static MAX_DOTS = 6000;
   static MAX_CVD = 4000;
+  static MAX_LIQS = 2000;
 
   load(st: any) {
     this.key = st.key;
@@ -62,17 +63,17 @@ export class OrderFlowModel {
     if (fp) {
       this.step = fp.step; this.barMs = fp.bar_ms; this.cvd = fp.cvd;
       this.bars = fp.bars.slice(-OrderFlowModel.MAX_BARS);
-      this.cvdLine = fp.cvd_points.map((p: number[]) => [p[0] + this.barMs, p[1]] as [number, number]);
+      this.cvdLine = fp.cvd_points.slice(-OrderFlowModel.MAX_CVD).map((p: number[]) => [p[0] + this.barMs, p[1]] as [number, number]);
       this.profile.clear();
       for (let i = 0; i + 2 < fp.profile.length; i += 3) this.profile.set(fp.profile[i], [fp.profile[i + 1], fp.profile[i + 2]]);
       const lb = this.bars[this.bars.length - 1];
       if (lb) { this.last = lb.c; this.lastTime = lb.t; }
     }
-    this.heat = (st.heatmap || []).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: c[3], depth: c[4] }));
+    this.heat = (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: c[3], depth: c[4] }));
     this.setBook(st.book);
     this.dots = [];
     this.tape.reset(this.bigTrade, this.step);
-    this.liqs = (st.liquidations || []).map((l: any[]) => ({ t: l[0], price: l[1], qty: l[2], side: l[3] }));
+    this.liqs = (st.liquidations || []).slice(-OrderFlowModel.MAX_LIQS).map((l: any[]) => ({ t: l[0], price: l[1], qty: l[2], side: l[3] }));
     this.version++;
   }
 
@@ -106,7 +107,7 @@ export class OrderFlowModel {
     }
     if (ev.trades?.length) this.addTrades(ev.trades);
     for (const l of ev.liq || []) this.liqs.push({ t: l[0], price: l[1], qty: l[2], side: l[3] });
-    if (this.liqs.length > 2000) this.liqs.splice(0, this.liqs.length - 2000);
+    if (this.liqs.length > OrderFlowModel.MAX_LIQS) this.liqs.splice(0, this.liqs.length - OrderFlowModel.MAX_LIQS);
     for (const b of ev.closed || []) this.upsertBar(b);
     if (ev.bar) this.upsertBar(ev.bar);
     if (typeof ev.cvd === 'number') {
