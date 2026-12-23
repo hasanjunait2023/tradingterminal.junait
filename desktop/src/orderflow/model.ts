@@ -53,6 +53,18 @@ export class OrderFlowModel {
   static MAX_DOTS = 6000;
   static MAX_CVD = 4000;
   static MAX_LIQS = 2000;
+  // Session profile rows: a long session at a fine step visits ever more prices, so the map is
+  // capped (lowest-volume rows evicted first, in batches — see trimProfile). 8192 rows is far
+  // beyond a normal session's traded range at the engine's chosen step, and ~1 MB worst case.
+  static MAX_PROFILE_ROWS = 8192;
+  // Book levels per side: the engine pushes top(80); 1000 (the recorder's depth) leaves generous
+  // headroom while bounding a malformed/runaway snapshot. Nearest-to-touch levels are kept.
+  static MAX_BOOK_LEVELS = 1000;
+  // Heat column sizes: engine grid is 2*rows+1 with rows <= 400 (routes.py), so <= 801 legit.
+  static MAX_HEAT_SIZES = 1024;
+  // Footprint rows in one bar (flat triples): range/step can explode at a tiny step; keep the
+  // highest-volume rows. A normal bar touches far fewer than 4096 rows.
+  static MAX_BAR_ROWS = 4096;
 
   load(st: any) {
     this.key = st.key;
@@ -62,14 +74,15 @@ export class OrderFlowModel {
     const fp = st.footprint;
     if (fp) {
       this.step = fp.step; this.barMs = fp.bar_ms; this.cvd = fp.cvd;
-      this.bars = fp.bars.slice(-OrderFlowModel.MAX_BARS);
+      this.bars = fp.bars.slice(-OrderFlowModel.MAX_BARS).map(capBarRows);
       this.cvdLine = fp.cvd_points.slice(-OrderFlowModel.MAX_CVD).map((p: number[]) => [p[0] + this.barMs, p[1]] as [number, number]);
       this.profile.clear();
       for (let i = 0; i + 2 < fp.profile.length; i += 3) this.profile.set(fp.profile[i], [fp.profile[i + 1], fp.profile[i + 2]]);
       const lb = this.bars[this.bars.length - 1];
       if (lb) { this.last = lb.c; this.lastTime = lb.t; }
+      this.trimProfile(OrderFlowModel.MAX_PROFILE_ROWS);
     }
-    this.heat = (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: c[3], depth: c[4] }));
+    this.heat = (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4] }));
     this.setBook(st.book);
     this.dots = [];
     this.tape.reset(this.bigTrade, this.step);
@@ -83,12 +96,36 @@ export class OrderFlowModel {
   setBook(b: { bids: number[]; asks: number[] } | undefined) {
     if (!b) return;
     this.bookVersion++;
-    const split = (flat: number[]): BookSide => {
-      const prices: number[] = [], sizes: number[] = [];
-      for (let i = 0; i + 1 < flat.length; i += 2) { prices.push(flat[i]); sizes.push(flat[i + 1]); }
+    // Within the cap the engine's order is kept exactly; only an over-cap side is sorted
+    // (nearest to touch first) and cut, so visible behaviour is unchanged in normal use.
+    const split = (flat: number[], bidSide: boolean): BookSide => {
+      const n = Math.floor(flat.length / 2), cap = OrderFlowModel.MAX_BOOK_LEVELS;
+      if (n > cap) {
+        const pairs: [number, number][] = [];
+        for (let i = 0; i < n; i++) pairs.push([flat[i * 2], flat[i * 2 + 1]]);
+        pairs.sort((x, y) => (bidSide ? y[0] - x[0] : x[0] - y[0]));
+        pairs.length = cap;
+        return { prices: pairs.map((p) => p[0]), sizes: pairs.map((p) => p[1]) };
+      }
+      const prices = new Array<number>(n), sizes = new Array<number>(n);
+      for (let i = 0; i < n; i++) { prices[i] = flat[i * 2]; sizes[i] = flat[i * 2 + 1]; }
       return { prices, sizes };
     };
-    this.bids = split(b.bids); this.asks = split(b.asks);
+    this.bids = split(b.bids, true); this.asks = split(b.asks, false);
+  }
+
+  /** Evict lowest-volume profile rows down to `limit` (ties: farthest from last price first).
+   *  Only runs on overflow, and live trims batch down to 90% of the cap, so the sort is
+   *  amortised over hundreds of new rows — never per tick. High-volume (POC/value) rows stay. */
+  private trimProfile(limit: number) {
+    if (this.profile.size <= limit) return;
+    const last = this.last;
+    const rows = [...this.profile.entries()].sort((a, b) => {
+      const d = (a[1][0] + a[1][1]) - (b[1][0] + b[1][1]);
+      if (d) return d;
+      return Number.isFinite(last) ? Math.abs(b[0] - last) - Math.abs(a[0] - last) : b[0] - a[0];
+    });
+    for (let i = 0, drop = this.profile.size - limit; i < drop; i++) this.profile.delete(rows[i][0]);
   }
 
   /** Applies one engine push ({type:'of', key, ...}). Returns false if it is for another stream. */
@@ -98,11 +135,11 @@ export class OrderFlowModel {
     if (ev.status) { this.status = ev.status; this.detail = ev.detail || ''; }
     if (ev.book) this.setBook(ev.book);
     if (ev.col) {
-      this.heat.push({ t: ev.col[0], base: ev.col[1], step: ev.col[2], sizes: ev.col[3], depth: ev.col[4] });
+      this.heat.push({ t: ev.col[0], base: ev.col[1], step: ev.col[2], sizes: capSizes(ev.col[3]), depth: ev.col[4] });
       if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
     }
     if (ev.cols?.length) { // a replay pushes heatmap columns sampled in session time, in batches
-      for (const c of ev.cols) this.heat.push({ t: c[0], base: c[1], step: c[2], sizes: c[3], depth: c[4] });
+      for (const c of ev.cols) this.heat.push({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4] });
       if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
     }
     if (ev.trades?.length) this.addTrades(ev.trades);
@@ -129,16 +166,22 @@ export class OrderFlowModel {
     for (const [t, p, q, b] of trades) {
       const a = agg[b ? 1 : 0];
       a.q += q; a.pq += p * q; a.t = Math.max(a.t, t);
-      const r = this.profile.get(this.rowOf(p)) || [0, 0];
+      const row = this.rowOf(p);
+      const r = this.profile.get(row) || [0, 0];
       r[b ? 1 : 0] += q;
-      this.profile.set(this.rowOf(p), r);
+      this.profile.set(row, r);
       if (t >= this.lastTime) { this.last = p; this.lastTime = t; }
+    }
+    // Batch-trim to 90% on overflow so a price exploring new rows does not sort per push.
+    if (this.profile.size > OrderFlowModel.MAX_PROFILE_ROWS) {
+      this.trimProfile(Math.floor(OrderFlowModel.MAX_PROFILE_ROWS * 0.9));
     }
     agg.forEach((a, i) => { if (a.q > 0) this.dots.push({ t: a.t, price: a.pq / a.q, qty: a.q, buy: i === 1 }); });
     if (this.dots.length > OrderFlowModel.MAX_DOTS) this.dots.splice(0, this.dots.length - OrderFlowModel.MAX_DOTS);
   }
 
-  private upsertBar(b: FpBar) {
+  private upsertBar(raw: FpBar) {
+    const b = capBarRows(raw);
     const n = this.bars.length;
     if (n && this.bars[n - 1].t === b.t) this.bars[n - 1] = b;
     else if (!n || b.t > this.bars[n - 1].t) {
@@ -168,6 +211,24 @@ export class OrderFlowModel {
     this.groupedCache = { v: this.bookVersion, step: this.step, g: out };
     return out;
   }
+}
+
+/** Heat sizes capped without copying when already within the cap (the normal path). */
+function capSizes(sizes: number[]): number[] {
+  return sizes && sizes.length > OrderFlowModel.MAX_HEAT_SIZES ? sizes.slice(0, OrderFlowModel.MAX_HEAT_SIZES) : sizes;
+}
+
+/** Bar rows capped to the highest-volume rows (price-sorted, as the engine emits them);
+ *  within the cap the bar object is returned untouched, so no per-push copy in normal use. */
+function capBarRows(b: FpBar): FpBar {
+  const cap = OrderFlowModel.MAX_BAR_ROWS;
+  if (!b.rows || b.rows.length <= cap * 3) return b;
+  const rows: [number, number, number][] = [];
+  for (let i = 0; i + 2 < b.rows.length; i += 3) rows.push([b.rows[i], b.rows[i + 1], b.rows[i + 2]]);
+  rows.sort((x, y) => (y[1] + y[2]) - (x[1] + x[2]));
+  rows.length = cap;
+  rows.sort((x, y) => x[0] - y[0]);
+  return { ...b, rows: rows.flatMap((r) => r) };
 }
 
 /** Diagonal imbalance (ATAS/Sierra convention): ask volume at a row vs bid volume one row below,
