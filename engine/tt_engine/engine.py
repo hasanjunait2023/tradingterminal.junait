@@ -667,11 +667,12 @@ class Engine:
             log.info("deal re-time for %s skipped: %s", rt.cfg.id, e)
             return
         changed = set()
-        for d in deals:
-            cur = self.store.execute("UPDATE deals SET time_ms=? WHERE account_id=? AND deal_id=? AND time_ms<>?",
-                                     (d.time_ms, rt.cfg.id, d.deal_id, d.time_ms))
-            if cur.rowcount:
-                changed.add(d.position_id)
+        with self.store.transaction():  # one fsync for the batch, not one per deal
+            for d in deals:
+                cur = self.store.execute("UPDATE deals SET time_ms=? WHERE account_id=? AND deal_id=? AND time_ms<>?",
+                                         (d.time_ms, rt.cfg.id, d.deal_id, d.time_ms))
+                if cur.rowcount:
+                    changed.add(d.position_id)
         for pid in changed:
             journal.rebuild_trade(self.store, rt.cfg.id, pid)
         if changed:
@@ -1189,11 +1190,16 @@ class Engine:
         changed = journal.store_deals(self.store, account_id, deals)
         rt.last_deal_sync_ms = now
         closed: list[dict[str, Any]] = []
-        for pid in changed:
-            journal.apply_entry_capture(self.store, account_id, pid)
-            t = journal.rebuild_trade(self.store, account_id, pid)
-            if t and t["status"] == "closed" and t["close_ms"] and t["open_ms"]:
-                closed.append(t)
+        # chunked transactions: one fsync per 50 rebuilds instead of per trade, while the store
+        # lock is never held long enough to stall an order write behind a big first sync
+        pids = sorted(changed)
+        for i in range(0, len(pids), 50):
+            with self.store.transaction():
+                for pid in pids[i:i + 50]:
+                    journal.apply_entry_capture(self.store, account_id, pid)
+                    t = journal.rebuild_trade(self.store, account_id, pid)
+                    if t and t["status"] == "closed" and t["close_ms"] and t["open_ms"]:
+                        closed.append(t)
         # the loss-streak pause and cooldown must hold before the next order, not after the slow
         # MAE/MFE look-ups below
         await self._feed_closes(rt, closed)

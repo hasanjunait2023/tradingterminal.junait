@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import contextmanager
 import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Iterator, Optional, Sequence
 
 import numpy as np
 from fastapi import HTTPException
@@ -63,7 +64,9 @@ CREATE TABLE IF NOT EXISTS m1(src TEXT NOT NULL, sym TEXT NOT NULL, t INTEGER NO
   o REAL NOT NULL, h REAL NOT NULL, l REAL NOT NULL, c REAL NOT NULL, v REAL NOT NULL DEFAULT 0,
   PRIMARY KEY(src, sym, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ticks(src TEXT NOT NULL, sym TEXT NOT NULL, t INTEGER NOT NULL, bid REAL NOT NULL, ask REAL);
-CREATE INDEX IF NOT EXISTS ix_ticks ON ticks(src, sym, t);
+-- covering: every tick read wants (t, bid, ask) for one series in time order; the old
+-- (src, sym, t) index sent each row back to the table heap, which dominated tick loads
+CREATE INDEX IF NOT EXISTS ix_ticks_cover ON ticks(src, sym, t, bid, ask);
 CREATE TABLE IF NOT EXISTS coverage(src TEXT NOT NULL, sym TEXT NOT NULL, kind TEXT NOT NULL, a INTEGER NOT NULL, z INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_cov ON coverage(src, sym, kind, a);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -89,12 +92,33 @@ class MarketStore:
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         if self.path != ":memory:":
             self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=NORMAL")
+        # NORMAL is right here (unlike terminal.db): bars/ticks are re-downloadable from the
+        # broker, and coverage is only recorded after the rows it covers are committed
+        for pragma in ("PRAGMA synchronous=NORMAL", "PRAGMA cache_size=-65536",  # 64 MiB (default 2)
+                       "PRAGMA temp_store=MEMORY", "PRAGMA mmap_size=536870912",
+                       "PRAGMA busy_timeout=5000"):
+            self._db.execute(pragma)
         self._db.executescript(SCHEMA)
+        # pre-covering-index databases: the old index is a strict prefix of the new one
+        self._db.execute("DROP INDEX IF EXISTS ix_ticks")
 
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
+    @contextmanager
+    def _txn(self) -> Iterator[None]:
+        """One commit per batch; a failure rolls back instead of leaving the connection inside
+        an open transaction (the old BEGIN...COMMIT pairs did, so the next write then failed
+        with 'cannot start a transaction within a transaction' and rows sat uncommitted)."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                yield
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
 
     # ----- settings ---------------------------------------------------------------------------
     def settings(self) -> DataSettings:
@@ -113,26 +137,22 @@ class MarketStore:
     def put_m1(self, src: str, sym: str, bars: Sequence[dict[str, Any]]) -> int:
         rows = [(src, sym, int(b["time"]), float(b["open"]), float(b["high"]), float(b["low"]), float(b["close"]),
                  float(b.get("volume") or 0.0)) for b in bars]
-        with self._lock:
-            self._db.execute("BEGIN")
+        with self._txn():
             self._db.executemany("INSERT OR REPLACE INTO m1 VALUES(?,?,?,?,?,?,?,?)", rows)
-            self._db.execute("COMMIT")
         return len(rows)
 
     def put_ticks(self, src: str, sym: str, a: int, z: int, ticks: Sequence[Sequence[Any]]) -> int:
         """Replace the ticks in [a, z] with these (t, bid[, ask]) rows."""
         rows = [(src, sym, int(x[0]), float(x[1]), (float(x[2]) if len(x) > 2 and x[2] is not None else None))
                 for x in ticks if a <= int(x[0]) <= z]
-        with self._lock:
-            self._db.execute("BEGIN")
+        with self._txn():
             self._db.execute("DELETE FROM ticks WHERE src=? AND sym=? AND t BETWEEN ? AND ?", (src, sym, a, z))
             self._db.executemany("INSERT INTO ticks VALUES(?,?,?,?,?)", rows)
-            self._db.execute("COMMIT")
         return len(rows)
 
     def append_quotes(self, src: str, sym: str, quotes: Sequence[tuple[int, float, float]]) -> int:
         """Live quotes (t, bid, ask): only those newer than the newest stored tick."""
-        with self._lock:
+        with self._txn():  # read-last + insert under one lock, one commit for the 2 s flush
             last = self._db.execute("SELECT MAX(t) FROM ticks WHERE src=? AND sym=?", (src, sym)).fetchone()[0] or 0
             rows = [(src, sym, int(t), float(b), float(a)) for t, b, a in quotes if t > last and b > 0 and a > 0]
             if rows:
@@ -142,14 +162,12 @@ class MarketStore:
     def add_coverage(self, src: str, sym: str, kind: str, a: int, z: int) -> None:
         if z < a:
             return
-        with self._lock:
+        with self._txn():  # read-merge-rewrite under one lock: no interval lost to a racing writer
             cur = [(r[0], r[1]) for r in self._db.execute(
                 "SELECT a, z FROM coverage WHERE src=? AND sym=? AND kind=?", (src, sym, kind))]
             merged = merge_intervals(cur + [(a, z)], MIN if kind == "m1" else 1000)
-            self._db.execute("BEGIN")
             self._db.execute("DELETE FROM coverage WHERE src=? AND sym=? AND kind=?", (src, sym, kind))
             self._db.executemany("INSERT INTO coverage VALUES(?,?,?,?,?)", [(src, sym, kind, x, y) for x, y in merged])
-            self._db.execute("COMMIT")
 
     # ----- reads ------------------------------------------------------------------------------
     def coverage(self, src: str, sym: str, kind: str = "m1") -> list[tuple[int, int]]:
@@ -177,7 +195,7 @@ class MarketStore:
                                     (src, sym, a, z, limit)).fetchall()
         if not rows:
             return np.zeros(0, np.int64), np.zeros(0), np.zeros(0)
-        arr = np.array([(r[0], r[1], np.nan if r[2] is None else r[2]) for r in rows], dtype=float)
+        arr = np.array(rows, dtype=float)  # a missing ask (None) becomes NaN
         return arr[:, 0].astype(np.int64), arr[:, 1], arr[:, 2]
 
     def recent_spreads(self, src: str, sym: str, limit: int = 200_000) -> tuple[np.ndarray, np.ndarray]:
@@ -214,14 +232,20 @@ class MarketStore:
         s = s or self.settings()
         now = now or now_ms()
         out = {"ticks": 0, "m1": 0}
-        with self._lock:
+        with self._txn():
+            # per-series range deletes: a bare "WHERE t < ?" cannot use the (src, sym, t)
+            # indexes and full-scanned what can be tens of millions of ticks every 6 hours
             cut = now - s.ticks_days * DAY
-            out["ticks"] = self._db.execute("DELETE FROM ticks WHERE t < ?", (cut,)).rowcount
+            for src, sym in self._db.execute("SELECT DISTINCT src, sym FROM ticks").fetchall():
+                out["ticks"] += self._db.execute(
+                    "DELETE FROM ticks WHERE src=? AND sym=? AND t < ?", (src, sym, cut)).rowcount
             self._db.execute("UPDATE coverage SET a = ? WHERE kind='ticks' AND a < ? AND z >= ?", (cut, cut, cut))
             self._db.execute("DELETE FROM coverage WHERE kind='ticks' AND z < ?", (cut,))
             if s.m1_days:
                 cut = now - s.m1_days * DAY
-                out["m1"] = self._db.execute("DELETE FROM m1 WHERE t < ?", (cut,)).rowcount
+                for src, sym in self._db.execute("SELECT DISTINCT src, sym FROM m1").fetchall():
+                    out["m1"] += self._db.execute(
+                        "DELETE FROM m1 WHERE src=? AND sym=? AND t < ?", (src, sym, cut)).rowcount
                 self._db.execute("UPDATE coverage SET a = ? WHERE kind='m1' AND a < ? AND z >= ?", (cut, cut, cut))
                 self._db.execute("DELETE FROM coverage WHERE kind='m1' AND z < ?", (cut,))
         return out
