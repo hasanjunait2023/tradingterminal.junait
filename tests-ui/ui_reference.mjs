@@ -104,3 +104,4 @@ await shot('trader');
 console.log(JSON.stringify(out, null, 1));
 console.log(errors.length ? 'ERRORS:\n' + errors.slice(0, 20).join('\n') : 'NO ERRORS');
 await browser.close();
+process.exit(errors.length ? 1 : 0); // CI gate: page errors must fail the run

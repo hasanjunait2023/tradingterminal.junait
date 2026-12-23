@@ -30,3 +30,4 @@ out.wf = await page.$eval('.opt .metric-grid', (e) => e.textContent);
 console.log(JSON.stringify(out, null, 1));
 console.log(errors.length ? 'ERRORS ' + errors.join(' | ') : 'NO ERRORS');
 await browser.close();
+process.exit(errors.length ? 1 : 0); // CI gate: page errors must fail the run
