@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_CHART_SERIES, MAX_SERIES_POINTS, MAX_TABLE_COLS, MAX_TABLE_ROWS, MAX_TILES,
+  MAX_CHART_SERIES, MAX_SERIES_POINTS, MAX_TABLE_COLS, MAX_TABLE_ROWS, MAX_TILES, MAX_TILE_SCAN,
   TileBus, cleanTileText, downsamplePoints, fmtTileCell, parseTileDirective,
-  sanitizeTiles, tileChartScale, tilesFromPlots, type ChartTile,
+  sanitizeTiles, tileCanvasPalette, tileChartScale, tilesFromPlots, type ChartTile,
 } from '../src/panels/pineTilesModel.ts';
 
 const pts = (n: number, f: (i: number) => number | null = (i) => i) =>
@@ -91,6 +91,33 @@ test('tilesFromPlots: series cap per chart tile', () => {
   assert.equal(t!.series.length, MAX_CHART_SERIES);
 });
 
+test('throwing-getter points/plots are skipped, publish replaces stale tiles (M1)', () => {
+  let now = 0;
+  const bus = new TileBus(() => now, (fn) => setTimeout(fn, 0), () => {});
+  bus.publish([{ kind: 'table', title: 'Old', header: [], rows: [['a', 1]] }], 'OldScript');
+  assert.equal(bus.getSnapshot().tiles[0]!.title, 'Old');
+
+  const evilTime: any = { value: 999 };
+  Object.defineProperty(evilTime, 'time', { get() { throw new Error('boom'); } });
+  const evilValue: any = { time: 1500 };
+  Object.defineProperty(evilValue, 'value', { get() { throw new Error('boom'); } });
+  const plots: Record<string, any> = {
+    'tile:chart:NewChart:RSI': [{ time: 1000, value: 10 }, evilTime, evilValue, { time: 2000, value: 20 }],
+  };
+  Object.defineProperty(plots, 'tile:chart:Evil:Nope', { enumerable: true, get() { throw new Error('boom'); } });
+  plots['tile:table:NewTable:ATR'] = [{ time: 1000, value: 1.25 }, evilValue];
+
+  now = 1000; // past the coalesce window: deferred producer runs at flush
+  bus.publishLazy(() => tilesFromPlots(plots, 'NewScript'), 'NewScript');
+  const snap = bus.getSnapshot();
+  assert.equal(snap.source, 'NewScript'); // fresh snapshot, not the stale Old one
+  assert.deepEqual(snap.tiles.map((t) => t.title), ['NewChart', 'NewTable']);
+  const chart = snap.tiles[0] as ChartTile;
+  assert.deepEqual(chart.series[0]!.points, [{ time: 1000, value: 10 }, { time: 2000, value: 20 }]);
+  assert.deepEqual((snap.tiles[1] as any).rows, [['ATR', 1.25]]); // throwing latest skipped, earlier finite kept
+  bus.dispose();
+});
+
 test('chart scale: padded, flat series, all-na', () => {
   const mk = (vals: (number | null)[]): ChartTile => ({
     kind: 'chart', title: 'C',
@@ -165,4 +192,73 @@ test('source line is a footer under the tiles row, not a flex column (source gua
   assert.ok(tsx.indexOf('pine-tiles-source') > tsx.indexOf('</div>', tsx.indexOf('pine-tiles">')));
   assert.match(css, /\.pine-tiles-wrap \{ display:flex; flex-direction:column;/);
   assert.doesNotMatch(css, /\.pine-tiles-source \{[^}]*align-self/);
+});
+
+test('bus: publish work coalesced — producer runs once at flush, latest wins', () => {
+  let now = 0;
+  const timers: { fn: () => void }[] = [];
+  const bus = new TileBus(() => now, (fn) => { timers.push({ fn }); return timers.length as any; }, () => {});
+  let notifies = 0, produced = 0;
+  bus.subscribe(() => { notifies++; });
+  const lazy = (v: number) => () => { produced++; return [{ kind: 'table', title: 'T', header: [], rows: [['a', v]] }]; };
+  bus.publishLazy(lazy(1), 'S'); // first flush immediate
+  assert.equal(produced, 1); assert.equal(notifies, 1);
+  now = 10;
+  for (let v = 2; v <= 20; v++) bus.publishLazy(lazy(v), 'S'); // burst inside window
+  assert.equal(produced, 1); // superseded producers never ran: no repeated sanitise work
+  assert.equal(notifies, 1);
+  now = 300; timers[0]!.fn();
+  assert.equal(produced, 2); // exactly one build for the whole burst
+  assert.equal(notifies, 2);
+  assert.deepEqual((bus.getSnapshot().tiles[0] as any).rows, [['a', 20]]); // latest wins
+  // throwing producer keeps the previous snapshot, no notify
+  now = 1000;
+  bus.publishLazy(() => { throw new Error('boom'); }, 'S');
+  assert.equal(notifies, 2);
+  assert.deepEqual((bus.getSnapshot().tiles[0] as any).rows, [['a', 20]]);
+  bus.dispose();
+});
+
+test('sanitiser edges: huge strings, odd cell types, NaN/Infinity, bidi controls', () => {
+  assert.equal(cleanTileText('x'.repeat(1_000_000)).length, 80);
+  assert.equal(cleanTileText('a\u202eb\u200bc\ufeffd'), 'a b c d');
+  assert.equal(cleanTileText('a\u2066b\u2069c\u061cd'), 'a b c d'); // bidi isolates + ALM stripped too
+  assert.equal(cleanTileText(NaN), '');
+  assert.equal(cleanTileText(Infinity), '');
+  const [t] = sanitizeTiles([{ kind: 'table', title: 'T', rows: [[true, 10n, Symbol('s'), [1, 2], new Date(0), () => 1, ' ok ']] }]) as any[];
+  assert.deepEqual(t.rows[0], [null, null, null, null, null, null, 'ok']);
+  assert.equal(fmtTileCell(NaN), 'na');
+  assert.equal(fmtTileCell(Infinity), 'na');
+  const scale = tileChartScale({ kind: 'chart', title: 'C', series: [{ name: 's', points: [
+    { time: 0, value: Infinity }, { time: 1, value: 10 }, { time: 2, value: 20 }] }] })!;
+  assert.ok(scale.min < 10 && scale.max > 20 && Number.isFinite(scale.max));
+});
+
+test('sanitiser bounds: junk scan capped, throwing getters skipped, huge series bounded', () => {
+  const junk = Array.from({ length: MAX_TILE_SCAN }, () => ({ kind: 'nope' }));
+  const valid = { kind: 'table', title: 'Late', header: [], rows: [['a', 1]] };
+  assert.deepEqual(sanitizeTiles([...junk, valid]), []); // past scan cap: ignored, bounded work
+  const evil: any = { kind: 'table', header: [], rows: [['a', 1]] };
+  Object.defineProperty(evil, 'title', { get() { throw new Error('nope'); } });
+  const [kept] = sanitizeTiles([evil, valid]) as any[];
+  assert.equal(kept.title, 'Late'); // evil tile skipped, next tile survives
+  const [chart] = sanitizeTiles([{ kind: 'chart', title: 'C', series: [
+    { name: 's', points: pts(200_000) }] }]) as ChartTile[];
+  assert.equal(chart!.series[0]!.points.length, MAX_SERIES_POINTS);
+  assert.equal(chart!.series[0]!.points[0]!.time, 1000);
+});
+
+test('canvas palette: theme fallbacks, CSS vars win', () => {
+  assert.deepEqual(tileCanvasPalette('light', '', ''), { muted: '#5f646e', line: '#eff0f3' });
+  assert.deepEqual(tileCanvasPalette('dark', '', ''), { muted: '#8b9099', line: '#1d1f23' });
+  assert.deepEqual(tileCanvasPalette(undefined, ' #abc ', ' #def '), { muted: '#abc', line: '#def' });
+});
+
+test('chart tile redraws on theme change without React state (source guard)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const tsx = readFileSync(new URL('../src/panels/PineTiles.tsx', import.meta.url), 'utf8');
+  assert.match(tsx, /window\.addEventListener\('tt-theme', redraw\)/);
+  assert.match(tsx, /window\.removeEventListener\('tt-theme', redraw\)/);
+  assert.match(tsx, /tileCanvasPalette\(\s*document\.documentElement\.dataset\.theme/);
+  assert.doesNotMatch(tsx, /useState/); // redraw is canvas-only, never per-tick/theme React state
 });

@@ -1,10 +1,10 @@
 // Tiles bottom-panel tab: up to 3 script-output tiles (table / chart) outside the chart.
 // Data arrives only through the throttled tile bus (pineTiles.ts) — a snapshot from the
 // last Pine run, never per-tick React state. Chart tiles draw on canvas, redrawn only
-// when the snapshot or the box size changes.
+// when the snapshot, the box size, or the light/dark theme changes.
 import { memo, useEffect, useRef, useSyncExternalStore } from 'react';
 import {
-  fmtTileCell, getTilesSnapshot, subscribeTiles, tileChartScale,
+  fmtTileCell, getTilesSnapshot, subscribeTiles, tileCanvasPalette, tileChartScale,
   type ChartTile, type TableTile, type Tile,
 } from './pineTilesModel';
 
@@ -32,8 +32,9 @@ const ChartTileView = memo(function ChartTileView({ tile }: { tile: ChartTile })
       ctx.clearRect(0, 0, w, h);
       const scale = tileChartScale(tile);
       const styles = getComputedStyle(document.documentElement);
-      const muted = styles.getPropertyValue('--muted').trim() || '#8b9099';
-      const line = styles.getPropertyValue('--line-soft').trim() || '#1d1f23';
+      const { muted, line } = tileCanvasPalette(
+        document.documentElement.dataset.theme,
+        styles.getPropertyValue('--muted'), styles.getPropertyValue('--line-soft'));
       ctx.font = '11px system-ui, sans-serif';
       if (!scale) {
         ctx.fillStyle = muted;
@@ -76,9 +77,13 @@ const ChartTileView = memo(function ChartTileView({ tile }: { tile: ChartTile })
       });
     };
     draw();
-    const ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); });
+    const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); };
+    const ro = new ResizeObserver(redraw);
     ro.observe(box);
-    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
+    // Theme toggle (store sets html data-theme + fires 'tt-theme', as PineEditor
+    // follows): canvas colours are read at draw time, so just redraw — no React state.
+    window.addEventListener('tt-theme', redraw);
+    return () => { ro.disconnect(); window.removeEventListener('tt-theme', redraw); cancelAnimationFrame(raf); };
   }, [tile]);
 
   return (
