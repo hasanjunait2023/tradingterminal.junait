@@ -45,3 +45,12 @@ export function moveFavourite(favs: string[], tool: string, to: number): string[
   next.splice(Math.max(0, Math.min(to, next.length)), 0, tool);
   return next;
 }
+
+const SHORT_LABELS: Record<string, string> = {
+  trendline: 'Trend', ray: 'Ray', extendedline: 'Ext Line', hline: 'H-Line', hray: 'H-Ray',
+  vline: 'V-Line', crossline: 'Cross', fibretracement: 'Fib', fibextension: 'Fib Ext',
+  parallelchannel: 'Channel', pitchfork: 'Pitchfork', box: 'Rect', ellipse: 'Ellipse',
+  text: 'Text', note: 'Note', position: 'Position', anchoredvwap: 'AVWAP',
+};
+/** Compact label for the favourites bar in the tabs row (full name stays in the title). */
+export const toolShortLabel = (t: string) => SHORT_LABELS[t] ?? toolLabel(t);

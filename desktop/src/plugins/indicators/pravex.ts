@@ -43,6 +43,13 @@ function buyShare(b: readonly Bar[], k: number): number {
   return x.close > ref ? 1 : x.close < ref ? 0 : 0.5;
 }
 
+// Table cells never show a raw float: decimals follow the price magnitude
+// (gold 2dp, FX majors 5dp), matching how the chart axis reads.
+export function fmtPrice(v: number): string {
+  const a = Math.abs(v);
+  const dp = a >= 100 ? 2 : a >= 10 ? 3 : a >= 1 ? 4 : 5;
+  return v.toFixed(dp);
+}
 const alertsInput = { key: 'alerts', title: 'Alerts (label on latest event)', type: 'bool' as const, defval: false };
 const alertLabel = (index: number, price: number, text: string, color: string): Label =>
   ({ index, price, text, color, textColor: '#ffffff', style: 'label_left' });
@@ -673,7 +680,7 @@ export const pravexHtfCandles: Spec = {
         colors.push(frames.map(() => null));
         rows.push(frames.map((f) => `${Math.round(minsLeft(f.live, f.tf))}m left`));
         colors.push(frames.map(() => null));
-        rows.push(frames.map((f) => (f.live ? `${f.live.close}` : '-')));
+        rows.push(frames.map((f) => (f.live ? fmtPrice(f.live.close) : '-')));
         colors.push(frames.map(() => null));
       }
       table = { position: 'middle_right', rows, colors };

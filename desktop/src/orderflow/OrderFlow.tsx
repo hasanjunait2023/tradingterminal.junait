@@ -273,13 +273,13 @@ export function OrderFlowPanel() {
           {(sources.length ? sources : [{ id: effSource || source, label: effSource || source }]).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>
         <form onSubmit={(e) => { e.preventDefault(); const s = symInput.trim().toUpperCase(); if (s) pickManual(effSource || source, s); }}>
-          <input value={following && effSymbol ? effSymbol : symInput} onChange={(e) => { if (follow) setFollow(false); setSymInput(e.target.value.toUpperCase()); }} style={{ width: 110 }} title="Flow symbol, e.g. GC or BTCUSDT (typing + Enter turns Follow chart off)" />
+          <input value={following && effSymbol ? effSymbol : symInput} onChange={(e) => { if (follow) setFollow(false); setSymInput(e.target.value.toUpperCase()); }} style={{ width: 84 }} title="Flow symbol, e.g. GC or BTCUSDT (typing + Enter turns Follow chart off)" />
         </form>
         <button className={showMap ? 'on' : ''} onClick={() => setShowMap(!showMap)} title="Edit the chart-symbol to order-flow mapping table">Mapping</button>
         <select value={tf} onChange={(e) => setTf(Number(e.target.value))} title="Footprint bar length">
           {TFS.map(([l, ms]) => <option key={ms} value={ms}>{l}</option>)}
         </select>
-        <input value={step} onChange={(e) => setStep(e.target.value)} onBlur={(e) => { const v = e.target.value.trim(); setStep(v === '' || !(Number(v) > 0) ? 'auto' : v); }} style={{ width: 64 }} title="Row size in price units, or auto" />
+        <input value={step} onChange={(e) => setStep(e.target.value)} onBlur={(e) => { const v = e.target.value.trim(); setStep(v === '' || !(Number(v) > 0) ? 'auto' : v); }} style={{ width: 52 }} title="Row size in price units, or auto" />
         <div className="ws-switch">
           <button className={mode === 'heatmap' ? 'on' : ''} onClick={() => setMode('heatmap')}>Heatmap</button>
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
@@ -318,7 +318,7 @@ export function OrderFlowPanel() {
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan{rulerOn && mode === 'heatmap' ? ' · ruler drag: measure' : ''} · double-click: follow</span>
       </div>
       {book?.warn
-        ? <div className="of-banner" role="note">⚠ {following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}</div> : null}
+        ? <div className="of-banner" role="note">{following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}</div> : null}
       {following && resolution.kind === 'unmapped'
         ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
       {srcErr && <StaleNote message={`${srcErr} Only the current source is listed.`} />}
@@ -345,7 +345,7 @@ export function OrderFlowPanel() {
           <label className="inline" title="Only prints flagged as possible absorption (heavy aggressive volume, price held)">
             <input type="checkbox" checked={tapeCfg.absorptionOnly} onChange={(e) => setTapeCfg({ ...tapeCfg, absorptionOnly: e.target.checked })} /> absorption only
           </label>
-          <button className={tapePaused ? 'on' : ''} onClick={toggleTapePause} title="Freeze the tape display (the stream keeps recording underneath)">{tapePaused ? '▶ live' : '❚❚ pause'}</button>
+          <button className={tapePaused ? 'on' : ''} onClick={toggleTapePause} title="Freeze the tape display (the stream keeps recording underneath)">{tapePaused ? 'Resume live' : 'Pause'}</button>
           {tapePaused ? <span className="warn">paused — display frozen</span> : null}
         </div>
       ) : null}
@@ -886,7 +886,7 @@ function drawTape(ctx: CanvasRenderingContext2D, x0: number, w: number, h: numbe
   // header: provenance first — real venue prints, proxy named, never broker flow
   ctx.fillStyle = '#1d1e22'; ctx.fillRect(x0, 0, w, 52);
   ctx.font = 'bold 11px Inter, system-ui, sans-serif'; ctx.fillStyle = C.text; ctx.textAlign = 'left';
-  ctx.fillText(frozen ? 'SMART TAPE ❚❚ paused' : 'SMART TAPE', x0 + pad, 11);
+  ctx.fillText(frozen ? 'SMART TAPE — paused' : 'SMART TAPE', x0 + pad, 11);
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = '#f0c040';
   const words = head.split(' ');
   let line = '', ly = 26;
@@ -901,17 +901,18 @@ function drawTape(ctx: CanvasRenderingContext2D, x0: number, w: number, h: numbe
   const sp = m.tape.speed(m.nowMs());
   const gy = 62;
   ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.fillStyle = C.muted;
-  ctx.fillText(`speed ${sp.tps1}/s · avg5 ${sp.tps5.toFixed(1)}/s · qty5 ${fmtQty(sp.qps5)}/s`, x0 + pad, gy);
+  ctx.fillText(`${sp.tps1}/s · avg ${sp.tps5.toFixed(1)}/s · qty ${fmtQty(sp.qps5)}/s`, x0 + pad, gy);
   const ratio = sp.ratio > 0 ? sp.ratio : 0;
   ctx.fillStyle = '#26282d'; ctx.fillRect(x0 + pad, gy + 8, innerW, 6);
   const fill = Math.min(1, ratio / 4);
   ctx.fillStyle = sp.burst ? '#ff9800' : ratio >= 1.5 ? '#f0c040' : C.buy;
   ctx.fillRect(x0 + pad, gy + 8, innerW * fill, 6);
-  ctx.fillStyle = sp.burst ? '#ff9800' : C.muted; ctx.textAlign = 'right';
-  ctx.fillText(sp.burst ? `BURST ×${ratio.toFixed(1)}` : ratio > 0 ? `×${ratio.toFixed(1)} normal` : 'warming up', x0 + w - pad, gy);
-  ctx.textAlign = 'left';
-  const bigTxt = m.bigTrade > 0 ? `big ≥ ${fmtQty(m.bigTrade)} · huge ≥ ${fmtQty(m.bigTrade * 3)}` : 'big size unknown yet — showing clustered prints';
+  const bigTxt = m.bigTrade > 0 ? `big ≥${fmtQty(m.bigTrade)} · huge ≥${fmtQty(m.bigTrade * 3)}` : 'big size unknown yet';
   ctx.fillStyle = C.muted; ctx.fillText(bigTxt, x0 + pad, gy + 24);
+  // ratio on its own line end — sharing the speed line overlapped at tape width
+  ctx.fillStyle = sp.burst ? '#ff9800' : C.muted; ctx.textAlign = 'right';
+  ctx.fillText(sp.burst ? `BURST ×${ratio.toFixed(1)}` : ratio > 0 ? `×${ratio.toFixed(1)}` : 'warming up', x0 + w - pad, gy);
+  ctx.textAlign = 'left';
   // column heads
   const top = gy + 38, rowH = 17;
   ctx.fillStyle = C.muted; ctx.font = '10px Inter, system-ui, sans-serif';
