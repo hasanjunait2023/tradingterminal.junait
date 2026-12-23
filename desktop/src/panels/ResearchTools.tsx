@@ -6,6 +6,7 @@ import { useApp, toast } from '../lib/store';
 import { pineRepaintCheck } from '../lib/pineRepaint';
 import { fmtAgo, type RepaintReport } from '../lib/repaintCheck';
 import './research.css';
+import { PanelState, StaleNote, loadError } from './PanelState';
 
 const fmtT = (t?: number | null) => (t ? new Date(t).toISOString().slice(0, 16).replace('T', ' ') : '—');
 const num = (v: unknown, d = 2) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
@@ -28,15 +29,18 @@ export function CostsView({ c }: { c: any }) {
 // ----- where the bars come from ---------------------------------------------------------------
 export function DataSourceLine({ acc, sym, days }: { acc: string; sym: string; days: number }) {
   const [src, setSrc] = useState<{ source: string; covered_to: number | null } | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!acc || !sym) return;
     let live = true;
     const now = Date.now();
     const p = new URLSearchParams({ account_id: acc, symbol: sym, from_ms: String(now - days * 86_400_000), to_ms: String(now) });
-    api(`/data/source?${p}`).then((r) => live && setSrc(r)).catch(() => live && setSrc(null));
+    api(`/data/source?${p}`).then((r) => { if (live) { setSrc(r); setFailed(false); } }).catch(() => { if (live) { setSrc(null); setFailed(true); } });
     return () => { live = false; };
   }, [acc, sym, days]);
-  if (!src) return null;
+  if (!src) return failed
+    ? <span className="muted data-source" role="status">Data source unavailable — the backtest will say where its bars came from.</span>
+    : null;
   return (
     <span className="muted data-source" title="Backtests read the local market-data store when it covers the range, else the broker">
       Data source: <b>{src.source}</b>{src.covered_to ? ` (stored to ${fmtT(src.covered_to)})` : ''}
@@ -155,7 +159,12 @@ export function ForwardTests() {
   const [open, setOpen] = useState<string>('');
   const [detail, setDetail] = useState<any>(null);
   const [cmp, setCmp] = useState<any>(null);
-  const load = useCallback(async () => { try { setRows((await api<any>('/forward')).tests); } catch { /* engine starting */ } }, []);
+  const [err, setErr] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const load = useCallback(async () => {
+    try { setRows((await api<any>('/forward')).tests); setErr(''); setLoaded(true); }
+    catch (e) { setErr(loadError('Forward tests', e)); }
+  }, []);
   useEffect(() => {
     void load();
     const t = setInterval(load, 10_000);
@@ -181,7 +190,9 @@ export function ForwardTests() {
   };
   return (
     <div className="forward-tests">
-      <div className="panel-bar"><b>Forward tests</b><span className="muted">{rows.length ? `${rows.filter((r) => r.status === 'running').length} running` : 'none yet: start one from a rule strategy above'}</span></div>
+      <div className="panel-bar"><b>Forward tests</b><span className="muted">{rows.length ? `${rows.filter((r) => r.status === 'running').length} running` : loaded ? 'none yet: start one from a rule strategy above' : 'loading…'}</span></div>
+      {err && !rows.length && <PanelState message={`${err} An empty list here does not mean no forward test is running.`} onRetry={() => void load()} />}
+      {err && rows.length > 0 && <StaleNote message={`${err} Showing the last loaded forward tests.`} onRetry={() => void load()} />}
       {rows.length > 0 && (
         <table className="fw-table">
           <thead><tr><th>Name</th><th>Market</th><th>Mode</th><th>Status</th><th>Since</th><th>Last bar</th><th>Trades</th><th>Net</th><th /></tr></thead>
@@ -194,7 +205,7 @@ export function ForwardTests() {
               <td className={r.metrics.net >= 0 ? 'good' : 'bad'}>{num(r.metrics.net)}</td>
               <td className="row-actions">
                 {r.status === 'running' ? <button onClick={() => act(r.id, 'stop')}>Stop</button> : <button onClick={() => act(r.id, 'start')}>Resume</button>}
-                <button onClick={() => { void show(r.id); void compare(r.id); }}>Compare</button>
+                <button onClick={() => { if (open !== r.id) void show(r.id); void compare(r.id); }}>Compare</button>
                 <button className="danger" onClick={() => act(r.id, 'delete')}>Delete</button>
               </td>
             </tr>

@@ -567,7 +567,14 @@ label.inline { color: var(--text-2); gap: var(--s-2); min-height: var(--ctl); }
 .statusbar .credit { font-size: var(--fs-label); opacity: 1; }
 
 /* --- panel chrome & tabs --------------------------------------------------- */
-.panel-bar { min-height: var(--panel-bar-h); padding: 0 var(--s-3); gap: var(--s-2); }
+/* flex:none: a wrapping bar must grow, never shrink under its own controls
+   (shrunk, the second row painted over the list below — news/calendar). */
+.panel-bar { flex: 0 0 auto; min-height: var(--panel-bar-h); padding: 0 var(--s-3); gap: var(--s-2); }
+.panel-bar.wrap { padding-top: var(--s-2); padding-bottom: var(--s-2); row-gap: var(--s-2); }
+/* A wrapping bar over a table scrolls away and the header sticks at the top;
+   a fixed 40px sticky offset cannot match a bar whose height wraps. */
+.table-panel:has(> table):has(> .panel-bar.wrap) > .panel-bar.wrap { position: relative; }
+.table-panel:has(> table):has(> .panel-bar.wrap) th { top: 0; }
 .panel-bar > b, .panel-bar > strong { font-size: var(--fs-body); font-weight: var(--fw-semibold); }
 .dock .dockview-theme-abyss, .dock .dockview-theme-light {
   --dv-tabs-and-actions-container-height: var(--tab-h);

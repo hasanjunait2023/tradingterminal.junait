@@ -25,12 +25,14 @@ export function Gauge({ value, label, title, counts }: { value: number | null; l
     const p = (a: number) => `${60 + 50 * Math.cos(a)} ${60 - 50 * Math.sin(a)}`;
     return `M ${p(a0)} A 50 50 0 0 1 ${p(a1)}`;
   };
-  const segs = [[Math.PI, Math.PI * 0.8, 'var(--bad)'], [Math.PI * 0.8, Math.PI * 0.6, 'var(--bad)'], [Math.PI * 0.6, Math.PI * 0.4, 'var(--muted)'], [Math.PI * 0.4, Math.PI * 0.2, 'var(--good)'], [Math.PI * 0.2, 0, 'var(--good)']] as const;
+  // Strong zones at full strength, plain buy/sell zones faded: the five
+  // bands must read as five, not three.
+  const segs = [[Math.PI, Math.PI * 0.8, 'var(--bad)', 1], [Math.PI * 0.8, Math.PI * 0.6, 'var(--bad)', 0.45], [Math.PI * 0.6, Math.PI * 0.4, 'var(--muted)', 0.7], [Math.PI * 0.4, Math.PI * 0.2, 'var(--good)', 0.45], [Math.PI * 0.2, 0, 'var(--good)', 1]] as const;
   return (
     <div className="gauge">
       <div className="gauge-title">{title}</div>
       <svg viewBox="0 0 120 70" width="180" height="105" role="img" aria-label={`${title}: ${label}`}>
-        {segs.map(([a0, a1, c], i) => <path key={i} d={arc(a0, a1)} stroke={c} strokeWidth={i === 0 || i === 4 ? 7 : 4} fill="none" opacity={0.85} />)}
+        {segs.map(([a0, a1, c, o], i) => <path key={i} d={arc(a0, a1)} stroke={c} strokeWidth={i === 0 || i === 4 ? 7 : 4} fill="none" opacity={o} />)}
         <line x1="60" y1="60" x2={x} y2={y} stroke="var(--text)" strokeWidth="2.5" strokeLinecap="round" />
         <circle cx="60" cy="60" r="3.5" fill="var(--text)" />
       </svg>
@@ -73,9 +75,10 @@ export function Technicals() {
     <div className="technicals">
       <div className="panel-bar">
         <b>{symbol} technicals</b>
-        <nav className="tf-tabs">{TFS.map(([v, l]) => <button key={v} className={tf === v ? 'on' : ''} onClick={() => setTf(v)}>{l}</button>)}</nav>
+        <nav className="tf-tabs" aria-label="Technicals timeframe">{TFS.map(([v, l]) => <button type="button" key={v} aria-pressed={tf === v} className={tf === v ? 'on' : ''} onClick={() => setTf(v)}>{l}</button>)}</nav>
       </div>
-      {err && <div className="placeholder">{err}</div>}
+      {err && <div className="placeholder">{err}{!data ? ' Gauges appear here once the engine can read the bars.' : ''}</div>}
+      {!err && !data && <div className="placeholder">{acc ? 'Loading technicals…' : 'Pick an account to see technicals.'}</div>}
       {data && !data.error && (
         <>
           <div className="gauges">
@@ -104,11 +107,11 @@ export function Technicals() {
           <div className="tech-tables">
             <table>
               <thead><tr><th>Oscillator</th><th>Value</th><th>Action</th></tr></thead>
-              <tbody>{data.oscillators.rows!.map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.value?.toFixed(2) ?? '—'}</td><td className={tone(r.vote)}>{voteText(r.vote)}</td></tr>)}</tbody>
+              <tbody>{(data.oscillators.rows ?? []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.value?.toFixed(2) ?? '—'}</td><td className={tone(r.vote)}>{voteText(r.vote)}</td></tr>)}</tbody>
             </table>
             <table>
               <thead><tr><th>Moving average</th><th>Value</th><th>Distance</th><th>Action</th></tr></thead>
-              <tbody>{data.moving_averages.rows!.map((r) => (
+              <tbody>{(data.moving_averages.rows ?? []).map((r) => (
                 <tr key={r.name}><td>{r.name}</td><td>{r.value?.toFixed(decimals) ?? '—'}</td>
                   <td className={tone(r.distance_pct ?? null)}>{r.distance_pct != null ? `${r.distance_pct > 0 ? '+' : ''}${r.distance_pct.toFixed(2)}%` : '—'}</td>
                   <td className={tone(r.vote)}>{voteText(r.vote)}</td></tr>

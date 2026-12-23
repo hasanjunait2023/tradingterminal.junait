@@ -62,3 +62,9 @@ never invent usage after the fact.
 - Tools/connectors: headless Chromium screenshot script
 - Specialist agents: builder+reviewer
 - Evidence: docs/evidence/screenshots-20261223/ (8 PNG + REPORT.md, hard=0 warn=6); review PASS WITH FINDINGS, phone shot unproven
+
+### 2026-12-23 tt/audit-panels
+- Skills loaded: none
+- Tools/connectors: headless Chromium + mock engine (tests-ui/audit_panels.mjs, screenshot-gate pattern), git worktree
+- Specialist agents: builder (this stream); reviewer pending
+- Evidence: docs/evidence/audit-20261223/panels/ (REPORT.md + report.json + 20 PNG); baseline 17 screens reviewed; post-fix 20 screens hard=0 warn=0, inventory 19 surfaces/332 elements, interactions 130/130; desktop tests 364/364, typecheck + build clean; reviewer pending
