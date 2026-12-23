@@ -163,3 +163,30 @@ that does not exist, add a token here first and say why. Screenshot it beside
 the chart at 1600×950 in dark and light before calling it done, and check:
 hierarchy in one glance, alignment on the 4px grid, muted text readable,
 empty and loading states present, no warning competing with price.
+
+## Follow-through, 2026-12-23 (tt/uiux-follow)
+
+Two review P1s closed on top of this system:
+
+- **Silent catch → empty render.** Audit count at `6feda25`: 50
+  `.catch(() => {})` in `desktop/src` (review said 48; the exact grep is 50).
+  Top user-facing panels (Positions, Alerts, Copier, UnknownOrders,
+  Watchlist, Strength, Technicals, Journal, Settings sections, OrderTicket
+  instrument details, Signals, AI providers, PropTracker presets, Calculator
+  digits, ChartTabs/CommandBar symbols, order-flow sources/venues/recordings,
+  ManagePosition poll, top-bar copier chip) now show an honest in-panel state
+  via `panels/PanelState.tsx`: centred muted placeholder when there is nothing
+  to show ("could not be loaded — an empty list does not mean none"), a
+  one-line muted stale note under last-good data, Retry where a reload exists.
+  No banners, toasts or warning colours added. Remaining silent catches: 22,
+  all background/secondary (keepalive, fullscreen, service worker,
+  chart-ready, reconnect reopens with a status line, sibling-covered loads);
+  a ratchet test (`desktop/test/uiuxFollow.test.ts`) holds the ceiling.
+- **Modal focus.** One shared hook, `panels/dialogFocus.ts`
+  (`useDialogFocus`): initial focus inside, Tab trapped with wrap, Escape
+  closes (an inner field that stops propagation, e.g. Settings search
+  clearing its query, still wins), focus returned to the opener. Wired into
+  every `aria-modal` dialog (Settings, AI settings, Alerts editor, Manage,
+  Start-up report, Shortcuts, Onboarding, Journal modal, CommandBar) plus
+  the screenshot lightbox and Signals popover. Before: most had Escape only,
+  Tab walked out behind the backdrop and focus landed on `<body>`.

@@ -12,6 +12,7 @@ import { pricesStale, quoteFreshness } from './quoteAge';
 import { DEFAULT_DEVIATION_POINTS, validateTicketExtras, type OrderPreset, type TicketExpiry } from './ticketRules';
 import { atr14, chipLabel, pipsBetween, projectedMoney, refreshAutoLevels, type AutoFilled } from './prepRules';
 import { setPrepLines, type PrepKind } from '../lib/chartBridge';
+import { StaleNote, loadError } from './PanelState';
 
 type Side = 'buy' | 'sell';
 type OType = 'market' | 'limit' | 'stop' | 'stop_limit';
@@ -90,15 +91,20 @@ export function OrderTicket() {
   const [setup, setSetup] = useState('');
   const [planNote, setPlanNote] = useState('');
   const [playbooks, setPlaybooks] = useState<string[]>([]);
-  useEffect(() => { api<any[]>('/journal/playbooks').then((b) => setPlaybooks((Array.isArray(b) ? b : []).map((x) => x.name).filter(Boolean))).catch(() => {}); }, []);
+  const [instErr, setInstErr] = useState('');
+  useEffect(() => { api<any[]>('/journal/playbooks')
+    .then((b) => setPlaybooks((Array.isArray(b) ? b : []).map((x) => x.name).filter(Boolean)))
+    .catch(() => {}); }, []); // optional journal suggestions only; typing a setup still works
   useEffect(() => { setSetup(localStorage.getItem(`tt.ticket.setup.${symbol}`) || ''); setPlanNote(''); }, [symbol]);
 
   useEffect(() => { localStorage.setItem('tt.ticket.mode', mode); }, [mode]);
   // click-to-place on the chart uses these same SL / TP / sizing inputs (memory only)
   useEffect(() => { publishTicketLevels(accountId, symbol, { sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct }); }, [accountId, symbol, sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct]);
   useEffect(() => {
-    setInst(null);
-    if (accountId && symbol) contract.instrument(accountId, symbol).then(setInst).catch(() => {});
+    setInst(null); setInstErr('');
+    if (accountId && symbol) contract.instrument(accountId, symbol)
+      .then(setInst)
+      .catch((e) => setInstErr(loadError(`Instrument details for ${symbol}`, e)));
   }, [accountId, symbol]);
 
   // a plan sent from the Calculator fills the form; the trader still reviews it and presses Buy/Sell
@@ -385,6 +391,7 @@ export function OrderTicket() {
           <label className="field"><span>Plan note <small className="muted">(journal, optional)</small></span>
             <span className="field-in"><input value={planNote} onChange={(e) => setPlanNote(e.target.value)} placeholder="one line: why this trade, where you are wrong" maxLength={500} /></span>
           </label>
+          {instErr && <StaleNote message={`${instErr} Pip and lot-step figures may be missing; the server preview and risk check still decide.`} />}
           <div className="preview" aria-live="off">
             {extrasError && <div className="bad">✕ {extrasError}</div>}
             {levels.err && <div className="bad">✕ {levels.err}</div>}

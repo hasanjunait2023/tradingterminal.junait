@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { getState } from '../lib/store';
+import { StaleNote, loadError } from './PanelState';
 import { LAYOUT_ROWS, type ChartTab, type LinkState, type TabsState } from './chartTabs';
 
 const FALLBACK_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD',
@@ -25,6 +26,7 @@ export function ChartTabsBar(p: Props) {
   const [menu, setMenu] = useState(false);
   const [query, setQuery] = useState('');
   const [symbols, setSymbols] = useState<string[]>([]);
+  const [symErr, setSymErr] = useState('');
   const dragId = useRef<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
@@ -39,7 +41,9 @@ export function ChartTabsBar(p: Props) {
   const openPicker = () => {
     setPicker((v) => !v); setMenu(false); setQuery('');
     const acc = getState().activeAccount;
-    if (acc && !symbols.length) api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setSymbols).catch(() => {});
+    if (acc && !symbols.length) api<string[]>(`/symbols/${encodeURIComponent(acc)}`)
+      .then((s) => { setSymbols(s); setSymErr(''); })
+      .catch((e) => setSymErr(loadError('The account symbol list', e)));
   };
   const list = (symbols.length ? symbols : FALLBACK_SYMBOLS)
     .filter((s) => s.toUpperCase().includes(query.trim().toUpperCase())).slice(0, 60);
@@ -89,6 +93,7 @@ export function ChartTabsBar(p: Props) {
           <input autoFocus value={query} placeholder="Search symbol…" aria-label="Search symbol"
             onChange={(e) => setQuery(e.target.value.toUpperCase())}
             onKeyDown={(e) => { if (e.key === 'Enter' && list[0]) { p.onAdd(list[0]); setPicker(false); } }} />
+          {symErr && <StaleNote message={`${symErr} Showing common symbols only.`} />}
           <div className="tt-tab-picker-list">
             {list.map((s) => (
               <button key={s} type="button" onClick={() => { p.onAdd(s); setPicker(false); }}>{s}</button>

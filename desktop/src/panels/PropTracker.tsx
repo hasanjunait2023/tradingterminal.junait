@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import './tradeside.css';
+import { StaleNote, loadError } from './PanelState';
 
 type Tab = 'tracker' | 'rules' | 'ledger';
 const KINDS = [['fee', 'Fee'], ['reset', 'Reset'], ['payout', 'Payout'], ['refund', 'Refund'], ['other_cost', 'Other cost'], ['other_income', 'Other income']] as const;
@@ -103,9 +104,12 @@ const RULE_FIELDS: [string, string, 'num' | 'int' | 'bool3' | 'text' | 'basis' |
 
 function RulesForm({ acc, prop }: { acc: string; prop: any }) {
   const [presets, setPresets] = useState<any[]>([]);
+  const [presetErr, setPresetErr] = useState('');
   const [r, setR] = useState<any>(prop || {});
   const [picked, setPicked] = useState<any>(null);
-  useEffect(() => { api('/prop/presets').then((d) => setPresets(d.presets)).catch(() => {}); }, []);
+  const loadPresets = () => api('/prop/presets').then((d) => { setPresets(d.presets); setPresetErr(''); })
+    .catch((e) => setPresetErr(loadError('Firm presets', e)));
+  useEffect(() => { loadPresets(); }, []);
   useEffect(() => { setR(prop || {}); setPicked(null); }, [acc]); // eslint-disable-line react-hooks/exhaustive-deps
   const fill = (id: string) => {
     const p = presets.find((x) => x.id === id);
@@ -168,6 +172,7 @@ function RulesForm({ acc, prop }: { acc: string; prop: any }) {
           </select>
         </label>
       </div>
+      {presetErr && <StaleNote message={`${presetErr} Rules below can still be typed and saved by hand.`} onRetry={loadPresets} />}
       {picked && <div className="muted small preset-note">{picked.notes} Source: <a href={picked.source_url} target="_blank" rel="noreferrer">{picked.source_url}</a>, read {picked.checked_on}. Firms change their rules: check the page before saving.</div>}
       <div className="form-grid three">{RULE_FIELDS.map(field)}
         <label className="inline"><input type="checkbox" checked={!!r.live_guard || r.live_guard === undefined} onChange={(e) => set('live_guard', e.target.checked)} /> Live equity guard</label>

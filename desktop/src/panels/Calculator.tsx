@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, contract } from '../lib/api';
 import { drawPlan } from '../lib/chartBridge';
 import { setState, toast, useApp } from '../lib/store';
+import { StaleNote, loadError } from './PanelState';
 
 interface Plan {
   ok: boolean; message?: string; volume: number; currency: string; balance: number; leverage: number; risk_money: number; risk_pct: number;
@@ -37,6 +38,7 @@ export function Calculator() {
   const [stopOut, setStopOut] = useState(() => store(`so.${acc}`, '0'));
   const [atr, setAtr] = useState<number | null>(null);
   const [digits, setDigits] = useState(2);
+  const [digitsErr, setDigitsErr] = useState('');
   const [plan, setPlan] = useState<Plan | null>(null);
   const [err, setErr] = useState('');
 
@@ -49,7 +51,8 @@ export function Calculator() {
   const tf = useApp((s) => s.activeTimeframe);
   useEffect(() => {
     if (!acc || !symbol) return;
-    contract.instrument(acc, symbol).then((i) => setDigits(i.instrument.digits ?? 5)).catch(() => {});
+    contract.instrument(acc, symbol).then((i) => { setDigits(i.instrument.digits ?? 5); setDigitsErr(''); })
+      .catch((e) => setDigitsErr(loadError(`Price digits for ${symbol}`, e)));
     api<any[]>(`/bars?account_id=${encodeURIComponent(acc)}&symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(tf)}&limit=60`).then((b) => {
       if (b.length < 16) return setAtr(null);
       const tr = b.slice(1).map((x, i) => Math.max(x.high - x.low, Math.abs(x.high - b[i].close), Math.abs(x.low - b[i].close)));
@@ -117,6 +120,7 @@ export function Calculator() {
   return (
     <div className="calc">
       <div className="calc-in">
+        {digitsErr && <StaleNote message={`${digitsErr} Prices may be rounded to the wrong digits; the engine plan still uses the real instrument.`} />}
         <div className="calc-head"><b>{symbol}</b><span className="muted">{liveEntry != null ? fix(liveEntry) : '—'}</span><span className="muted">{account?.name}</span></div>
         <div className="seg big"><button className={`buy ${side === 'buy' ? 'on' : ''}`} onClick={() => setSide('buy')}>Long</button><button className={`sell ${side === 'sell' ? 'on' : ''}`} onClick={() => setSide('sell')}>Short</button></div>
         <label className="calc-row">Balance<input inputMode="decimal" placeholder={account?.balance != null ? String(account.balance) : 'balance'} value={balance} onChange={(e) => setBalance(e.target.value)} /><span>{account?.currency ?? ''}</span></label>

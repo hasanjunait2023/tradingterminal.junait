@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { setChartSymbol } from '../lib/chartBridge';
 import { contract } from '../lib/api';
 import { getState, setState, useApp } from '../lib/store';
+import { useDialogFocus } from './dialogFocus';
 import { buildCommands, moveSelection, parseSymbolQuery, rankCommands, symbolCommands, type Command } from './navRules';
 
 // Ctrl+K command bar, Bloomberg style: "XAUUSD 5", "eurusd h1", "cop" + arrows + Enter,
@@ -17,16 +18,18 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(cardRef, () => setOpen(false), { active: open }); // trap + Escape + return focus
+  const [symErr, setSymErr] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOpen((o) => !o); }
-      if (e.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   useEffect(() => { if (open) { setQ(''); setSel(0); setTimeout(() => input.current?.focus(), 0); } }, [open]);
-  useEffect(() => { if (acc && open && !symbols.length) contract.symbols(acc).then(setSymbols).catch(() => {}); }, [acc, open, symbols.length]);
+  useEffect(() => { if (acc && open && !symbols.length) contract.symbols(acc).then((s) => { setSymbols(s); setSymErr(false); }).catch(() => setSymErr(true)); }, [acc, open, symbols.length]);
   useEffect(() => { setSel(0); }, [q]);
   useEffect(() => {
     list.current?.querySelector(`[data-cmdk="${sel}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -71,7 +74,7 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
   const clamped = items.length ? Math.min(sel, items.length - 1) : 0;
   return (
     <div className="cmdk" onClick={() => setOpen(false)}>
-      <div className="cmdk-card" onClick={(e) => e.stopPropagation()}>
+      <div ref={cardRef} tabIndex={-1} className="cmdk-card" role="dialog" aria-modal="true" aria-label="Command bar" onClick={(e) => e.stopPropagation()}>
         <input ref={input} value={q} placeholder="XAUUSD M5 · copier · account · settings news" aria-label="Command bar"
           role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={items.length ? `cmdk-${clamped}` : undefined}
           onChange={(e) => setQ(e.target.value)}
@@ -90,6 +93,7 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
               onMouseEnter={() => setSel(i)} onClick={() => run(it)}>{it.label}</div>
           ))}
           {!items.length && <div className="cmdk-item muted">No matching command</div>}
+          {symErr && !symbols.length && <div className="cmdk-item muted">Symbols could not be loaded, so symbol search is unavailable; commands still work.</div>}
         </div>
         <div className="cmdk-hint muted">↑↓ choose · Enter run · Esc close</div>
       </div>

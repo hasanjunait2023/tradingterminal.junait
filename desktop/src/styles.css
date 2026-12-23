@@ -669,6 +669,9 @@ td.jr-empty, td.ais-empty { padding: var(--s-6) var(--s-4); text-align: center; 
   font-size: var(--fs-small); text-align: center; }
 /* loading is a static block, never a shimmer or spinner loop (no blinking) */
 .loading { padding: var(--s-6) var(--s-4); color: var(--muted); font-size: var(--fs-small); text-align: center; }
+.panel-state { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); }
+.panel-state-retry { min-height: var(--ctl-sm); padding: 0 var(--s-3); }
+.panel-stale { text-align: center; }
 .skeleton { background: var(--raised); border-radius: var(--r); min-height: var(--row); }
 
 /* --- signals strip: static, no pulse --------------------------------------- */

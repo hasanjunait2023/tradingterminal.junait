@@ -1,10 +1,12 @@
 // Alerts: multi-condition builder (rows, no JSON needed), price/indicator/drawing shortcuts and
 // advanced JSON, evaluated by the engine. They only notify; they never trade. Sound is off by
 // default (app menu > Sound for alerts) — creating an alert does not switch sound on.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { useApp, toast } from '../lib/store';
 import { getWorkspace } from '../lib/chartBridge';
+import { useDialogFocus } from './dialogFocus';
+import { PanelState, StaleNote, loadError } from './PanelState';
 import { OPS, SESSIONS, buildCondition as buildRows, parseCondition, emptyRow, expiryMs, expiryInput, type CondRow, type LeftKind, type RightKind } from './alertBuilder';
 
 type Kind = 'builder' | 'price' | 'rsi' | 'ema-cross' | 'drawing' | 'custom';
@@ -47,13 +49,16 @@ export function Alerts() {
   const [f, setF] = useState<Record<string, any>>(blankForm());
   const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
   const setCond = (i: number, patch: Partial<CondRow>) => setConds((cs) => cs.map((c, j) => (j === i ? { ...c, ...patch } : c)));
-  const load = () => { api<any[]>('/alerts').then(setRows).catch(() => {}); api<any[]>('/alerts/log?limit=50').then(setLog).catch(() => {}); };
+  const [loadErr, setLoadErr] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const load = () => {
+    api<any[]>('/alerts').then((r) => { setRows(r); setLoaded(true); setLoadErr(''); })
+      .catch((e) => setLoadErr(loadError('Alerts', e)));
+    api<any[]>('/alerts/log?limit=50').then(setLog).catch(() => {}); // log is secondary; the rows error above speaks for the panel
+  };
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
-  useEffect(() => {
-    if (!open) return;
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
-  }, [open]);
+  const editorRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(editorRef, () => setOpen(false), { active: open });
 
   const openNew = () => { setEditing(null); setKind('builder'); setConds([emptyRow()]); setF(blankForm()); setOpen(true); };
   const openEdit = (r: any) => {
@@ -107,11 +112,14 @@ export function Alerts() {
           </tr>
         ))}</tbody>
       </table>
+      {loadErr && !rows.length && <PanelState message={`${loadErr} An empty list here does not mean you have no alerts.`} onRetry={load} />}
+      {loadErr && rows.length > 0 && <StaleNote message={`${loadErr} Showing the last loaded alerts.`} onRetry={load} />}
+      {loaded && !loadErr && !rows.length && <PanelState message="No alerts yet. Create one and it will be checked by the engine; alerts only notify, they never trade." />}
       {log.length > 0 && <><div className="panel-bar"><b>Log</b></div>
         <table><tbody>{log.map((l) => <tr key={l.id}><td>{new Date(l.time_ms).toLocaleString()}</td><td style={{ textAlign: 'left' }}>{l.message}</td><td className="muted">{l.delivered}</td></tr>)}</tbody></table></>}
       {open && (
         <div className="modal" onClick={() => setOpen(false)}>
-          <div className="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="alert-editor-h" onClick={(e) => e.stopPropagation()}>
+          <div ref={editorRef} tabIndex={-1} className="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="alert-editor-h" onClick={(e) => e.stopPropagation()}>
             <h3 id="alert-editor-h">{editing ? `Edit alert on ${editing.symbol}` : `New alert on ${symbol}`}</h3>
             <div className="seg">{(Object.keys(KIND_LABEL) as Kind[]).map((k) => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>)}</div>
             <div className="form-grid">

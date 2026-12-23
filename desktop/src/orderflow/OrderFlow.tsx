@@ -12,6 +12,7 @@ import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './
 import { FlowTools, useFx } from './FlowTools';
 import { classifyBook, depthSeries, heatScale, rasterizeHeat, thinDepth, uniformCols, visibleRange, type BookInfo, type HeatRaster } from './bookmap';
 import { ReplayBar } from './ReplayBar';
+import { StaleNote, loadError } from '../panels/PanelState';
 import { parseTapeSettings, tapeLabel, type TapeEntry, type TapeSettings } from './smartTape';
 
 type Mode = 'heatmap' | 'footprint' | 'tpo';
@@ -36,6 +37,7 @@ export function OrderFlowPanel() {
   const [tapePaused, setTapePaused] = useState(false);
   const [sources, setSources] = useState<{ id: string; label: string }[]>([]);
   const [status, setStatus] = useState('');
+  const [srcErr, setSrcErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [streamKey, setStreamKey] = useState('');
   const [fx, setFx] = useFx();
@@ -105,7 +107,8 @@ export function OrderFlowPanel() {
     localStorage.setItem('tt.of.tape', JSON.stringify(tapeCfg));
   }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg]);
 
-  useEffect(() => { api('/orderflow/sources').then(setSources).catch(() => {}); }, []);
+  useEffect(() => { api('/orderflow/sources').then((s) => { setSources(s); setSrcErr(''); })
+    .catch((e) => setSrcErr(loadError('Order-flow sources', e))); }, []);
 
   // Open (or join) the stream and keep it watched while this panel shows it.
   useEffect(() => {
@@ -259,6 +262,7 @@ export function OrderFlowPanel() {
         ? <div className="of-banner" role="note">⚠ {following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}</div> : null}
       {following && resolution.kind === 'unmapped'
         ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
+      {srcErr && <StaleNote message={`${srcErr} Only the current source is listed.`} />}
       {showMap ? <MappingTable mappings={mappings} onChange={saveMappings} /> : null}
       {showTape ? (
         <div className="of-tape-bar">
