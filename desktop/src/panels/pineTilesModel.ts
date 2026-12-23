@@ -15,7 +15,8 @@
 // Tiles are a snapshot taken when the script runs (Add to chart in the Strategy
 // tester); re-running refreshes them. They do not update per tick. Any future live
 // producer must go through publishTiles(), which coalesces to at most one notify per
-// TILE_COALESCE_MS and drops unchanged payloads — never React state per tick.
+// TILE_COALESCE_MS, sanitising only the latest payload at flush, and drops
+// unchanged payloads — never React state per tick.
 //
 // Caps (enforced here, the single choke point): 3 tiles, 50 rows x 8 cols per table,
 // 10 series per chart, 500 points per series (evenly downsampled, last point kept).
@@ -28,6 +29,12 @@ export const MAX_SERIES_POINTS = 500;
 export const MAX_TILE_TEXT = 80;
 export const MAX_TILE_TITLE = 60;
 export const TILE_COALESCE_MS = 250;
+/** Producer payloads are scanned only this far — junk past the cap is ignored, so a
+ *  hostile/buggy producer cannot make sanitising unbounded work. */
+export const MAX_TILE_SCAN = 32;
+export const MAX_RAW_POINTS = 20_000;
+export const MAX_PLOT_SCAN = 256;
+const MAX_RAW_TEXT_SCAN = 8192;
 
 export type TileCell = string | number | null;
 
@@ -65,13 +72,18 @@ const EMPTY_SNAPSHOT: TilesSnapshot = { tiles: [], source: '', at: 0 };
 
 /** Strip control chars, collapse whitespace, bound length. Non-strings become ''. */
 export function cleanTileText(v: unknown, max = MAX_TILE_TEXT): string {
-  if (typeof v !== 'string' && typeof v !== 'number') return '';
-  return String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v).slice(0, max) : '';
+  if (typeof v !== 'string') return '';
+  // Bound the scan before regex work: a megabyte string costs the same as a short one.
+  // Also strips bidi/zero-width controls (title spoofing), not just C0/DEL.
+  return v.slice(0, MAX_RAW_TEXT_SCAN)
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 function cleanCell(v: unknown): TileCell {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string') return null; // bool/bigint/symbol/array/object/Date -> na
   const s = cleanTileText(v);
   return s === '' ? null : s;
 }
@@ -94,8 +106,9 @@ function sanitizeTable(raw: any): TableTile | null {
   const rowsIn = Array.isArray(raw.rows) ? raw.rows : [];
   const rows: TileCell[][] = [];
   for (const r of rowsIn.slice(0, MAX_TABLE_ROWS)) {
-    const cells = (Array.isArray(r) ? r : [r]).slice(0, MAX_TABLE_COLS).map(cleanCell);
-    rows.push(cells);
+    try {
+      rows.push((Array.isArray(r) ? r : [r]).slice(0, MAX_TABLE_COLS).map(cleanCell));
+    } catch { rows.push([]); } // a throwing getter in one row must not kill the tile
   }
   if (!rows.length && !header.length) return null;
   return { kind: 'table', title: cleanTileText(raw.title, MAX_TILE_TITLE) || 'Table', header, rows };
@@ -108,12 +121,17 @@ function sanitizeChart(raw: any): ChartTile | null {
   for (const s of seriesIn.slice(0, MAX_CHART_SERIES)) {
     if (!s || typeof s !== 'object') continue;
     const ptsIn = Array.isArray(s.points) ? s.points : [];
+    // Thin BEFORE mapping/sorting so a huge raw series is bounded work; the final
+    // downsample to MAX_SERIES_POINTS still keeps first/last of what was scanned.
+    const scanned = ptsIn.length > MAX_RAW_POINTS ? downsamplePoints(ptsIn, MAX_RAW_POINTS) : ptsIn;
     const pts: { time: number; value: number | null }[] = [];
-    for (const p of ptsIn) {
-      const time = Number(p?.time);
-      if (!Number.isFinite(time)) continue;
-      const value = typeof p?.value === 'number' && Number.isFinite(p.value) ? p.value : null;
-      pts.push({ time, value });
+    for (const p of scanned) {
+      try {
+        const time = Number(p?.time);
+        if (!Number.isFinite(time)) continue;
+        const value = typeof p?.value === 'number' && Number.isFinite(p.value) ? p.value : null;
+        pts.push({ time, value });
+      } catch { /* throwing getter: skip the point */ }
     }
     pts.sort((a, b) => a.time - b.time);
     series.push({
@@ -130,10 +148,12 @@ function sanitizeChart(raw: any): ChartTile | null {
 export function sanitizeTiles(input: unknown): Tile[] {
   if (!Array.isArray(input)) return [];
   const out: Tile[] = [];
-  for (const raw of input) {
+  for (const raw of input.slice(0, MAX_TILE_SCAN)) {
     if (out.length >= MAX_TILES) break;
-    const t = raw?.kind === 'chart' ? sanitizeChart(raw) : raw?.kind === 'table' ? sanitizeTable(raw) : null;
-    if (t) out.push(t);
+    try {
+      const t = raw?.kind === 'chart' ? sanitizeChart(raw) : raw?.kind === 'table' ? sanitizeTable(raw) : null;
+      if (t) out.push(t);
+    } catch { /* throwing getter: skip that tile, keep the rest */ }
   }
   return out;
 }
@@ -167,7 +187,9 @@ export function tilesFromPlots(plots: Record<string, PlotPoints> | null | undefi
   const order: string[] = [];
   const charts = new Map<string, ChartTile>();
   const tables = new Map<string, TableTile>();
+  let scannedTitles = 0;
   for (const [title, pts] of Object.entries(plots)) {
+    if (++scannedTitles > MAX_PLOT_SCAN) break;
     const d = parseTileDirective(title, scriptTitle);
     if (!d || !Array.isArray(pts)) continue;
     const key = `${d.kind}:${d.tile.toLowerCase()}`;
@@ -180,9 +202,10 @@ export function tilesFromPlots(plots: Record<string, PlotPoints> | null | undefi
     if (d.kind === 'chart') {
       const tile = charts.get(key)!;
       if (tile.series.length >= MAX_CHART_SERIES) continue;
+      const scanned = pts.length > MAX_RAW_POINTS ? downsamplePoints(pts, MAX_RAW_POINTS) : pts;
       tile.series.push({
         name: d.name,
-        points: downsamplePoints(pts
+        points: downsamplePoints(scanned
           .filter((p) => Number.isFinite(Number(p?.time)))
           .map((p) => ({ time: Number(p.time), value: typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : null }))
           .sort((a, b) => a.time - b.time)),
@@ -191,7 +214,7 @@ export function tilesFromPlots(plots: Record<string, PlotPoints> | null | undefi
       const tile = tables.get(key)!;
       if (tile.rows.length >= MAX_TABLE_ROWS) continue;
       let latest: number | null = null;
-      for (let i = pts.length - 1; i >= 0; i--) {
+      for (let i = pts.length - 1; i >= Math.max(0, pts.length - MAX_RAW_POINTS); i--) {
         const v = pts[i]?.value;
         if (typeof v === 'number' && Number.isFinite(v)) { latest = v; break; }
       }
@@ -205,7 +228,7 @@ export function tilesFromPlots(plots: Record<string, PlotPoints> | null | undefi
 export function tileChartScale(tile: ChartTile): { min: number; max: number } | null {
   let min = Infinity, max = -Infinity;
   for (const s of tile.series) for (const p of s.points) {
-    if (p.value === null) continue;
+    if (p.value === null || !Number.isFinite(p.value)) continue;
     if (p.value < min) min = p.value;
     if (p.value > max) max = p.value;
   }
@@ -217,10 +240,21 @@ export function tileChartScale(tile: ChartTile): { min: number; max: number } | 
 
 /** Compact cell display: numbers trimmed, null = na. */
 export function fmtTileCell(v: TileCell): string {
-  if (v === null) return 'na';
+  if (v === null || (typeof v === 'number' && !Number.isFinite(v))) return 'na';
   if (typeof v === 'string') return v;
   if (Number.isInteger(v)) return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
   return String(+v.toPrecision(6));
+}
+
+/** Canvas colours for the current theme: CSS vars win, theme-correct fallbacks. */
+export function tileCanvasPalette(
+  theme: string | undefined, mutedVar: string, lineVar: string,
+): { muted: string; line: string } {
+  const light = theme === 'light';
+  return {
+    muted: mutedVar.trim() || (light ? '#5f646e' : '#8b9099'),
+    line: lineVar.trim() || (light ? '#eff0f3' : '#1d1f23'),
+  };
 }
 
 // ----- throttled tile bus (single producer-facing entry point) -----------------
@@ -230,7 +264,7 @@ type Listener = () => void;
 export class TileBus {
   private snapshot: TilesSnapshot = EMPTY_SNAPSHOT;
   private listeners = new Set<Listener>();
-  private pending: TilesSnapshot | null = null;
+  private pending: { produce: () => unknown; source: string } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastFlush = -Infinity;
 
@@ -255,15 +289,19 @@ export class TileBus {
     return () => { this.listeners.delete(fn); };
   };
 
-  /** Publish tiles (sanitised + capped). Coalesced: at most one notify per window. */
+  /**
+   * Publish tiles (sanitised + capped). Coalesced latest-wins: inside the window
+   * only the newest payload is kept and the sanitise/compare work runs ONCE, at
+   * flush — rapid re-runs never redo full publish work per call. At most one
+   * notify (and one sanitise) per TILE_COALESCE_MS.
+   */
   publish(tiles: unknown, source = ''): void {
-    const clean = sanitizeTiles(tiles);
-    const next: TilesSnapshot = { tiles: clean, source: cleanTileText(source, MAX_TILE_TITLE), at: this.now() };
-    if (JSON.stringify(next.tiles) === JSON.stringify(this.snapshot.tiles) && next.source === this.snapshot.source) {
-      this.pending = null;
-      return;
-    }
-    this.pending = next;
+    this.publishLazy(() => tiles, source);
+  }
+
+  /** Like publish, but the producer runs only at flush (superseded runs cost nothing). */
+  publishLazy(produce: () => unknown, source = ''): void {
+    this.pending = { produce, source };
     const wait = TILE_COALESCE_MS - (this.now() - this.lastFlush);
     if (wait <= 0) this.flush();
     else if (!this.timer) this.timer = this.schedule(() => { this.timer = null; this.flush(); }, wait);
@@ -273,9 +311,15 @@ export class TileBus {
 
   private flush(): void {
     if (!this.pending) return;
-    this.snapshot = this.pending;
+    const { produce, source } = this.pending;
     this.pending = null;
-    this.lastFlush = this.now();
+    if (this.timer) { this.unschedule(this.timer); this.timer = null; }
+    this.lastFlush = this.now(); // every flush consumes the window, changed or not
+    let clean: Tile[];
+    try { clean = sanitizeTiles(produce()); } catch { return; } // bad producer: keep old snapshot
+    const next: TilesSnapshot = { tiles: clean, source: cleanTileText(source, MAX_TILE_TITLE), at: this.now() };
+    if (JSON.stringify(next.tiles) === JSON.stringify(this.snapshot.tiles) && next.source === this.snapshot.source) return;
+    this.snapshot = next;
     for (const fn of [...this.listeners]) fn();
   }
 
@@ -289,6 +333,11 @@ export class TileBus {
 
 const bus = new TileBus();
 export const publishTiles = (tiles: unknown, source = ''): void => bus.publish(tiles, source);
+/** Strategy-tester path: tilesFromPlots runs only at flush, so rapid script
+ *  re-runs coalesce to one build+sanitise of the latest run. */
+export const publishTilesFromPlots = (
+  plots: Record<string, PlotPoints> | null | undefined, source = '',
+): void => bus.publishLazy(() => tilesFromPlots(plots, source), source);
 export const clearTiles = (source = ''): void => bus.clear(source);
 export const subscribeTiles = bus.subscribe;
 export const getTilesSnapshot = bus.getSnapshot;
