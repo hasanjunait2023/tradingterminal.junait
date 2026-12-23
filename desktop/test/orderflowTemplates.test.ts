@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from '../src/orderflow/templates.ts';
 import { FX_DEFAULT } from '../src/orderflow/analytics.ts';
 import {
-  classifyBook, fmtExactQty, gaussianKernel, heatCellAt, heatHoverLines, heatScale,
+  SMOOTH_MAX_CELLS, classifyBook, fmtExactQty, gaussianKernel, heatCellAt, heatHoverLines, heatScale,
   newHeatScratch, parseSmoothSigma, rasterizeHeat, rulerLabel, rulerMeasure, smoothIntensity,
 } from '../src/orderflow/bookmap.ts';
 import { heatPalette, type HeatCol } from '../src/orderflow/model.ts';
@@ -86,7 +86,15 @@ test('raster smoothing blurs display only; exact cell size is untouched', () => 
 
 test('raster above the smoothing cell cap: exact cells, smoothed flag false, hover says so', () => {
   const lut = heatPalette();
-  const cols = 2000, rows = 1000; // 2.0M visible cells > 1.5M cap
+  // Lag budget pin: the blur re-runs per new column (~500 ms); at 1.5M cells it measured
+  // ~0.6 s/raster. Raising this cap reintroduces that freeze — change only with a timing proof.
+  assert.equal(SMOOTH_MAX_CELLS, 250_000);
+  const rows = 1000;
+  const atCap = SMOOTH_MAX_CELLS / rows;                           // exactly at the cap: still smoothed
+  const heatAt = Array.from({ length: atCap }, (_, i) => col(i * 500, [100]));
+  assert.equal(rasterizeHeat(heatAt, 0, atCap, 90, 1, rows, 10, lut, null,
+    { smoothSigma: 1.0, scratch: newHeatScratch() }).smoothed, true);
+  const cols = atCap + 1;                                          // one column over: skipped, exact
   const heat = Array.from({ length: cols }, (_, i) => col(i * 500, [100]));
   const r = rasterizeHeat(heat, 0, cols, 90, 1, rows, 10, lut, null, { smoothSigma: 1.0, scratch: newHeatScratch() });
   assert.equal(r.smoothed, false);                                 // skipped, not silently claimed

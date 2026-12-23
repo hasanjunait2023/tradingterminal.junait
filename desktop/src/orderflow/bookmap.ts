@@ -179,8 +179,13 @@ export interface HeatRaster {
   smoothed: boolean;
 }
 
-/** Cap on visible cells (columns x rows) for the smoothing scratch grids. */
-export const SMOOTH_MAX_CELLS = 1_500_000;
+/** Cap on visible cells (columns x rows) for the smoothing scratch grids. This is a lag
+ *  budget, not just a memory bound: the blur runs on the UI thread every time a heatmap
+ *  column lands (~every 500 ms), and at the old 1.5M cap it measured ~0.6 s per raster —
+ *  a visible freeze twice a second. 250k cells keeps the worst-case blur an order of
+ *  magnitude under the column cadence; a larger view draws exact cells instead and the
+ *  hover label says smoothing was not applied (HeatRaster.smoothed). */
+export const SMOOTH_MAX_CELLS = 250_000;
 
 /** Reusable scratch for Gaussian smoothing (two bounded intensity grids). */
 export interface HeatScratch { grid: Float32Array; tmp: Float32Array }
@@ -238,7 +243,7 @@ export function rasterizeHeat(heat: HeatCol[], i0: number, i1: number, topRow: n
 
 function intensityGrid(width: number, height: number, scratch?: HeatScratch): Float32Array | null {
   // Bounded: visible columns x visible rows only; beyond the cap smoothing is skipped rather
-  // than allocating without limit (exact cells still draw, hover is unaffected either way).
+  // than freezing the UI thread on the blur (exact cells still draw, hover is unaffected).
   const n = width * height;
   if (!scratch || n === 0 || n > SMOOTH_MAX_CELLS) return null;
   if (scratch.grid.length < n) { scratch.grid = new Float32Array(n); scratch.tmp = new Float32Array(n); }
@@ -278,20 +283,58 @@ export function smoothIntensity(grid: Float32Array, width: number, height: numbe
   const k = gaussianKernel(sigma);
   if (k.length === 1 || width <= 0 || height <= 0) return;
   const radius = (k.length - 1) / 2;
-  const pass = (src: Float32Array, dst: Float32Array, horizontal: boolean) => {
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      let acc = 0, wsum = 0;
-      for (let i = -radius; i <= radius; i++) {
-        const xx = horizontal ? x + i : x, yy = horizontal ? y : y + i;
-        if (xx < 0 || xx >= width || yy < 0 || yy >= height) continue;
-        const w = k[i + radius];
-        acc += src[yy * width + xx] * w; wsum += w;
+  // Interior cells (the overwhelming majority) take a branch-free path: every tap is in
+  // bounds and the normalized kernel sums to 1, so no per-tap bounds check and no divide.
+  // Only the `radius`-wide border band renormalizes by its in-bounds weight. Same result,
+  // several times cheaper — this runs on the UI thread per new heatmap column.
+  const passH = (src: Float32Array, dst: Float32Array) => {
+    const xIn1 = width - radius;
+    for (let y = 0; y < height; y++) {
+      const base = y * width;
+      for (let x = 0; x < width; x++) {
+        let acc = 0;
+        if (x >= radius && x < xIn1) {
+          for (let i = 0; i < k.length; i++) acc += src[base + x + i - radius] * k[i];
+          dst[base + x] = acc;
+        } else {
+          let wsum = 0;
+          for (let i = -radius; i <= radius; i++) {
+            const xx = x + i;
+            if (xx < 0 || xx >= width) continue;
+            const w = k[i + radius];
+            acc += src[base + xx] * w; wsum += w;
+          }
+          dst[base + x] = wsum > 0 ? acc / wsum : 0;
+        }
       }
-      dst[y * width + x] = wsum > 0 ? acc / wsum : 0;
     }
   };
-  pass(grid, tmp, true);
-  pass(tmp, grid, false);
+  const passV = (src: Float32Array, dst: Float32Array) => {
+    const yIn1 = height - radius;
+    for (let y = 0; y < height; y++) {
+      const base = y * width;
+      if (y >= radius && y < yIn1) {
+        for (let x = 0; x < width; x++) {
+          let acc = 0;
+          for (let i = 0; i < k.length; i++) acc += src[base + (i - radius) * width + x] * k[i];
+          dst[base + x] = acc;
+        }
+      } else {
+        for (let x = 0; x < width; x++) {
+          let acc = 0, wsum = 0;
+          for (let i = -radius; i <= radius; i++) {
+            const yy = y + i;
+            if (yy < 0 || yy >= height) continue;
+            const w = k[i + radius];
+            acc += src[yy * width + x] * w; wsum += w;
+          }
+          dst[base + x] = wsum > 0 ? acc / wsum : 0;
+        }
+      }
+    }
+  };
+  passH(grid, tmp);
+  passV(tmp, grid);
 }
 
 // ------------------------------------------------------------------------------------------------
