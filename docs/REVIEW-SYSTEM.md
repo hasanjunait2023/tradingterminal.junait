@@ -266,3 +266,10 @@ The uiux stream will likely touch tokens (P2-1/P2-9/P3-2), dialogs (P1-4/P2-6), 
 (button elements, aria, Escape, reduced-motion) so they should survive that redesign; if the
 uiux branch lands first, re-check P1-2/P1-4 fixes against its components instead of re-applying
 them blindly. Nothing in this branch changes strategy, risk, sizing or order logic.
+
+## Skill/tool ledger gate (P1-3, Boss order 2026-12-23)
+Every stream adds an entry to docs/SKILL-TOOL-LEDGER.md (skills loaded,
+tools/connectors used, specialist agents, evidence) before merge.
+Reviewer checks the entry exists and is honest ("none"/"not recorded"
+is acceptable, invented usage is a FAIL). Screenshot-gate and E2E
+evidence paths belong in the entry.

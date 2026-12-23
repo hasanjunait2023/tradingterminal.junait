@@ -1,0 +1,64 @@
+# Skill / Tool Usage Ledger
+
+Boss order 2026-12-23 (P1-3): every stream records which skills, tools,
+connectors and specialist agents it actually used, so "all skills/tools
+used" is evidence, not a claim. A stream may not merge without a ledger
+entry (see docs/REVIEW-SYSTEM.md). "not recorded" is honest backfill —
+never invent usage after the fact.
+
+## Template (copy per stream)
+
+```
+### YYYY-MM-DD tt/<stream> (<merge sha>)
+- Skills loaded: <skill names, or none>
+- Tools/connectors: <e.g. code-intel Serena/ast-grep/Context7, chrome-devtools, fleet, obscura, REA, or none>
+- Specialist agents: <builder/reviewer roles>
+- Evidence: <tests, screenshots, reports>
+```
+
+## Backfill Dec 22-23, 2026 (from git log + FEATURE-BACKLOG.md)
+
+| Date | Stream | Skills | Tools/connectors | Agents | Evidence |
+|---|---|---|---|---|---|
+| 12-22 | chart-hang | not recorded | not recorded | builder+reviewer | priority lanes, load test |
+| 12-22 | warnings-centre | not recorded | not recorded | builder+reviewer | 269 desktop tests |
+| 12-22 | space-layout | not recorded | not recorded | builder+reviewer | accounts menu |
+| 12-22 | screenshot-menu | not recorded | not recorded | builder+reviewer | 270 desktop tests |
+| 12-22 | drawing-tools | not recorded | web research (TradingView, clean-room) | builder+reviewer | 98 tools catalogue |
+| 12-22 | ai-quant-ui | not recorded | not recorded | builder+reviewer | 273 desktop tests |
+| 12-22 | mcp-integration | not recorded | LuxAlgo MCP public docs (clean-room) | builder+reviewer | engine mcp tests 6/6 |
+| 12-22 | pravex-indicators | not recorded | local Pravex sources | builder+reviewer | 293 desktop tests |
+| 12-22 | atas-footprint | not recorded | ATAS role-model research | builder+reviewer | orderflow tests |
+| 12-22 | bookmap-heatmap | not recorded | Bookmap role-model research | builder+reviewer | raster perf numbers |
+| 12-22 | smart-tape | not recorded | ATAS role-model research | builder+reviewer | tape tests |
+| 12-22 | watchlist-onboarding | not recorded | not recorded | builder+reviewer | tour + double-click tab |
+| 12-22 | chunk-split | not recorded | vite build analysis | builder+reviewer | entry 5.27MB->363kB |
+| 12-22 | uiux-system | design-system practice | not recorded | builder+reviewer | tokens + guard test, 328 tests |
+| 12-23 | review-system | code-review practice | static audit | builder+reviewer | REVIEW-SYSTEM.md E0-E5 |
+| 12-23 | engine-split | not recorded | AST comparison | builder+reviewer | AST-identical proof |
+| 12-23 | sqlite-perf | not recorded | sqlite profiling | builder+reviewer | ~41x batched sync |
+| 12-23 | parity-linreg | not recorded | not recorded | builder+reviewer | PARITY 388/404 |
+| 12-23 | coverage-a4 | not recorded | pytest-cov, c8/coverage | builder+reviewer | engine 86.07%, desktop 94.76% |
+| 12-23 | parity-news | not recorded | RSS feeds | builder+reviewer | dedupe 11.9s->0.20s repair |
+| 12-23 | orderflow-templates | not recorded | ATAS/Bookmap role models | builder+reviewer | smoothing lag cap |
+| 12-23 | uiux-follow | design-system practice | static audit | builder+reviewer | silent-catch 50->22 |
+
+## 2026-12-23 P1 streams
+
+### 2026-12-23 tt/e2e-ci
+- Skills loaded: none recorded
+- Tools/connectors: Playwright (@playwright/test 1.66.1), Chromium headless
+- Specialist agents: builder (interrupted), coordinator finished + verified
+- Evidence: smoke spec pass locally (chart paints, live paper quote), CI e2e job
+
+### 2026-12-23 tt/skill-ledger
+- Skills loaded: none
+- Tools/connectors: git log, FEATURE-BACKLOG.md
+- Specialist agents: coordinator
+- Evidence: this file + REVIEW-SYSTEM enforcement note
+
+### 2026-12-23 tt/screenshot-gate
+- Skills loaded: (builder to fill)
+- Tools/connectors: headless Chromium screenshot script
+- Specialist agents: builder+reviewer
+- Evidence: docs/evidence/ screenshots + defect report
