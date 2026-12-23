@@ -22,7 +22,7 @@ let modeOn = false; // session-only
 const modeSubs = new Set<(v: boolean) => void>();
 export function setClickPlaceMode(v: boolean) { modeOn = v; modeSubs.forEach((f) => f(v)); }
 
-function digitsOf(n: number) { return Math.max(2, (String(n).split('.')[1] || '').length); }
+function digitsOf(n: number) { return Math.min(5, Math.max(2, (String(n).split('.')[1] || '').length)); }
 
 /**
  * `symbol`/`cellId` pin the controls to one chart cell (the active grid cell); without them the

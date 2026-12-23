@@ -95,8 +95,9 @@ export function Positions() {
   useEffect(() => {
     if (!menu) return;
     const off = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
-    window.addEventListener('mousedown', off);
-    return () => window.removeEventListener('mousedown', off);
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false); };
+    window.addEventListener('mousedown', off); window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('mousedown', off); window.removeEventListener('keydown', esc); };
   }, [menu]);
 
   async function call(run: Promise<OrderResult | OrderResult[]>, label: string) {
@@ -168,10 +169,10 @@ export function Positions() {
         <span>P/L <b className={total >= 0 ? 'good' : 'bad'}>{total >= 0 ? '+' : ''}{total.toFixed(2)}</b></span>
         <div className="split" ref={menuRef}>
           <button className="danger" disabled={!positions.length && !pendings.length} onClick={() => bulk('all', 'Closed all')}>Close all</button>
-          <button className="danger caret" aria-label="More close options" disabled={!positions.length && !pendings.length} onClick={() => setMenu((m) => !m)}>▾</button>
+          <button className="danger caret" aria-label="More close options" aria-haspopup="menu" aria-expanded={menu} disabled={!positions.length && !pendings.length} onClick={() => setMenu((m) => !m)}>▾</button>
           {menu && (
-            <div className="menu">
-              {CLOSE_MENU.map(([w, label]) => <button type="button" key={w} className="menu-item" onClick={() => bulk(w, label)}>{label}{w === 'symbol' ? ` (${symbol})` : ''}</button>)}
+            <div className="menu" role="menu">
+              {CLOSE_MENU.map(([w, label]) => <button type="button" role="menuitem" key={w} className="menu-item" onClick={() => bulk(w, label)}>{label}{w === 'symbol' ? ` (${symbol})` : ''}</button>)}
             </div>
           )}
         </div>
@@ -200,7 +201,8 @@ export function Positions() {
                       <button className={managed.has(`${acc}|${p.ticket}`) ? 'on' : ''} title="Break-even, trailing stop and take-profit ladder" onClick={() => setManaging({ ticket: p.ticket, symbol: p.symbol })}>Manage</button>
                       <button title="Move SL to entry" disabled={p.sl != null && (p.side === 'buy' ? p.sl >= p.open_price : p.sl <= p.open_price)}
                         onClick={() => contract.modifyPosition(acc, p.ticket, { sl: p.open_price })
-                          .then((r) => toast(r.ok === false ? `Break-even refused: ${r.message}` : 'SL at break-even', r.ok === false ? 'bad' : 'good'))}>BE</button>
+                          .then((r) => toast(r.ok === false ? `Break-even refused: ${r.message}` : 'SL at break-even', r.ok === false ? 'bad' : 'good'))
+                          .catch((e: any) => toast(`Break-even failed: ${e.message}`, 'bad'))}>BE</button>
                       {parting?.ticket === p.ticket ? (
                         <span className="part-close">
                           <input aria-label={`Lots to close of ${p.volume}`} autoFocus inputMode="decimal" value={parting.text}
@@ -249,9 +251,11 @@ export function Positions() {
           <tbody>
             {closed.map((t) => (
               <tr key={t.position_id}>
-                <td>{t.symbol}</td><td className={t.side}>{t.side}</td><td>{t.volume}</td><td>{t.avg_entry}</td><td>{t.avg_exit ?? '—'}</td>
-                <td>{fmtTime(t.open_ms)}</td><td>{fmtTime(t.close_ms)}</td><td>{t.r_multiple ?? '—'}</td>
-                <td className={t.net >= 0 ? 'good' : 'bad'}>{t.net}</td>
+                <td>{t.symbol}</td><td className={t.side}>{t.side}</td><td>{t.volume}</td>
+                <td>{formatPrice(t.avg_entry, digitsFor(t.symbol))}</td><td>{formatPrice(t.avg_exit, digitsFor(t.symbol))}</td>
+                <td>{fmtTime(t.open_ms)}</td><td>{fmtTime(t.close_ms)}</td>
+                <td>{t.r_multiple != null ? Number(t.r_multiple).toFixed(2) : '—'}</td>
+                <td className={t.net >= 0 ? 'good' : 'bad'}>{Number(t.net).toFixed(2)}</td>
               </tr>
             ))}
             {!closed.length && <tr><td colSpan={9} className="placeholder">{closedErr

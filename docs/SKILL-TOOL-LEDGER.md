@@ -62,3 +62,9 @@ never invent usage after the fact.
 - Tools/connectors: headless Chromium screenshot script
 - Specialist agents: builder+reviewer
 - Evidence: docs/evidence/screenshots-20261223/ (8 PNG + REPORT.md, hard=0 warn=6); review PASS WITH FINDINGS, phone shot unproven
+
+### 2026-12-23 tt/audit-trade
+- Skills loaded: none
+- Tools/connectors: headless Chromium + Vite (one each, sequential), in-process mock engine harness tests-ui/audit_trade.mjs
+- Specialist agents: builder (audit stream)
+- Evidence: docs/evidence/audit-20261223/trade/ (119/119 interactions, 14 PNG hard=0 warn=0), desktop/test/auditTrade.test.ts

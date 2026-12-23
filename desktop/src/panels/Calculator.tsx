@@ -2,7 +2,7 @@
 // up to 4 targets, leverage, commission and the broker's stop-out level go in; the engine works out
 // the lot, risk, reward, margin, break-even, stop-out price and an "if price goes to" table.
 // Nothing is sent from here: "Send to order form" fills the ticket, where you still press Buy/Sell.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, contract } from '../lib/api';
 import { drawPlan } from '../lib/chartBridge';
 import { setState, toast, useApp } from '../lib/store';
@@ -62,7 +62,15 @@ export function Calculator() {
     }).catch(() => setAtr(null));
   }, [acc, symbol, tf]);
 
-  const liveEntry = quote ? (side === 'buy' ? quote.ask : quote.bid) : null;
+  // live entry throttled to 1s: ticks must not re-render the panel or spam /plan
+  const [liveEntry, setLiveEntry] = useState<number | null>(null);
+  const liveAt = useRef(0);
+  useEffect(() => {
+    const v = quote ? (side === 'buy' ? quote.ask : quote.bid) : null;
+    const now = Date.now();
+    if (v == null || liveEntry == null || now - liveAt.current >= 1000) { liveAt.current = now; setLiveEntry(v); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quote, side]);
   const entryNum = live ? liveEntry : Number(entry) || null;
   const entryRounded = entryNum != null ? Number(entryNum.toFixed(digits)) : null;
   const sign = side === 'buy' ? 1 : -1;
