@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { wrapFocusIndex } from '../src/panels/dialogFocus.ts';
+import { wrapFocusIndex, insertDialogEntry, isTopmostDialog } from '../src/panels/dialogFocus.ts';
 import { loadError } from '../src/panels/panelState.ts';
 
 const src = join(import.meta.dirname, '..', 'src');
@@ -71,4 +71,78 @@ test('silent catches ratchet: only background/secondary ones remain', () => {
     count += (read(f).match(/\.catch\(\(\) => \{\}\)/g) ?? []).length;
   }
   assert.ok(count <= 22, `silent .catch(() => {}) count is ${count}, ceiling 22`);
+});
+
+// ----- P2 repairs (nested dialogs, Journal meta errors, Telegram token check) -----
+
+test('nested dialogs: only the topmost layer answers Escape/Tab', () => {
+  // Fake DOM nesting: modal contains lightbox (portal siblings in the app
+  // register in open order, which the unrelated case below covers).
+  type Node = { name: string; kids: string[] };
+  const contains = (outer: Node, inner: Node) => outer.kids.includes(inner.name);
+  const modal: Node = { name: 'journal-modal', kids: ['lightbox'] };
+  const lightbox: Node = { name: 'lightbox', kids: [] };
+
+  // Lightbox opens after the modal: it is topmost, the modal stays silent.
+  const stack: Node[] = [];
+  insertDialogEntry(stack, modal, contains);
+  insertDialogEntry(stack, lightbox, contains);
+  assert.equal(isTopmostDialog(stack, lightbox), true, 'Escape closes the lightbox');
+  assert.equal(isTopmostDialog(stack, modal), false, 'modal underneath does not also close');
+  // Closing the lightbox hands handling back to the modal.
+  stack.splice(stack.indexOf(lightbox), 1);
+  assert.equal(isTopmostDialog(stack, modal), true, 'next Escape closes the modal');
+
+  // Whole-tree mount (effects run child-first): outer registering after the
+  // inner dialog must still sit below it.
+  const stack2: Node[] = [];
+  insertDialogEntry(stack2, lightbox, contains);
+  insertDialogEntry(stack2, modal, contains);
+  assert.equal(isTopmostDialog(stack2, lightbox), true, 'inner stays topmost');
+  assert.equal(isTopmostDialog(stack2, modal), false);
+
+  // Unrelated dialogs (portal siblings): most recently opened is topmost.
+  const a: Node = { name: 'a', kids: [] };
+  const b: Node = { name: 'b', kids: [] };
+  const stack3: Node[] = [];
+  insertDialogEntry(stack3, a, contains);
+  insertDialogEntry(stack3, b, contains);
+  assert.equal(isTopmostDialog(stack3, b), true);
+  assert.equal(isTopmostDialog(stack3, a), false);
+  assert.equal(isTopmostDialog([], a), false, 'empty stack handles nothing');
+
+  // The hook itself gates on the stack and claims the key outright.
+  const hook = read('panels/dialogFocus.ts');
+  assert.match(hook, /if \(!isTopmostDialog\(dialogStack, entry\)\) return;/,
+    'non-topmost dialogs ignore Escape and Tab');
+  assert.match(hook, /e\.stopImmediatePropagation\(\)/, 'topmost claims the key');
+  assert.match(hook, /dialogStack\.splice\(i, 1\)/, 'closing unregisters the layer');
+});
+
+test('Journal sources/playbooks errors are separate and Retry refetches both', () => {
+  const journal = read('panels/Journal.tsx');
+  assert.doesNotMatch(journal, /metaErr/, 'no shared meta error left');
+  assert.match(journal, /loadError\('Journal sources', e\)/, 'sources error named');
+  assert.match(journal, /loadError\('Journal playbooks', e\)/, 'playbooks error named');
+  assert.match(journal, /setSourcesErr\(''\)/, 'sources success clears only its own error');
+  assert.match(journal, /setBooksErr\(''\)/, 'playbooks success clears only its own error');
+  // Both loads depend on metaRev and both notes Retry through it, so one
+  // Retry refetches sources AND playbooks (playbooks used to load once).
+  assert.match(journal, /'\/journal\/sources'[\s\S]*?\}, \[rev, metaRev\]\)/, 'sources refetch on Retry');
+  assert.match(journal, /'\/journal\/playbooks'[\s\S]*?\}, \[metaRev\]\)/, 'playbooks refetch on Retry');
+  assert.equal((journal.match(/onRetry=\{retryMeta\}/g) ?? []).length, 2,
+    'both error notes retry both loads');
+});
+
+test('Telegram token check failure blocks save until re-checked', () => {
+  const settings = read('panels/Settings.tsx');
+  const tg = settings.slice(settings.indexOf('function TelegramKey()'));
+  const body = tg.slice(0, tg.indexOf('\n}\n'));
+  assert.match(body, /useState<boolean \| null>\(null\)/, 'unknown is not "no token"');
+  assert.doesNotMatch(body, /Saving a token still works/, 'old dishonest label gone');
+  assert.match(body, /Saving is blocked until the check succeeds/, 'label says save is blocked');
+  assert.match(body, /onRetry=\{check\}/, 'Retry re-runs the token check');
+  assert.match(body, /disabled=\{!val \|\| has === null\}/, 'Save disabled while unknown');
+  assert.match(body, /if \(has === null\) \{ toast\('Token not saved/, 'save() itself refuses while unknown');
+  assert.match(body, /setHas\(null\); setHasErr\(loadError\(/, 'failed check resets to unknown, never to false');
 });

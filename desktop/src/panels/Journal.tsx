@@ -111,13 +111,20 @@ export function Journal() {
   const [syncing, setSyncing] = useState(false);
   const reload = () => setRev((r) => r + 1);
 
-  const [metaErr, setMetaErr] = useState('');
+  // Sources and playbooks fail independently, so each keeps its own error:
+  // a shared one let a sources success clear a playbooks failure (and the
+  // playbooks load never re-ran on Retry). Retry bumps metaRev, which
+  // refetches both; rev alone (trade closed, sync) refetches sources only.
+  const [sourcesErr, setSourcesErr] = useState('');
+  const [booksErr, setBooksErr] = useState('');
+  const [metaRev, setMetaRev] = useState(0);
+  const retryMeta = () => setMetaRev((r) => r + 1);
   useEffect(() => { api<Source[]>('/journal/sources')
-    .then((s) => { setSources(Array.isArray(s) ? s : []); setMetaErr(''); })
-    .catch((e) => setMetaErr(loadError('Journal sources and playbooks', e))); }, [rev]);
+    .then((s) => { setSources(Array.isArray(s) ? s : []); setSourcesErr(''); })
+    .catch((e) => setSourcesErr(loadError('Journal sources', e))); }, [rev, metaRev]);
   useEffect(() => { api<Playbook[]>('/journal/playbooks')
-    .then((b) => setBooks(Array.isArray(b) ? b : []))
-    .catch((e) => setMetaErr(loadError('Journal sources and playbooks', e))); }, []);
+    .then((b) => { setBooks(Array.isArray(b) ? b : []); setBooksErr(''); })
+    .catch((e) => setBooksErr(loadError('Journal playbooks', e))); }, [metaRev]);
   useEffect(() => onEvent((e) => { if (e.type === 'trade_closed') reload(); }), []);
 
   const options = useMemo(() => {
@@ -155,7 +162,8 @@ export function Journal() {
 
   return (
     <div className="journal">
-      {metaErr && <StaleNote message={`${metaErr} Imported statements or playbooks may be missing from the lists below.`} onRetry={reload} />}
+      {sourcesErr && <StaleNote message={`${sourcesErr} Imported statements may be missing from the Source list.`} onRetry={retryMeta} />}
+      {booksErr && <StaleNote message={`${booksErr} Playbooks may be missing from the Playbooks tab and the trade editor.`} onRetry={retryMeta} />}
       <div className="panel-bar wrap jr-head">
         <nav className="tabs" role="tablist" aria-label="Journal views">
           {TABS.map(([k, label]) => (

@@ -439,25 +439,32 @@ function SignalsSettings() {
 
 function TelegramKey() {
   const [val, setVal] = useState('');
-  const [has, setHas] = useState(false);
+  // null = not known yet (check running or failed). Saving stays blocked
+  // while unknown: treating a failed check as "no token saved" would skip
+  // the type-to-replace confirmation and blindly overwrite a saved token.
+  const [has, setHas] = useState<boolean | null>(null);
   const [hasErr, setHasErr] = useState('');
-  useEffect(() => { api<{ exists: boolean }>('/secrets/telegram:bot')
+  const check = () => { api<{ exists: boolean }>('/secrets/telegram:bot')
     .then((r) => { setHas(r.exists); setHasErr(''); })
-    .catch((e) => setHasErr(loadError('Whether a Telegram token is saved', e))); }, []);
+    .catch((e) => { setHas(null); setHasErr(loadError('Whether a Telegram token is saved', e)); }); };
+  useEffect(check, []);
   const save = async () => {
+    if (has === null) { toast('Token not saved: whether one is already saved is unknown. Retry the check first.', 'bad'); return; }
     const confirm = confirmReplace('telegram:bot', has);
     if (!confirm) { toast('Token not replaced: confirmation did not match', 'bad'); return; }
-    try { await api('/secrets', { json: { ref: 'telegram:bot', value: val, confirm } }); setVal(''); setHas(true); toast('Telegram bot token saved', 'good'); }
+    try { await api('/secrets', { json: { ref: 'telegram:bot', value: val, confirm } }); setVal(''); setHas(true); setHasErr(''); toast('Telegram bot token saved', 'good'); }
     catch (e: any) { toast(e.message, 'bad'); }
   };
   return (
     <>
-      <h4>Telegram alerts {has && <span className="badge">token saved</span>}</h4>
-      {hasErr && <StaleNote message={`${hasErr} Saving a token still works; it replaces any saved one after confirmation.`} />}
+      <h4>Telegram alerts {has === true && <span className="badge">token saved</span>}</h4>
+      {hasErr
+        ? <StaleNote message={`${hasErr} Saving is blocked until the check succeeds, so a saved token is never replaced without confirmation.`} onRetry={check} />
+        : has === null && <div className="small-note panel-stale" role="status">Checking whether a Telegram token is already saved…</div>}
       <div className="form-grid">
         <label className="span2">Bot token (from @BotFather)<input type="password" autoComplete="off" value={val} onChange={(e) => setVal(e.target.value)} /></label>
       </div>
-      <div className="modal-actions"><button onClick={save} disabled={!val}>Save token</button></div>
+      <div className="modal-actions"><button onClick={save} disabled={!val || has === null}>Save token</button></div>
     </>
   );
 }
