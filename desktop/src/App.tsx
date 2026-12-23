@@ -25,6 +25,7 @@ const Strength = lazyPanel(() => import('./panels/MarketPanels'), 'Strength');
 const CryptoDerivs = lazyPanel(() => import('./panels/MarketPanels'), 'CryptoDerivs');
 const Technicals = lazyPanel(() => import('./panels/Technicals'), 'Technicals');
 const Calculator = lazyPanel(() => import('./panels/Calculator'), 'Calculator');
+const OptionsPnl = lazyPanel(() => import('./panels/OptionsPnl'), 'OptionsPnl');
 const OrderFlowPanel = lazyPanel(() => import('./orderflow/OrderFlow'), 'OrderFlowPanel');
 const MultiVenuePanel = lazyPanel(() => import('./orderflow/MultiVenue'), 'MultiVenuePanel');
 const PropTracker = lazyPanel(() => import('./panels/PropTracker'), 'PropTracker');
@@ -64,6 +65,7 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   derivs: split(CryptoDerivs),
   technicals: split(Technicals),
   calculator: split(Calculator),
+  options: split(OptionsPnl),
   prop: split(PropTracker),
   copier: split(Copier),
   data: split(DataManager),
@@ -121,6 +123,7 @@ function preset(api: DockviewApi, ws: string) {
   api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'calculator', component: 'calculator', title: 'Calculator', position: { referencePanel: 'ticket', direction: 'within' } });
+  api.addPanel({ id: 'options', component: 'options', title: 'Options P&L', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 180 });
   api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
@@ -335,7 +338,7 @@ function MobileView() {
   const [tab, setTab] = useState('chart');
   const tabs: [string, string, React.ReactNode][] = [
     ['chart', 'Chart', <ChartPanel />], ['ticket', 'Order', <OrderTicket />], ['positions', 'Positions', <Positions />],
-    ['tech', 'Technicals', <Technicals />], ['calc', 'Calc', <Calculator />],
+    ['tech', 'Technicals', <Technicals />], ['calc', 'Calc', <Calculator />], ['options', 'Options', <OptionsPnl />],
     ['ai', 'AI', <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}><AIChat /></Suspense>], ['alerts', 'Alerts', <Alerts />], ['calendar', 'News', <Calendar />], ['journal', 'Journal', <Journal />],
   ];
   return (
