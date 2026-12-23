@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { api, onEvent } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import './hotkeys.css';
+import { StaleNote, loadError } from './PanelState';
 
 interface Unknown { client_order_id: string; symbol: string; side: string; type: string; volume: number; price: number | null; message: string | null; created_ms: number }
 
@@ -15,16 +16,22 @@ export function UnknownOrders() {
   const [ask, setAsk] = useState<{ id: string; status: 'executed' | 'not_executed' } | null>(null);
   const [ticket, setTicket] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loadErr, setLoadErr] = useState('');
   useEffect(() => {
     if (!acc) return;
     let dead = false;
-    const load = () => api<{ orders: Unknown[] }>(`/orders/unknown?account_id=${encodeURIComponent(acc)}`).then((r) => { if (!dead) setList(r.orders); }).catch(() => {});
+    const load = () => api<{ orders: Unknown[] }>(`/orders/unknown?account_id=${encodeURIComponent(acc)}`)
+      .then((r) => { if (!dead) { setList(r.orders); setLoadErr(''); } })
+      .catch((e) => { if (!dead) setLoadErr(loadError('Unknown-outcome orders', e)); });
     load();
     const off = onEvent((e) => { if (e.type === 'order' && e.account_id === acc) load(); });
     const t = setInterval(load, 15_000);
     return () => { dead = true; off(); clearInterval(t); };
   }, [acc]);
-  if (!list.length) return null;
+  if (!list.length) {
+    // A failed check must not read as "none": one quiet line, not a banner.
+    return loadErr ? <StaleNote message={`${loadErr} Until this loads, whether any order outcome is unknown cannot be shown here.`} /> : null;
+  }
   const resolve = async () => {
     if (!ask || busy) return;
     setBusy(true);

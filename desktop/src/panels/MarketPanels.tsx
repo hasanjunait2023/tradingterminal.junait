@@ -5,6 +5,7 @@ import { useApp, toast } from '../lib/store';
 import { setChartSymbol } from '../lib/chartBridge';
 import { digitsFor, formatPrice } from './watchlistRules';
 import { NEWS_CURRENCIES, filterNews, newsAgeLabel, newsStaleBanner, newsTags, type NewsItem } from './newsRules.ts';
+import { PanelState, StaleNote, loadError } from './PanelState';
 
 const rating = (v: number | null | undefined) => (v == null ? '—' : v > 0.5 ? 'Strong buy' : v > 0.1 ? 'Buy' : v >= -0.1 ? 'Neutral' : v >= -0.5 ? 'Sell' : 'Strong sell');
 const ratingTone = (v: number | null | undefined) => (v == null ? '' : v > 0.1 ? 'good' : v < -0.1 ? 'bad' : 'muted');
@@ -136,7 +137,9 @@ export function Strength() {
   const acc = useApp((s) => s.activeAccount);
   const [tf, setTf] = useState('1D');
   const [data, setData] = useState<{ pairs: Record<string, number>; currencies: Record<string, number> } | null>(null);
-  const load = () => { if (acc) api(`/strength/${encodeURIComponent(acc)}?timeframe=${tf}`).then(setData).catch(() => {}); };
+  const [err, setErr] = useState('');
+  const load = () => { if (acc) api(`/strength/${encodeURIComponent(acc)}?timeframe=${tf}`)
+    .then((d) => { setData(d); setErr(''); }).catch((e) => setErr(loadError('Currency strength', e))); };
   useEffect(() => { load(); const t = setInterval(load, 60_000); return () => clearInterval(t); }, [acc, tf]);
   const cur = Object.entries(data?.currencies ?? {}).sort((a, b) => b[1] - a[1]);
   const max = Math.max(0.01, ...cur.map(([, v]) => Math.abs(v)));
@@ -145,6 +148,9 @@ export function Strength() {
   return (
     <div className="table-panel">
       <div className="panel-bar"><b>Currency strength</b><select value={tf} onChange={(e) => setTf(e.target.value)}>{['60', '240', '1D', '1W'].map((t) => <option key={t}>{t}</option>)}</select></div>
+      {err && !data && <PanelState message={`${err} Strength bars appear here once the engine can read the pairs.`} onRetry={load} />}
+      {err && data && <StaleNote message={`${err} Showing the last loaded strength.`} onRetry={load} />}
+      {!err && !data && <div className="placeholder">Loading currency strength…</div>}
       <div className="strength">{cur.map(([c, v]) => (
         <div key={c} className="s-row"><span>{c}</span><div className="s-bar"><div className={v >= 0 ? 'pos' : 'neg'} style={{ width: `${(Math.abs(v) / max) * 50}%`, [v >= 0 ? 'left' : 'right']: '50%' } as any} /></div><span className={v >= 0 ? 'good' : 'bad'}>{v.toFixed(2)}%</span></div>
       ))}</div>

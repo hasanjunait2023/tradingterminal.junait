@@ -7,6 +7,7 @@ import { ROUTE_HELP, ROUTE_IDS, SAME_AS_CHAT, resolvedLine, routeErrors, routesD
 import './ai.css';
 import { ProvidersTab } from './AIProviders';
 import { Icon } from './Icon';
+import { useDialogFocus } from './dialogFocus';
 
 // AI settings: which AI answers (Providers: subscriptions, API keys, local models, test, fallback order) and
 // everything the assistant knows and keeps is visible and editable here: the knowledge base,
@@ -52,12 +53,7 @@ function ConfirmButton({ label, onConfirm, disabled, small }: { label: string; o
 export function AISettings({ onClose, providers, initialTab = 'knowledge' }: { onClose: () => void; providers: any[]; initialTab?: Tab }) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const card = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    card.current?.focus();
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useDialogFocus(card, onClose); // trap + Escape + return focus (was: Escape only, focus lost)
   // portal: dock panels may sit in a transformed container, which would clip a fixed overlay
   return createPortal(
     <div className="modal ais-modal" onClick={onClose}>

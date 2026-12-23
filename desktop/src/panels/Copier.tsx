@@ -5,6 +5,7 @@ import { api, isRemote, onEvent } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { copierConfirmText } from './copierRules';
 import './tradeside.css';
+import { PanelState, StaleNote, loadError } from './PanelState';
 
 type Follower = { account_id: string; mode: 'risk_pct' | 'multiplier'; risk_pct: number; multiplier: number; symbol_map: Record<string, string>;
   symbols: string[]; paused: boolean; copy_tp: boolean };
@@ -23,17 +24,20 @@ export function Copier() {
   const [links, setLinks] = useState<any[]>([]);
   const [log, setLog] = useState<any[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [cfgErr, setCfgErr] = useState('');
+  const [liveErr, setLiveErr] = useState('');
   const [maps, setMaps] = useState<Record<string, string>>({});
   const remote = isRemote();
 
   const loadCfg = () => api('/copier').then((d) => {
-    setCfg(d.config); setSaved(d.config); setStatus(d.status); setWarn(d.warnings || []); setDirty(false);
+    setCfg(d.config); setSaved(d.config); setStatus(d.status); setWarn(d.warnings || []); setDirty(false); setCfgErr('');
     setMaps(Object.fromEntries(d.config.followers.map((f: Follower) => [f.account_id, mapText(f.symbol_map)])));
-  }).catch((e) => toast(e.message, 'bad'));
+  }).catch((e) => setCfgErr(loadError('Copier settings', e)));
   const loadLive = () => {
-    api('/copier/links?status=active').then((d) => setLinks(d.links)).catch(() => {});
-    api('/copier/log?limit=30').then((d) => setLog(d.log)).catch(() => {});
-    api('/copier').then((d) => setStatus(d.status)).catch(() => {});
+    api('/copier/links?status=active').then((d) => { setLinks(d.links); setLiveErr(''); })
+      .catch((e) => setLiveErr(loadError('Active copies', e)));
+    api('/copier/log?limit=30').then((d) => setLog(d.log)).catch(() => {}); // covered by the copies error above
+    api('/copier').then((d) => setStatus(d.status)).catch(() => {}); // ditto: one quiet note, not three
   };
   useEffect(() => {
     loadCfg(); loadLive();
@@ -42,7 +46,13 @@ export function Copier() {
     return () => { clearInterval(id); off(); };
   }, []);
 
-  if (!cfg) return <div className="table-panel"><div className="muted pad">Loading…</div></div>;
+  if (!cfg) return (
+    <div className="table-panel">
+      {cfgErr
+        ? <PanelState message={`${cfgErr} Whether the copier is on cannot be shown until this loads.`} onRetry={loadCfg} />
+        : <div className="placeholder">Loading copier settings…</div>}
+    </div>
+  );
   const edit = (patch: Partial<Config>) => { setCfg({ ...cfg, ...patch }); setDirty(true); };
   const editF = (i: number, patch: Partial<Follower>) => edit({ followers: cfg.followers.map((f, j) => (j === i ? { ...f, ...patch } : f)) });
   const free = accounts.filter((a) => a.id !== cfg.master && !cfg.followers.some((f) => f.account_id === a.id));
@@ -99,9 +109,10 @@ export function Copier() {
           The copier runs on this PC: when it is off or the PC sleeps, copies keep their broker stop loss but are no longer managed.</div>
         {!remote && <div className="modal-actions"><button className="primary" disabled={!dirty} onClick={() => save()}>Save copier</button></div>}
 
+        {liveErr && <StaleNote message={`${liveErr} The copies and log below may be out of date.`} onRetry={loadLive} />}
         <h4>Active copies</h4>
         <table className="copier-links"><thead><tr><th>Master</th><th>Follower</th><th>Symbol</th><th>Side</th><th>Lots</th><th>Status</th></tr></thead><tbody>
-          {links.length === 0 && <tr><td colSpan={6} className="muted">none</td></tr>}
+          {links.length === 0 && <tr><td colSpan={6} className="placeholder">{liveErr ? 'Unknown while copies cannot be loaded.' : 'No active copies. Copies appear here while a copied trade is open.'}</td></tr>}
           {links.map((l) => <tr key={l.client_order_id}><td>{l.master_account} #{l.master_ticket}</td><td>{l.follower_account} {l.follower_ticket ? `#${l.follower_ticket}` : ''}</td>
             <td>{l.follower_symbol || l.symbol}</td><td>{l.side}</td><td>{l.follower_volume0 ?? '–'}</td><td>{l.status}</td></tr>)}
         </tbody></table>

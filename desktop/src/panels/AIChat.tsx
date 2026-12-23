@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
+import { StaleNote, loadError } from './PanelState';
 import { McpConnect } from './McpConnect';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import { servedByNote } from './aiProviderPresets.ts';
@@ -239,6 +240,7 @@ export function AIChat() {
   useEffect(() => { setSession(null); setMsgs([]); setDeepAsk(null); setChatId(null); setTab('chat'); }, [accountId]);
   const end = useRef<HTMLDivElement>(null);
 
+  const [provErr, setProvErr] = useState('');
   function loadProviders() {
     return Promise.all([api('/settings'), api('/ai/instructions').catch(() => ({}))]).then(([s, r]) => {
       setProviders(s.ai.providers);
@@ -246,7 +248,8 @@ export function AIChat() {
       setRouting(r || {});
       // no choice saved yet: the chat route (AI settings > Model routing), or Auto when an analysis provider is set
       if (!localStorage.getItem('tt.ai')) setProvider(r?.analysis_provider ? 'auto' : '');
-    }).catch(() => {});
+      setProvErr('');
+    }).catch((e) => setProvErr(loadError('AI providers', e)));
   }
   useEffect(() => { loadProviders(); }, []);
   // a scheduled morning brief arrives as an engine event: the bell counts it and the notification centre lists it
@@ -470,6 +473,7 @@ ${body.slice(0, 8000)}`.trim());
           {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}{p.key_ref && !p.has_key ? ' (no key)' : ''}</option>)}
         </select>
       </div>
+      {provErr && <StaleNote message={`${provErr} The provider list may be empty even though providers are set up.`} onRetry={loadProviders} />}
       {showMcp && <McpConnect />}
       {showSettings && <AISettings providers={providers} onClose={() => { setShowSettings(false); loadProviders(); }} />}
       {tab === 'quant' ? (

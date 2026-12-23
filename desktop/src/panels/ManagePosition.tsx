@@ -9,6 +9,8 @@ import {
   MAX_TP_LEVELS, TRAIL_TIMEFRAMES, buildManageRules, emptyManageForm, rulesToForm, tpTotal,
   type ManageErrors, type ManageForm, type TpRow, type TrailMode,
 } from './manageRules';
+import { useDialogFocus } from './dialogFocus';
+import { StaleNote, loadError } from './PanelState';
 
 type Props = { accountId: string; ticket: number; symbol?: string; onClose: () => void; onChanged?: () => void };
 
@@ -50,12 +52,15 @@ export function ManagePosition({ accountId, ticket, symbol, onClose, onChanged }
       }
     } catch (e) { toast(`Manage: ${(e as Error).message}`, 'bad'); }
   };
+  const [pollErr, setPollErr] = useState('');
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(cardRef, onClose);
   useEffect(() => {
     load(true);
-    const t = setInterval(() => api<any>(path).then(setData).catch(() => {}), 3000);
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', key);
-    return () => { clearInterval(t); window.removeEventListener('keydown', key); };
+    const t = setInterval(() => api<any>(path)
+      .then((d) => { setData(d); setPollErr(''); })
+      .catch((e) => setPollErr(loadError('The current rules', e))), 3000);
+    return () => clearInterval(t);
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (patch: Partial<ManageForm>) => { setForm((f) => ({ ...f, ...patch })); setErrors({}); };
@@ -106,7 +111,7 @@ export function ManagePosition({ accountId, ticket, symbol, onClose, onChanged }
   );
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card wide manage" role="dialog" aria-modal="true" aria-labelledby="manage-title" onClick={(e) => e.stopPropagation()}>
+      <div ref={cardRef} tabIndex={-1} className="modal-card wide manage" role="dialog" aria-modal="true" aria-labelledby="manage-title" onClick={(e) => e.stopPropagation()}>
         <div className="manage-head">
           <h3 id="manage-title">Manage #{ticket} {symbol || st?.symbol || ''}</h3>
           {data?.active ? <span className="chip good">Active</span> : <span className="chip">Not managed</span>}
@@ -114,6 +119,7 @@ export function ManagePosition({ accountId, ticket, symbol, onClose, onChanged }
           <button aria-label="Close" onClick={onClose}>✕</button>
         </div>
         {position && <div className="muted">{position.side} {position.volume} lots at {position.open_price} · SL {position.sl ?? 'none'} · TP {position.tp ?? 'none'}</div>}
+        {pollErr && <StaleNote message={`${pollErr} What is shown may be out of date; the broker stop loss still stands.`} />}
         <p className="manage-note">Rules can only tighten the stop, never widen it; the broker stop loss always stays, and management pauses while the engine is off.</p>
         {fromDefault && !data?.active && <div className="muted">Filled from this account's default rules. Save to apply them to this position.</div>}
 

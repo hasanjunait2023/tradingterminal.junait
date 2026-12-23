@@ -8,6 +8,7 @@ import { managedIndex, ocoIndex, ocoProblem, ruleSummary } from './manageRules';
 import { slTpPatch } from './slTpEdit.ts';
 import { UnknownOrders } from './UnknownOrders';
 import { digitsFor, formatPrice } from './watchlistRules';
+import { StaleNote, loadError } from './PanelState';
 
 type Tab = 'open' | 'pending' | 'closed';
 type Which = CloseWhich;
@@ -43,17 +44,20 @@ function usePipSizes(acc: string, symbols: string[]): (symbol: string) => number
 /** Active trade-management rules and OCO pairs, reloaded when the engine reports a change. */
 function useManaged(acc: string, tickets: string, managedCount: number | undefined) {
   const [data, setData] = useState<{ positions: any[]; oco: any[] }>({ positions: [], oco: [] });
+  const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!acc) return;
     let live = true;
-    api<{ positions: any[]; oco: any[] }>('/manage').then((d) => { if (live && d) setData(d); }).catch(() => {});
+    api<{ positions: any[]; oco: any[] }>('/manage')
+      .then((d) => { if (live && d) { setData(d); setError(''); } })
+      .catch((e) => { if (live) setError(loadError('Managed-rule and OCO badges', e)); });
     return () => { live = false; };
   }, [acc, tickets, managedCount, tick]);
   useEffect(() => onEvent((e) => {
     if (e.type === 'manage' || e.type === 'trade_closed' || e.type === 'order' || (e.type === 'notify' && e.kind === 'manage')) setTick((x) => x + 1);
   }), []);
-  return { ...data, reload: () => setTick((x) => x + 1) };
+  return { ...data, error, reload: () => setTick((x) => x + 1) };
 }
 const fmtTime = (ms: number | null | undefined) => (ms ? new Date(ms).toLocaleString(undefined, { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
 
@@ -69,6 +73,7 @@ export function Positions() {
   const [editing, setEditing] = useState<number | null>(null);
   const [parting, setParting] = useState<{ ticket: number; text: string } | null>(null);
   const [closed, setClosed] = useState<any[]>([]);
+  const [closedErr, setClosedErr] = useState('');
   const [managing, setManaging] = useState<{ ticket: number; symbol: string } | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
   const managedCount = useApp((s) => (s.accounts[s.activeAccount] as any)?.managed as number | undefined);
@@ -81,7 +86,9 @@ export function Positions() {
 
   useEffect(() => {
     if (tab !== 'closed' || !acc) return;
-    const load = () => api(`/journal/trades?account_id=${a}&limit=200`).then((d) => setClosed(d.trades.filter((t: any) => t.status !== 'open'))).catch(() => {});
+    const load = () => api(`/journal/trades?account_id=${a}&limit=200`)
+      .then((d) => { setClosed(d.trades.filter((t: any) => t.status !== 'open')); setClosedErr(''); })
+      .catch((e) => setClosedErr(loadError('Closed trades', e)));
     load();
     return onEvent((e) => { if (e.type === 'trade_closed') load(); });
   }, [tab, acc]);
@@ -169,6 +176,9 @@ export function Positions() {
           )}
         </div>
       </div>
+      {mg.error && (tab === 'open' || tab === 'pending') && (
+        <StaleNote message={`${mg.error} Positions themselves are live; only the Managed/OCO badges may be missing.`} onRetry={mg.reload} />
+      )}
       {tab === 'open' && (
         <table>
           <thead><tr><th>Symbol</th><th>Type</th><th>Lot</th><th>Open</th><th>Now</th><th>Pips</th><th>SL</th><th>TP</th><th>Opened</th><th>P/L</th><th /></tr></thead>
@@ -205,7 +215,7 @@ export function Positions() {
                   </tr>
                 );
             })}
-            {!positions.length && <tr><td colSpan={11} className="muted">No open positions</td></tr>}
+            {!positions.length && <tr><td colSpan={11} className="placeholder">No open positions. Positions you open appear here with their live P/L.</td></tr>}
           </tbody>
         </table>
       )}
@@ -229,7 +239,7 @@ export function Positions() {
                 </tr>
               );
             })}
-            {!pendings.length && <tr><td colSpan={8} className="muted">No pending orders</td></tr>}
+            {!pendings.length && <tr><td colSpan={8} className="placeholder">No pending orders. Limit and stop orders waiting to fill appear here.</td></tr>}
           </tbody>
         </table>
       )}
@@ -244,7 +254,9 @@ export function Positions() {
                 <td className={t.net >= 0 ? 'good' : 'bad'}>{t.net}</td>
               </tr>
             ))}
-            {!closed.length && <tr><td colSpan={9} className="muted">No closed trades yet</td></tr>}
+            {!closed.length && <tr><td colSpan={9} className="placeholder">{closedErr
+              ? `${closedErr} An empty list here does not mean nothing has closed.`
+              : 'No closed trades yet. Closed trades appear here from the broker history.'}</td></tr>}
           </tbody>
         </table>
       )}

@@ -11,6 +11,7 @@ import { workspaceExportEntries, workspaceImportEntries } from './tradeRules';
 import { TiltMeter } from './Journal2';
 import { latencyChip } from '../lib/latency';
 import { Icon } from './Icon';
+import { useDialogFocus } from './dialogFocus';
 
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
 export function DiskGuard() {
@@ -122,11 +123,12 @@ export function Bell() {
  * was off, orders with an unknown send result, locks. Closed until a newer report (or Details in the bell). */
 function StartupReport({ sum }: { sum: NonNullable<ReturnType<typeof startupSummary>> }) {
   const [busy, setBusy] = useState(false);
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') dismissStartup(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(cardRef, dismissStartup);
   const again = async () => { setBusy(true); await refreshStartupReport(true); setBusy(false); };
   return (
     <div className="modal" onClick={dismissStartup}>
-      <div className="modal-card wide startup" role="dialog" aria-modal="true" aria-labelledby="startup-h" onClick={(e) => e.stopPropagation()}>
+      <div ref={cardRef} tabIndex={-1} className="modal-card wide startup" role="dialog" aria-modal="true" aria-labelledby="startup-h" onClick={(e) => e.stopPropagation()}>
         <div className="panel-bar"><b id="startup-h">Start-up check: {sum.issueCount} {sum.issueCount === 1 ? 'item needs' : 'items need'} a look</b><button aria-label="Close" onClick={dismissStartup}>✕</button></div>
         <div className="muted">The engine compared what each broker holds with the journal when it started ({new Date(sum.time).toLocaleString()}).</div>
         {sum.accounts.map((a) => (
@@ -223,11 +225,12 @@ export const SHORTCUTS: [string, [string, string][]][] = [
 ];
 export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('');
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(cardRef, onClose);
   const groups = useMemo(() => [...SHORTCUTS, hotkeySheetGroup()].map(([g, rows]) => [g, rows.filter(([d, k]) => !q || `${d} ${k}`.toLowerCase().includes(q.toLowerCase()))] as const).filter(([, r]) => r.length), [q]);
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
+      <div ref={cardRef} tabIndex={-1} className="modal-card shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
         <div className="panel-bar"><b>Keyboard shortcuts</b><button aria-label="Close" onClick={onClose}>✕</button></div>
         <input autoFocus placeholder="Search shortcuts" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="shortcut-list">

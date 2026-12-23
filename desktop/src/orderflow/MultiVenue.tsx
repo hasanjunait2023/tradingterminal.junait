@@ -7,6 +7,7 @@ import { toast, useApp } from '../lib/store';
 import { bannerText, loadMappings, resolveVenueFollow } from './symbolMap';
 import { decimalsFor, fmtQty, heatPalette, percentile } from './model';
 import './orderflow-extra.css';
+import { StaleNote, loadError } from '../panels/PanelState';
 import { MultiVenueModel, VENUE_COLORS, cvdSplit, cvdSummary, rowBreakdown, sumColumn } from './venues';
 
 const LUT = heatPalette();
@@ -32,6 +33,7 @@ export function MultiVenuePanel() {
   const [all, setAll] = useState<{ id: string; label: string; kind: string }[]>([]);
   const [hidden, setHidden] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem('tt.mv.hidden') || '[]')));
   const [status, setStatus] = useState('connecting');
+  const [venueErr, setVenueErr] = useState('');
   const [, setTick] = useState(0);
   const model = useRef(new MultiVenueModel());
   const host = useRef<HTMLDivElement>(null);
@@ -43,7 +45,8 @@ export function MultiVenuePanel() {
   useEffect(() => { localStorage.setItem('tt.mv.sym', symbol); }, [symbol]);
   useEffect(() => { localStorage.setItem('tt.mv.follow', follow ? '1' : '0'); }, [follow]);
   useEffect(() => { localStorage.setItem('tt.mv.hidden', JSON.stringify([...hidden])); }, [hidden]);
-  useEffect(() => { api('/orderflow/venues').then((r) => setAll(r.venues)).catch(() => {}); }, []);
+  useEffect(() => { api('/orderflow/venues').then((r) => { setAll(r.venues); setVenueErr(''); })
+    .catch((e) => setVenueErr(loadError('The venue list', e))); }, []);
   useEffect(() => { const id = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(id); }, []); // header figures
 
   useEffect(() => {
@@ -141,6 +144,7 @@ export function MultiVenuePanel() {
         ? <div className="of-banner" role="note">⚠ {bannerText(resolution)}</div> : null}
       {follow && resolution.kind === 'unmapped'
         ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
+      {venueErr && !listed.length && <StaleNote message={`${venueErr} Venue toggles appear here once it loads.`} />}
       <div className="of-canvas" ref={host}><canvas ref={canvas} /></div>
     </div>
   );

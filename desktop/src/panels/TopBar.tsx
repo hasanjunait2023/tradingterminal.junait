@@ -62,9 +62,11 @@ function GuardBar({ a }: { a: AccountView }) {
 function CopierChip() {
   const accounts = useApp((s) => s.accounts);
   const [raw, setRaw] = useState<any>(null);
+  const [loadErr, setLoadErr] = useState(false);
   useEffect(() => {
     let alive = true;
-    const load = () => api('/copier').then((d) => { if (alive) setRaw(d); }).catch(() => {});
+    const load = () => api('/copier').then((d) => { if (alive) { setRaw(d); setLoadErr(false); } })
+      .catch(() => { if (alive) setLoadErr(true); });
     load();
     const id = setInterval(load, 10_000);
     const off = onEvent((e) => { if (e.type === 'copier') load(); });
@@ -73,7 +75,10 @@ function CopierChip() {
   // label derived at render from the latest accounts, so a late-loading account list
   // never leaves the chip stuck on a raw id (poll itself stays 10s, no tick churn)
   const chip = raw ? copierChip(raw.status, raw.config, Object.values(accounts)) : null;
-  if (!chip) return null;
+  // A failed load must not read as "copier off": one muted chip, no warning colour.
+  if (!chip) return loadErr && !raw
+    ? <span className="chip muted" role="status" title="Copier state could not be loaded; whether it is copying is unknown here. Open the Copier panel to check.">Copier ?</span>
+    : null;
   return <span className={`chip ${chip.tone}`} role="status" title={chip.title}>{chip.text}</span>;
 }
 

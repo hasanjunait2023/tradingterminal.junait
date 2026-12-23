@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDialogFocus } from './dialogFocus';
+import { PanelState, StaleNote, loadError } from './PanelState';
 import { api, isRemote } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { NOTIFY_LABEL, buildNotify, fmtBytes, notifyToForm, restoreConfirmed, type NotifyForm } from './manageRules';
@@ -58,10 +60,10 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
 
   const load = () => api('/settings').then(setS).catch((e) => toast(e.message, 'bad'));
   useEffect(() => { load(); }, []);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  const cardRef = useRef<HTMLDivElement>(null);
+  // Escape closes, except in the search box where it first clears the query
+  // (that handler stops propagation before this one sees it).
+  useDialogFocus(cardRef, onClose);
 
   const isApi = form.platform === 'exness_api';
   async function saveAccount() {
@@ -127,7 +129,7 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
   const f = (k: keyof typeof form) => ({ value: String(form[k] ?? ''), onChange: (e: any) => setForm({ ...form, [k]: e.target.value }) });
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card wide settings-card" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
+      <div ref={cardRef} tabIndex={-1} className="modal-card wide settings-card" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
         <div className="settings-head">
           <h3>Settings</h3>
           <div className="settings-search">
@@ -307,9 +309,14 @@ function ExposureCaps({ r, setR }: { r: any; setR: (x: any) => void }) {
 function RemoteSettings() {
   const [st, setSt] = useState<any>(null);
   const [setup, setSetup] = useState<{ secret: string; otpauth: string } | null>(null);
-  const load = () => api<any>('/remote/status').then(setSt).catch(() => {});
+  const [loadErr, setLoadErr] = useState('');
+  const load = () => api<any>('/remote/status').then((d) => { setSt(d); setLoadErr(''); })
+    .catch((e) => setLoadErr(loadError('Remote access settings', e)));
   useEffect(() => { load(); }, []);
-  if (!st || isRemote()) return null; // remote access is managed on the PC only
+  if (isRemote()) return null; // remote access is managed on the PC only
+  if (!st) return loadErr
+    ? <><h4>Remote access (phone and browser through Tailscale)</h4><PanelState message={loadErr} onRetry={load} /></>
+    : null;
   const save = async (patch: any) => {
     const { totp_set, devices, ...cfg } = { ...st, ...patch };
     try { await api('/settings/remote', { method: 'PUT', json: cfg }); setSt({ ...st, ...patch }); toast('Saved. Restart the app to apply.', 'good'); }
@@ -358,8 +365,13 @@ function RemoteSettings() {
 function RithmicSettings() {
   const [cfg, setCfg] = useState<any>(null);
   const [pw, setPw] = useState('');
-  useEffect(() => { api<any>('/settings').then((s) => setCfg(s.rithmic)).catch(() => {}); }, []);
-  if (!cfg) return null;
+  const [loadErr, setLoadErr] = useState('');
+  const load = () => api<any>('/settings').then((s) => { setCfg(s.rithmic); setLoadErr(''); })
+    .catch((e) => setLoadErr(loadError('Rithmic settings', e)));
+  useEffect(() => { load(); }, []);
+  if (!cfg) return loadErr
+    ? <><h4>Rithmic (CME futures order flow, read-only)</h4><PanelState message={loadErr} onRetry={load} /></>
+    : null;
   const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
   const save = async () => {
     try {
@@ -394,8 +406,13 @@ function RithmicSettings() {
 function SignalsSettings() {
   const [cfg, setCfg] = useState<any>(null);
   const [token, setToken] = useState('');
-  useEffect(() => { api<any>('/settings').then((s) => setCfg(s.signals)).catch(() => {}); }, []);
-  if (!cfg) return null;
+  const [loadErr, setLoadErr] = useState('');
+  const load = () => api<any>('/settings').then((s) => { setCfg(s.signals); setLoadErr(''); })
+    .catch((e) => setLoadErr(loadError('Signals settings', e)));
+  useEffect(() => { load(); }, []);
+  if (!cfg) return loadErr
+    ? <><h4>Signals — Seating Time (n8n)</h4><PanelState message={loadErr} onRetry={load} /></>
+    : null;
   const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
   const save = async () => {
     try {
@@ -422,21 +439,32 @@ function SignalsSettings() {
 
 function TelegramKey() {
   const [val, setVal] = useState('');
-  const [has, setHas] = useState(false);
-  useEffect(() => { api<{ exists: boolean }>('/secrets/telegram:bot').then((r) => setHas(r.exists)).catch(() => {}); }, []);
+  // null = not known yet (check running or failed). Saving stays blocked
+  // while unknown: treating a failed check as "no token saved" would skip
+  // the type-to-replace confirmation and blindly overwrite a saved token.
+  const [has, setHas] = useState<boolean | null>(null);
+  const [hasErr, setHasErr] = useState('');
+  const check = () => { api<{ exists: boolean }>('/secrets/telegram:bot')
+    .then((r) => { setHas(r.exists); setHasErr(''); })
+    .catch((e) => { setHas(null); setHasErr(loadError('Whether a Telegram token is saved', e)); }); };
+  useEffect(check, []);
   const save = async () => {
+    if (has === null) { toast('Token not saved: whether one is already saved is unknown. Retry the check first.', 'bad'); return; }
     const confirm = confirmReplace('telegram:bot', has);
     if (!confirm) { toast('Token not replaced: confirmation did not match', 'bad'); return; }
-    try { await api('/secrets', { json: { ref: 'telegram:bot', value: val, confirm } }); setVal(''); setHas(true); toast('Telegram bot token saved', 'good'); }
+    try { await api('/secrets', { json: { ref: 'telegram:bot', value: val, confirm } }); setVal(''); setHas(true); setHasErr(''); toast('Telegram bot token saved', 'good'); }
     catch (e: any) { toast(e.message, 'bad'); }
   };
   return (
     <>
-      <h4>Telegram alerts {has && <span className="badge">token saved</span>}</h4>
+      <h4>Telegram alerts {has === true && <span className="badge">token saved</span>}</h4>
+      {hasErr
+        ? <StaleNote message={`${hasErr} Saving is blocked until the check succeeds, so a saved token is never replaced without confirmation.`} onRetry={check} />
+        : has === null && <div className="small-note panel-stale" role="status">Checking whether a Telegram token is already saved…</div>}
       <div className="form-grid">
         <label className="span2">Bot token (from @BotFather)<input type="password" autoComplete="off" value={val} onChange={(e) => setVal(e.target.value)} /></label>
       </div>
-      <div className="modal-actions"><button onClick={save} disabled={!val}>Save token</button></div>
+      <div className="modal-actions"><button onClick={save} disabled={!val || has === null}>Save token</button></div>
     </>
   );
 }
@@ -446,8 +474,13 @@ function NotifySettings() {
   const [f, setF] = useState<NotifyForm | null>(null);
   const [err, setErr] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api<any>('/settings/notify').then((n) => setF(notifyToForm(n))).catch(() => {}); }, []);
-  if (!f) return null;
+  const [loadErr, setLoadErr] = useState('');
+  const load = () => api<any>('/settings/notify').then((n) => { setF(notifyToForm(n)); setLoadErr(''); })
+    .catch((e) => setLoadErr(loadError('Notification settings', e)));
+  useEffect(() => { load(); }, []);
+  if (!f) return loadErr
+    ? <><h4 id="notify-h">Notifications</h4><PanelState message={`${loadErr} Existing notification rules are unchanged.`} onRetry={load} /></>
+    : null;
   const set = (patch: Partial<NotifyForm>) => { setF({ ...f, ...patch }); setErr({}); };
   const txt = (k: keyof NotifyForm, label: string, hint = '', mode: 'decimal' | 'numeric' | 'text' = 'numeric') => (
     <label className={err[k] ? 'has-err' : undefined}>{label}

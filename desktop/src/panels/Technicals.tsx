@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
+import { StaleNote, loadError } from './PanelState';
 
 interface Row { name: string; value: number | null; vote: number | null; distance_pct?: number | null }
 interface Group { rating: number | null; label: string; buy: number; neutral: number; sell: number; rows?: Row[] }
@@ -46,6 +47,7 @@ export function Technicals() {
   const [data, setData] = useState<Tech | null>(null);
   const [mtf, setMtf] = useState<{ timeframe: string; rating: number | null; label: string }[]>([]);
   const [err, setErr] = useState('');
+  const [mtfErr, setMtfErr] = useState('');
 
   useEffect(() => { localStorage.setItem('tt.tech.tf', tf); }, [tf]);
   useEffect(() => {
@@ -54,7 +56,7 @@ export function Technicals() {
     const q = `account_id=${encodeURIComponent(acc)}&symbol=${encodeURIComponent(symbol)}`;
     const load = () => {
       api<Tech>(`/technicals?${q}&timeframe=${tf}`).then((d) => { if (!dead) { setData(d); setErr(d.error || ''); } }).catch((e) => !dead && setErr(e.message));
-      api(`/technicals/mtf?${q}`).then((d) => !dead && setMtf(d)).catch(() => {});
+      api(`/technicals/mtf?${q}`).then((d) => { if (!dead) { setMtf(d); setMtfErr(''); } }).catch((e) => !dead && setMtfErr(loadError('The timeframe ratings', e)));
     };
     load();
     const t = setInterval(load, 30_000);
@@ -81,6 +83,7 @@ export function Technicals() {
             <Gauge title="Summary" value={data.summary.rating} label={data.summary.label} counts={data.summary} />
             <Gauge title="Moving averages" value={data.moving_averages.rating} label={data.moving_averages.label} counts={data.moving_averages} />
           </div>
+          {mtfErr && !mtf.length && <StaleNote message={`${mtfErr} The gauges above are for the selected timeframe only.`} />}
           <div className="mtf">
             {mtf.map((m) => (
               <button key={m.timeframe} className={`mtf-cell ${tone(m.rating)} ${m.timeframe === tf ? 'on' : ''}`} onClick={() => setTf(m.timeframe)}
