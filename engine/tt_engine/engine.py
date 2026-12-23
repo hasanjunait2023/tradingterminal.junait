@@ -667,11 +667,12 @@ class Engine(ResearchMixin):
             log.info("deal re-time for %s skipped: %s", rt.cfg.id, e)
             return
         changed = set()
-        for d in deals:
-            cur = self.store.execute("UPDATE deals SET time_ms=? WHERE account_id=? AND deal_id=? AND time_ms<>?",
-                                     (d.time_ms, rt.cfg.id, d.deal_id, d.time_ms))
-            if cur.rowcount:
-                changed.add(d.position_id)
+        with self.store.transaction():  # one fsync for the batch, not one per deal
+            for d in deals:
+                cur = self.store.execute("UPDATE deals SET time_ms=? WHERE account_id=? AND deal_id=? AND time_ms<>?",
+                                         (d.time_ms, rt.cfg.id, d.deal_id, d.time_ms))
+                if cur.rowcount:
+                    changed.add(d.position_id)
         for pid in changed:
             journal.rebuild_trade(self.store, rt.cfg.id, pid)
         if changed:
@@ -1189,11 +1190,37 @@ class Engine(ResearchMixin):
         changed = journal.store_deals(self.store, account_id, deals)
         rt.last_deal_sync_ms = now
         closed: list[dict[str, Any]] = []
-        for pid in changed:
+        # chunked transactions: one fsync per 50 rebuilds instead of per trade, while the store
+        # lock is never held long enough to stall an order write behind a big first sync
+        pids = sorted(changed)
+
+        def rebuild_one(pid: int) -> None:
             journal.apply_entry_capture(self.store, account_id, pid)
             t = journal.rebuild_trade(self.store, account_id, pid)
             if t and t["status"] == "closed" and t["close_ms"] and t["open_ms"]:
                 closed.append(t)
+
+        for i in range(0, len(pids), 50):
+            chunk = pids[i:i + 50]
+            mark = len(closed)
+            try:
+                with self.store.transaction():
+                    for pid in chunk:
+                        rebuild_one(pid)
+            except Exception as e:  # noqa: BLE001
+                # the chunk rolled back whole, but its deals are already stored, so a later
+                # sync would never revisit these positions: retry one by one so a single bad
+                # rebuild cannot leave the other 49 trades stale in the journal
+                del closed[mark:]
+                log.warning("deal-sync chunk for %s rolled back (%s); retrying per position", account_id, e)
+                for pid in chunk:
+                    try:
+                        with self.store.transaction():
+                            rebuild_one(pid)
+                    except Exception as e2:  # noqa: BLE001
+                        del closed[mark:]
+                        log.warning("journal rebuild for %s position %s failed: %s", account_id, pid, e2)
+                    mark = len(closed)
         # the loss-streak pause and cooldown must hold before the next order, not after the slow
         # MAE/MFE look-ups below
         await self._feed_closes(rt, closed)
