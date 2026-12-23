@@ -18,10 +18,10 @@ is the only way to claim the top tier, and it must be backed by a PASS in `docs/
 | gui-verified | Seen working on Junait's PC (VERIFY_LOG PASS) | 0 |
 | browser-test | Exercised by a headless-Chrome `tests-ui/` script; not on his PC | 3 |
 | pending-boss | Cannot be checked without his PC, account, demo, GPU or keys (VERIFY-ON-PC) | 6 |
-| vela | Via the external Vela 0.11.4 library, not code in this repo; spot-check pending | 194 |
-| code | Code present in this repo (unit-tested where STATUS.md says so); not yet seen on his PC | 195 |
+| vela | Via the external Vela 0.11.4 library, not code in this repo; spot-check pending | 191 |
+| code | Code present in this repo (unit-tested where STATUS.md says so); not yet seen on his PC | 198 |
 
-Honest reading: 385 ✅ = built/available, **0 individually GUI-verified on his PC yet**; the GUI
+Honest reading: 388 ✅ = built/available, **0 individually GUI-verified on his PC yet**; the GUI
 checks in `docs/PC_SETUP_AGENT.md` (V-APP-*/V-DEMO-*) are still PENDING BOSS, and automated PC
 smoke passes in VERIFY_LOG (MT5 connect, demo bench orders, feeds, packaging) do not upgrade a
 row to gui-verified. The browser-test count is a floor (only rows naming their test); STATUS.md
@@ -46,7 +46,7 @@ run `python scripts/parity_counts.py --check` after changing any row.
 
 | Area | Items | ✅ | 🟡 | 🔧 | ❌ |
 | --- | --- | --- | --- | --- | --- |
-| Technical indicators | 152 | 145 | 5 | 0 | 2 |
+| Technical indicators | 152 | 148 | 2 | 0 | 2 |
 | Crypto derivatives and on-chain data | 5 | 3 | 1 | 0 | 1 |
 | Chart types | 21 | 21 | 0 | 0 | 0 |
 | Drawing tools | 84 | 84 | 0 | 0 | 0 |
@@ -58,9 +58,9 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | AI assistant | 25 | 25 | 0 | 0 | 0 |
 | Operations and reliability | 10 | 7 | 3 | 0 | 0 |
 | Journal | 5 | 5 | 0 | 0 | 0 |
-| **Total** | 404 | 385 | 13 | 0 | 6 |
+| **Total** | 404 | 388 | 10 | 0 | 6 |
 
-TradingView parity alone (first five areas): 296 items, 281 ✅, 9 🟡, 6 ❌.
+TradingView parity alone (first five areas): 296 items, 284 ✅, 6 🟡, 6 ❌.
 
 Vela also has indicators TradingView lists under other names or not at all: chaikin-volatility, gator-oscillator, intraday-intensity, schaff-trend-cycle, ttm-squeeze, volume-flow-indicator, elder-ray.
 
@@ -72,9 +72,9 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Accelerator Oscillator | ✅ present | accelerator-oscillator |
 | Accumulation/Distribution | ✅ present | accumulation-distribution |
 | Accumulative Swing Index | ✅ present | accumulative-swing-index |
-| Advance/Decline Line | ✅ present | advance-decline (needs breadth data; stocks only) |
-| Advance/Decline Ratio | 🟡 partial | tt.advance-decline over a basket of your symbols (no exchange breadth on FX/crypto) |
-| Advance/Decline Ratio (Bars) | 🟡 partial | same, bars mode |
+| Advance/Decline Line | ✅ present | tt.advance-decline Line mode over a basket of your symbols (cumulative advancers minus decliners; no exchange breadth exists on FX/crypto, the basket is the breadth) |
+| Advance/Decline Ratio | ✅ present | tt.advance-decline Ratio mode over a basket of your symbols (advancers/decliners per bar; undefined, not a spike, when nothing declined; no exchange breadth exists on FX/crypto, the basket is the breadth) |
+| Advance/Decline Ratio (Bars) | ✅ present | tt.advance-decline Bars mode over the same basket (advancers minus decliners as columns) |
 | Arnaud Legoux Moving Average | ✅ present | moving-average: ALMA |
 | Aroon | ✅ present | aroon |
 | Aroon Oscillator | ✅ present | tt.aroon-oscillator |
@@ -128,7 +128,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Klinger Oscillator | ✅ present | klinger-oscillator |
 | Know Sure Thing | ✅ present | know-sure-thing |
 | Least Squares Moving Average | ✅ present | lsma |
-| Linear Regression Curve/Channel | 🟡 partial | regression drawing + linear-regression-slope; curve as native |
+| Linear Regression Curve/Channel | ✅ present | tt.linreg-curve: regression line + upper/lower deviation channel (line ± deviation × stdev of residuals, each band switchable, TradingView defaults +2/−2) + Pearson's R; regressionchannel drawing also present |
 | Linear Regression Slope | ✅ present | linear-regression-slope |
 | MA Cross | ✅ present | moving-average cross mode |
 | MA with EMA Cross | ✅ present | tt.ma-ema-cross |

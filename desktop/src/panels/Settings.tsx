@@ -58,6 +58,10 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
 
   const load = () => api('/settings').then(setS).catch((e) => toast(e.message, 'bad'));
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
 
   const isApi = form.platform === 'exness_api';
   async function saveAccount() {
@@ -123,7 +127,7 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
   const f = (k: keyof typeof form) => ({ value: String(form[k] ?? ''), onChange: (e: any) => setForm({ ...form, [k]: e.target.value }) });
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card wide settings-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card wide settings-card" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
         <div className="settings-head">
           <h3>Settings</h3>
           <div className="settings-search">

@@ -1,7 +1,7 @@
 // App chrome: account status bar (Exness-style), notification centre, theme switch, keyboard
 // shortcuts sheet and workspace export / import.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dismissStartup, getState, refreshStartupReport, reopenStartup, setState, setTheme, sounds, toast, useApp } from '../lib/store';
+import { dismissStartup, getState, refreshStartupReport, reopenStartup, setState, setTheme, sounds, toast, useApp, warn } from '../lib/store';
 import { api } from '../lib/api';
 import { buildLabel, staleWarning, type BuildInfo } from '../lib/buildInfo';
 import { startupSummary } from './manageRules';
@@ -18,15 +18,16 @@ export function DiskGuard() {
   useEffect(() => {
     let alive = true;
     const load = () => api('/disk').then((d) => { if (alive) setDisk(d); }).catch(() => {});
-    load();
-    const t = setInterval(load, 60_000);
+    load(); const t = setInterval(load, 60_000);
     return () => { alive = false; clearInterval(t); };
   }, []);
-  if (!disk || disk.level === 'ok' || disk.level === 'unknown') return null;
-  const gib = (disk.free_bytes / 1073741824).toFixed(1);
-  return <span className={disk.level === 'critical' ? 'bad' : 'warn'}
-    title="Free space on the data drive. Below 2 GiB, recording and history downloads stop to protect the journal; orders are never blocked.">
-    Disk {gib} GiB free{disk.level === 'critical' ? ' — recording stopped' : ''}</span>;
+  useEffect(() => {
+    if (!disk || disk.level === 'ok' || disk.level === 'unknown') return;
+    const gib = (disk.free_bytes / 1073741824).toFixed(1);
+    warn(`Disk ${gib} GiB free${disk.level === 'critical' ? ' — recording stopped' : ''}`,
+      disk.level === 'critical' ? 'high' : 'warn', { source: 'Disk', key: 'disk' });
+  }, [disk?.level, disk?.free_bytes]);
+  return null; // warnings centre only (Boss 2026-12-22)
 }
 
 export function StatusBar() {
@@ -167,14 +168,14 @@ export function AppMenu({ onShortcuts }: { onShortcuts: () => void }) {
       <button aria-label="Menu" title="Menu" onClick={() => setOpen(!open)}><Icon name="menu" /></button>
       {open && (
         <div className="menu right">
-          <div className="menu-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>Theme <span className="muted">{theme === 'dark' ? 'Dark' : 'Light'} <span className="kbd">Alt+T</span></span></div>
-          <div className="menu-item" onClick={() => { sounds.set('alerts', !sounds.alerts); force((x) => x + 1); }}>Sound for alerts <span className="muted">{sounds.alerts ? 'On' : 'Off'}</span></div>
-          <div className="menu-item" onClick={() => { sounds.set('closes', !sounds.closes); force((x) => x + 1); }}>Sound when a trade closes <span className="muted">{sounds.closes ? 'On' : 'Off'}</span></div>
+          <button type="button" className="menu-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>Theme <span className="muted">{theme === 'dark' ? 'Dark' : 'Light'} <span className="kbd">Alt+T</span></span></button>
+          <button type="button" className="menu-item" onClick={() => { sounds.set('alerts', !sounds.alerts); force((x) => x + 1); }}>Sound for alerts <span className="muted">{sounds.alerts ? 'On' : 'Off'}</span></button>
+          <button type="button" className="menu-item" onClick={() => { sounds.set('closes', !sounds.closes); force((x) => x + 1); }}>Sound when a trade closes <span className="muted">{sounds.closes ? 'On' : 'Off'}</span></button>
           <div className="menu-sep" />
-          <div className="menu-item" onClick={() => { setOpen(false); onShortcuts(); }}>Keyboard shortcuts <span className="kbd">Ctrl+/</span></div>
+          <button type="button" className="menu-item" onClick={() => { setOpen(false); onShortcuts(); }}>Keyboard shortcuts <span className="kbd">Ctrl+/</span></button>
           <div className="menu-sep" />
-          <div className="menu-item" onClick={() => { exportWorkspace(); setOpen(false); }}>Export workspace…</div>
-          <div className="menu-item" onClick={() => file.current?.click()}>Import workspace…</div>
+          <button type="button" className="menu-item" onClick={() => { exportWorkspace(); setOpen(false); }}>Export workspace…</button>
+          <button type="button" className="menu-item" onClick={() => file.current?.click()}>Import workspace…</button>
           <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importWorkspace(f); e.target.value = ''; setOpen(false); }} />
         </div>
       )}
@@ -226,7 +227,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card shortcuts" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
         <div className="panel-bar"><b>Keyboard shortcuts</b><button aria-label="Close" onClick={onClose}>✕</button></div>
         <input autoFocus placeholder="Search shortcuts" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="shortcut-list">

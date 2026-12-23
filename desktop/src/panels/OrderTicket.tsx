@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, contract, newOrderId, type InstrumentInfoResponse, type RiskDecision } from '../lib/api';
-import { getState, notify, setState, toast, useApp } from '../lib/store';
+import { feedbackToast, getState, notify, setState, toast, useApp } from '../lib/store';
 import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
-import { compactReason, dedupeReasons, resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
+import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 import { TicketExtras } from './TicketExtras';
 import { QuoteAgeChip, useNow } from './QuoteAgeChip';
 import { pricesStale, quoteFreshness } from './quoteAge';
@@ -285,12 +285,12 @@ export function OrderTicket() {
         journal_setup: setup.trim(), journal_note: planNote.trim() });
       if (r.ok) {
         const msg = `${side.toUpperCase()} ${r.decision?.volume ?? cap ?? lots} ${symbol} ${r.status} at ${r.result?.fill_price ?? body.price}`;
-        toast(msg, 'good'); notify('fill', msg, 'good');
+        feedbackToast(msg, 'good'); notify('fill', msg, 'good');
         setPreparing(false); // preparation done: chart lines clear, position lines take over
-      } else if (r.status === 'unknown') toast(`Outcome unknown (${r.message}). Check Positions before sending again; new orders stay blocked until it is resolved.`, 'bad');
-      else toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
+      } else if (r.status === 'unknown') feedbackToast(`Outcome unknown (${r.message}). Check Positions before sending again; new orders stay blocked until it is resolved.`, 'bad');
+      else feedbackToast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
     } catch (e: any) {
-      toast(`Order error: ${e.message}`, 'bad');
+      feedbackToast(`Order error: ${e.message}`, 'bad');
     } finally {
       setBusy(false);
       sending.current = false;
@@ -396,14 +396,11 @@ export function OrderTicket() {
                   : local?.ok && <div className="muted">Margin ≈ {local.margin ?? '—'} · pip {local.pipValue} · SL {local.slPips} pips</div>}
                 {local?.ok && localVsServer(local, decision) === 'differs' && decision.volume > 0 &&
                   <div className="muted">Server size differs from the instant estimate — server numbers shown</div>}
-                {dedupeReasons(decision.reasons).map((r) => <div key={r} className="bad" title={r}>✕ {compactReason(r)}</div>)}
-                {dedupeReasons(decision.warnings).map((w) => <div key={w} className="warn" title={w}>! {compactReason(w)}</div>)}
               </>
             ) : local?.ok ? (
               <div className="muted">
                 <div>Lot <b>~{local.volume}</b> · Risk <b>~{local.riskMoney}</b> ({local.riskPct}%){local.rewardRisk != null && <> · R:R <b>{local.rewardRisk}</b></>}</div>
                 <div>Margin ≈ {local.margin ?? '—'} · pip {local.pipValue} · SL {local.slPips} pips</div>
-                {local.cappedRiskPct && <div className="warn">! sized at the {ceiling}% per-trade ceiling</div>}
               </div>
             ) : <div className="muted">{levels.err ? '' : local && !local.ok && specs ? local.problem : 'Enter a stop loss to see size and risk'}</div>}
           </div>
@@ -416,7 +413,6 @@ export function OrderTicket() {
             <span>Fees: —</span>
             <span>Leverage: {snap.leverage ? `1:${snap.leverage}` : '—'}</span>
           </div>
-          {!gate.canSend && !busy && gate.reason && sl.trim() !== '' && !(serverFresh && decision?.reasons.includes(gate.reason)) && <div className="muted send-reason" title={gate.reason}>{compactReason(gate.reason)}</div>}
         </>
       )}
     </div>
@@ -438,7 +434,6 @@ const QuoteButtons = memo(function QuoteButtons({ side, onSide, digits: instDigi
       <button className={`q sell ${side === 'sell' ? 'on' : ''}${stale ? ' stale' : ''}`} onClick={() => onSide('sell')}>SELL<b>{quote ? quote.bid.toFixed(digits) : '—'}</b></button>
       <span className="spread" title={stale ? 'stale price' : 'spread'}>
         {spread != null ? `${spread.toFixed(digits)}${pipSize ? ` · ${(spread / pipSize).toFixed(1)} pips` : ''}` : ''}
-        {stale && <span className="warn"> stale</span>}
       </span>
       <button className={`q buy ${side === 'buy' ? 'on' : ''}${stale ? ' stale' : ''}`} onClick={() => onSide('buy')}>BUY<b>{quote ? quote.ask.toFixed(digits) : '—'}</b></button>
     </div>

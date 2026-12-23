@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { api, contract, onEvent } from '../lib/api';
-import { Settings } from './Settings';
+// Settings (37 KB source + AI provider forms) renders only when opened:
+// code-split so it never costs first paint. Local chunk in Electron.
+const Settings = lazy(() => import('./Settings').then((m) => ({ default: m.Settings })));
 import { AppMenu, Bell } from './AppChrome';
-import { setState, toast, useApp, type AccountView } from '../lib/store';
+import { feedbackToast, setState, useApp, type AccountView } from '../lib/store';
+import { WarningsCentre } from './WarningsCentre';
 import { fmtMoney, guardMeters } from './manageRules';
 import { newsLockChip } from './newsLock';
 import { Icon } from './Icon';
 import { copierChip } from './copierRules';
 import { SignalsStrip } from './SignalsStrip';
+import { AccountsMenu } from './AccountsStrip';
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -94,9 +98,9 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
     if (on && !confirm(`Kill switch on ${a.name}: block new orders and close every position?`)) return;
     try {
       const r = await contract.killSwitch(a.id, { on, close_positions: on });
-      if (on && r && r.ok === false) toast(r.message || `Kill switch ON for ${a.name}, but positions are still open`, 'bad');
-      else toast(on ? `Kill switch ON for ${a.name}` : `Kill switch off for ${a.name}`, on ? 'bad' : 'good');
-    } catch (e: any) { toast(e.message, 'bad'); }
+      if (on && r && r.ok === false) feedbackToast(r.message || `Kill switch ON for ${a.name}, but positions are still open`, 'bad');
+      else feedbackToast(on ? `Kill switch ON for ${a.name}` : `Kill switch off for ${a.name}`, on ? 'bad' : 'good');
+    } catch (e: any) { feedbackToast(e.message, 'bad'); }
   }
 
   return (
@@ -108,6 +112,7 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
           <option key={x.id} value={x.id}>{x.name} · {x.kind}{x.status !== 'connected' ? ' (offline)' : ''}</option>
         ))}
       </select>
+      <AccountsMenu />
       {a && a.equity != null && (
         <>
           <div className="kv"><span>Equity</span><b>{a.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {a.currency}</b></div>
@@ -127,11 +132,12 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
         ))}
       </nav>
       {window.tt && <button onClick={() => window.tt!.newWindow({ workspace })} title="Open another window (drag it to another monitor)" aria-label="New window"><Icon name="window" /></button>}
+      <WarningsCentre />
       <Bell />
       <button onClick={() => setSettings('accounts')} title="Accounts and AI keys" aria-label="Settings"><Icon name="settings" /></button>
       <AppMenu onShortcuts={onShortcuts} />
       <button className={`kill ${a?.kill_switch ? 'on' : ''}`} onClick={kill}>{a?.kill_switch ? 'Kill ON' : 'Kill'}</button>
-      {settings && <Settings key={settings} initialSection={settings} onClose={() => setSettings(null)} />}
+      {settings && <Suspense fallback={null}><Settings key={settings} initialSection={settings} onClose={() => setSettings(null)} /></Suspense>}
     </header>
   );
 }

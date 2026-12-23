@@ -99,33 +99,48 @@ class WorkerQueueTimeout(BrokerError):
     """
 
 
-# F2 priority lanes: trade calls jump ahead of polls, ticks and history on the one serial
-# pipe per account (MT5 is serial per terminal, so this is scheduling, not parallelism).
+# Priority lanes on the one serial pipe per account (MT5 is serial per terminal, so
+# this is scheduling, not parallelism). Permanent chart-hang fix (2026-12-22 night):
+# chart bars used to share the normal lane FIFO with 45 watchlist tick polls, the
+# 30s screener burst (45 x daily bars) and account refresh, so a symbol switch
+# (USOIL 1m+15m) hung blank while watchlist/equity stayed live.
+#   0 trade            -- orders jump everything, always
+#   1 chart            -- bars for a visible chart (engine.bars default)
+#   2 account refresh  -- account_info/positions/pending/instrument (guard reads)
+#   3 tick polls       -- watchlist + chart ticks (coalesced per symbol)
+#   4 bulk             -- screener/alert/backtest bars (priority="bulk"), tick history
 TRADE_METHODS = frozenset({"send", "modify_position", "close_position", "cancel_order"})
-BULK_METHODS = frozenset({"ticks"})  # tick-history pages: slowest, least urgent
-# "bars" is NOT bulk: it is the chart Boss is looking at. In the bulk lane it queued
-# behind 45 watchlist tick polls, hit the 15s queue timeout, and the chart stayed
-# blank forever (2026-12-22). Chart history rides the normal lane, trade still jumps.
+CHART_METHODS = frozenset({"bars"})
+REFRESH_METHODS = frozenset({"account_info", "positions", "pending_orders", "instrument",
+                             "deals", "history_deals", "symbols"})
+BULK_METHODS = frozenset({"ticks", "quote_ticks"})
+PRIORITY_NAMES = {"trade": 0, "chart": 1, "refresh": 2, "tick": 3, "bulk": 4}
 
 
 def method_priority(method: str) -> int:
-    """0 = trade (jumps the queue), 1 = poll/tick/read, 2 = bulk history."""
     if method in TRADE_METHODS:
         return 0
-    if method in BULK_METHODS:
+    if method in CHART_METHODS:
+        return 1
+    if method in REFRESH_METHODS:
         return 2
-    return 1
+    if method == "tick":
+        return 3
+    if method in BULK_METHODS:
+        return 4
+    return 2
 
 
 class _Job:
     __slots__ = ("method", "args", "kwargs", "priority", "seq", "enqueued_at", "deadline",
                  "state", "future", "coalesce_key")
 
-    def __init__(self, method: str, args: tuple, kwargs: dict, seq: int, deadline: float) -> None:
+    def __init__(self, method: str, args: tuple, kwargs: dict, seq: int, deadline: float,
+                 priority: Optional[int] = None) -> None:
         self.method = method
         self.args = args
         self.kwargs = kwargs
-        self.priority = method_priority(method)
+        self.priority = method_priority(method) if priority is None else priority
         self.seq = seq
         self.enqueued_at = time.monotonic()
         self.deadline = deadline
@@ -186,7 +201,8 @@ class _PriorityLane:
             return len(self._queue)
 
     # ----- submission --------------------------------------------------------------
-    def submit(self, method: str, args: tuple, kwargs: dict) -> _Job:
+    def submit(self, method: str, args: tuple, kwargs: dict,
+               priority: Optional[int] = None) -> _Job:
         timeout = (self.tick_queue_timeout_s if method == "tick"
                    else max(self.queue_timeout_s, 60.0) if method == "bars"  # MT5 history sync can be slow first time
                    else self.queue_timeout_s)
@@ -199,24 +215,27 @@ class _PriorityLane:
                     if job.coalesce_key == ("tick", symbol):
                         return job  # coalesce: share the queued tick call for this symbol
             if len(self._queue) >= self.max_pending:
-                self._make_room(method)  # a trade call may evict queued bulk/poll work
+                self._make_room(method, priority)  # trade/chart may evict queued lower work
             self._seq += 1
-            job = _Job(method, args, kwargs, self._seq, time.monotonic() + timeout)
+            job = _Job(method, args, kwargs, self._seq, time.monotonic() + timeout, priority)
             self._queue.append(job)
             self._cond.notify_all()
             return job
 
-    def _make_room(self, method: str) -> None:
+    def _make_room(self, method: str, priority: Optional[int] = None) -> None:
         """Caller holds the condition and the queue is full."""
-        if method_priority(method) == 0:
-            evictable = [j for j in self._queue if j.priority > 0]
+        prio = method_priority(method) if priority is None else priority
+        if prio <= 1:
+            # trade evicts anything lower; chart bars evict tick/bulk, never refresh
+            floor = prio if prio == 0 else 2
+            evictable = [j for j in self._queue if j.priority > floor]
             if evictable:
                 # oldest of the lowest lane goes; it fails honestly, never runs late
                 victim = max(evictable, key=lambda j: (j.priority, -j.seq))
                 self._queue.remove(victim)
                 victim.state = "cancelled"
                 victim.future.set_exception(WorkerQueueFull(
-                    f"account queue full: queued {victim.method} dropped for a trade call; not executed"))
+                    f"account queue full: queued {victim.method} dropped for a {method} call; not executed"))
                 return
         raise WorkerQueueFull(
             f"account queue full ({self.max_pending} pending); {method} not executed")
@@ -236,10 +255,10 @@ class _PriorityLane:
 
     # ----- dispatch ------------------------------------------------------------------
     def _effective_priority(self, job: _Job, now: float) -> int:
-        # bulk work ages up to the normal lane so polls cannot starve it forever;
-        # nothing ever ages into the trade lane
-        if job.priority > 1 and now - job.enqueued_at >= self.aging_s:
-            return job.priority - 1
+        # tick/bulk work ages up so it cannot starve forever, but never into the
+        # chart or trade lanes: a stale screener bar set must not delay a chart.
+        if job.priority > 2 and now - job.enqueued_at >= self.aging_s:
+            return max(2, job.priority - 1)
         return job.priority
 
     def _dispatch(self) -> None:
@@ -275,6 +294,16 @@ class _PriorityLane:
                 job.future.set_result(result)
 
 
+def _pop_priority(kwargs: dict) -> Optional[int]:
+    """Internal scheduling hint (never sent to the broker): _priority="bulk" etc."""
+    raw = kwargs.pop("_priority", None)
+    if raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw
+    return PRIORITY_NAMES.get(str(raw))
+
+
 class _WorkerBase:
     """call/acall through the priority lane; subclasses provide _execute/start/stop/alive."""
 
@@ -302,7 +331,8 @@ class _WorkerBase:
         return self._lane.last_trade_queue_wait_ms
 
     def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        job = self._lane.submit(method, args, kwargs)
+        priority = _pop_priority(kwargs)
+        job = self._lane.submit(method, args, kwargs, priority)
         try:
             return job.future.result(timeout=max(0.0, job.deadline - time.monotonic()))
         except concurrent.futures.TimeoutError:
@@ -313,7 +343,8 @@ class _WorkerBase:
     async def acall(self, method: str, *args: Any, **kwargs: Any) -> Any:
         # each terminal has its own lane thread: its calls are serial anyway (one pipe), and a
         # busy default thread pool (backtests, other accounts) can never delay this account's orders
-        job = self._lane.submit(method, args, kwargs)
+        priority = _pop_priority(kwargs)
+        job = self._lane.submit(method, args, kwargs, priority)
         loop = asyncio.get_running_loop()
         timer = loop.call_later(max(0.0, job.deadline - time.monotonic()), self._lane.expire, job)
         try:
@@ -386,7 +417,11 @@ class ProcessWorker(_WorkerBase):
         self._seq += 1
         rid = self._seq
         self._conn.send((rid, method, args, kwargs))
-        deadline = time.monotonic() + self.call_timeout_s
+        # MT5 first history sync can take >15s; killing the worker then made every
+        # chart blank. Bars/tick-history get a longer execution budget; trade and
+        # refresh keep the tight timeout so a stuck terminal is caught fast.
+        exec_timeout = max(self.call_timeout_s, 45.0) if method in ("bars", "ticks", "quote_ticks") else self.call_timeout_s
+        deadline = time.monotonic() + exec_timeout
         while True:
             left = deadline - time.monotonic()
             if left <= 0 or not self._conn.poll(left):

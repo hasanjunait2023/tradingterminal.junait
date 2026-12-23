@@ -7,6 +7,7 @@ import {
   formatPrice, formatSpreadPips, groupSymbols, moveWithinGroup, nextListName, parseState,
   resolveDeduped, resolveSymbol, sortSymbols, splitSup, type FlagColor, type WatchState,
 } from './watchlistRules';
+import { PAIR_TAB_EVENT, pairTabQueue } from './chartTabs';
 import './watchlist.css';
 
 // Boss's watchlist (2026-12-22 screenshots): grouped pairs, colour flags, custom lists,
@@ -82,6 +83,17 @@ export function Watchlist() {
     setSt((s) => ({ ...s, lists: s.lists.map((l) => (l.id === s.activeListId ? { ...l, symbols: l.symbols.filter((x) => x !== entry) } : l)) }));
   }, [toListSym]);
   const rowCtx = useCallback((sym: string, x: number, y: number) => setCtx({ sym, x, y }), []);
+  // Double-click: open the pair in a NEW chart tab (single click loads it in
+  // the current tab). The main chart panel handles the event and signals so
+  // with preventDefault; if none is mounted (Market workspace grid), queue it
+  // and open the Chart panel, which drains the queue on mount. Either way the
+  // Chart panel is brought forward so the new tab is what Boss sees.
+  const rowOpenTab = useCallback((sym: string) => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); // show the new tab
+    const ev = new CustomEvent(PAIR_TAB_EVENT, { detail: { symbol: sym }, cancelable: true });
+    if (window.dispatchEvent(ev)) pairTabQueue.push(sym); // unhandled: no chart panel yet
+    window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'chart', title: 'Chart' } }));
+  }, []);
   const rowDragStart = useCallback((sym: string) => setDrag(sym), []);
   const rowDragEnd = useCallback(() => setDrag(null), []);
   const rowDrop = useCallback((sym: string) => {
@@ -124,24 +136,24 @@ export function Watchlist() {
         <button className="wl-icon-btn" title="Watchlist menu" onClick={(e) => { e.stopPropagation(); setMenu(!menu); }}>…</button>
         {menu && (
           <div className="wl-menu" onClick={(e) => e.stopPropagation()}>
-            <div className="menu-item" onClick={newList}>New list</div>
-            <div className="menu-item" onClick={() => {
+            <button type="button" className="menu-item" onClick={newList}>New list</button>
+            <button type="button" className="menu-item" onClick={() => {
               const name = window.prompt('List name', list.name)?.trim();
               if (name) setSt((s) => ({ ...s, lists: s.lists.map((l) => (l.id === s.activeListId ? { ...l, name } : l)) }));
               setMenu(false);
-            }}>Rename list</div>
-            {list.id !== 'all' && <div className="menu-item" onClick={() => {
+            }}>Rename list</button>
+            {list.id !== 'all' && <button type="button" className="menu-item" onClick={() => {
               patch({ lists: st.lists.filter((l) => l.id !== list.id), activeListId: 'all' }); setMenu(false);
-            }}>Delete list</div>}
+            }}>Delete list</button>}
             <div className="menu-sep" />
             {([['manual', 'Sort: manual'], ['symbol', 'Sort: symbol'], ['changePct', 'Sort: change %']] as const).map(([v, label]) => (
-              <div key={v} className="menu-item" onClick={() => { patch({ sort: v }); setMenu(false); }}>
+              <button type="button" key={v} className="menu-item" onClick={() => { patch({ sort: v }); setMenu(false); }}>
                 {label}{st.sort === v ? ' ✓' : ''}
-              </div>
+              </button>
             ))}
-            <div className="menu-item" onClick={() => { patch({ extraCols: !st.extraCols }); setMenu(false); }}>
+            <button type="button" className="menu-item" onClick={() => { patch({ extraCols: !st.extraCols }); setMenu(false); }}>
               Bid/Ask/Spread columns{st.extraCols ? ' ✓' : ''}
-            </div>
+            </button>
           </div>
         )}
       </div>
@@ -193,7 +205,7 @@ export function Watchlist() {
                     locked={!!available && !available.has(s)}
                     flag={st.flags[s]} stat={stats[s]} extraCols={st.extraCols}
                     dragging={drag === s}
-                    onRemove={rowRemove} onCtx={rowCtx}
+                    onRemove={rowRemove} onCtx={rowCtx} onOpenTab={rowOpenTab}
                     onDragStart={rowDragStart} onDragEnd={rowDragEnd} onDrop={rowDrop} />
                 ))}
               </Fragment>
@@ -216,16 +228,16 @@ export function Watchlist() {
             ))}
           </div>
           {st.lists.filter((l) => l.id !== st.activeListId).map((l) => (
-            <div key={l.id} className="menu-item" onClick={() => {
+            <button type="button" key={l.id} className="menu-item" onClick={() => {
               const entry = toListSym(ctx.sym);
               if (!l.symbols.includes(entry))
                 setSt((s) => ({ ...s, lists: s.lists.map((x) => (x.id === l.id ? { ...x, symbols: [...x.symbols, entry] } : x)) }));
               setCtx(null);
-            }}>Add to {l.name}</div>
+            }}>Add to {l.name}</button>
           ))}
-          <div className="menu-item" onClick={() => {
+          <button type="button" className="menu-item" onClick={() => {
             rowRemove(ctx.sym); setCtx(null);
-          }}>Remove from list</div>
+          }}>Remove from list</button>
         </div>
       )}
     </div>
@@ -236,6 +248,7 @@ const Row = memo(function Row(p: {
   sym: string; acc: string; active: boolean; locked: boolean; flag?: FlagColor;
   stat?: Stat; extraCols: boolean; dragging: boolean;
   onRemove: (sym: string) => void; onCtx: (sym: string, x: number, y: number) => void;
+  onOpenTab: (sym: string) => void;
   onDragStart: (sym: string) => void; onDragEnd: () => void; onDrop: (sym: string) => void;
 }) {
   // isolated subscription: only THIS row re-renders when its own tick lands;
@@ -256,8 +269,14 @@ const Row = memo(function Row(p: {
       onDragStart={() => p.onDragStart(p.sym)} onDragEnd={p.onDragEnd}
       onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); p.onDrop(p.sym); }}
       onClick={() => { if (!p.locked) setChartSymbol(p.sym); }}
+      onDoubleClick={(e) => {
+        // the × button's double-click must not also open a tab
+        if (p.locked || (e.target as HTMLElement).closest('button')) return;
+        p.onOpenTab(p.sym);
+      }}
       onContextMenu={(e) => { e.preventDefault(); p.onCtx(p.sym, e.clientX, e.clientY); }}
-      title={p.locked ? `${p.sym} is not available on this account` : stale ? `Quote ${age}s old` : p.sym}>
+      title={p.locked ? `${p.sym} is not available on this account`
+        : `${p.sym} — click: open in current tab · double-click: new tab${stale ? ` · quote ${age}s old` : ''}`}>
       <td><span className="sym">
         <span className="badge-ccy">{p.sym.slice(0, 2)}</span>
         {p.flag && <span className={`flag-dot flag-${p.flag}`} />}
@@ -280,7 +299,7 @@ const Row = memo(function Row(p: {
           </td>
         </>}
       </>)}
-      <td><button className="x" title="Remove" onClick={(e) => { e.stopPropagation(); p.onRemove(p.sym); }}>×</button></td>
+      <td><button className="x" title="Remove" aria-label={`Remove ${p.sym} from the watchlist`} onClick={(e) => { e.stopPropagation(); p.onRemove(p.sym); }}>×</button></td>
     </tr>
   );
 });

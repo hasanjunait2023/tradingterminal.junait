@@ -49,6 +49,11 @@ export function Alerts() {
   const setCond = (i: number, patch: Partial<CondRow>) => setConds((cs) => cs.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const load = () => { api<any[]>('/alerts').then(setRows).catch(() => {}); api<any[]>('/alerts/log?limit=50').then(setLog).catch(() => {}); };
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    if (!open) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  }, [open]);
 
   const openNew = () => { setEditing(null); setKind('builder'); setConds([emptyRow()]); setF(blankForm()); setOpen(true); };
   const openEdit = (r: any) => {
@@ -97,7 +102,7 @@ export function Alerts() {
             <td className="row-actions">
               <button onClick={() => openEdit(r)}>Edit</button>
               <button onClick={() => api(`/alerts/${r.id}/active`, { json: { active: !r.active } }).then(load).catch((e) => toast(e.message, 'bad'))}>{r.active ? 'Pause' : 'Resume'}</button>
-              <button className="x" onClick={() => api(`/alerts/${r.id}`, { method: 'DELETE' }).then(load).catch((e) => toast(e.message, 'bad'))}>×</button>
+              <button className="x" aria-label={`Delete alert on ${r.symbol}`} title="Delete alert" onClick={() => api(`/alerts/${r.id}`, { method: 'DELETE' }).then(load).catch((e) => toast(e.message, 'bad'))}>×</button>
             </td>
           </tr>
         ))}</tbody>
@@ -106,8 +111,8 @@ export function Alerts() {
         <table><tbody>{log.map((l) => <tr key={l.id}><td>{new Date(l.time_ms).toLocaleString()}</td><td style={{ textAlign: 'left' }}>{l.message}</td><td className="muted">{l.delivered}</td></tr>)}</tbody></table></>}
       {open && (
         <div className="modal" onClick={() => setOpen(false)}>
-          <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
-            <h3>{editing ? `Edit alert on ${editing.symbol}` : `New alert on ${symbol}`}</h3>
+          <div className="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="alert-editor-h" onClick={(e) => e.stopPropagation()}>
+            <h3 id="alert-editor-h">{editing ? `Edit alert on ${editing.symbol}` : `New alert on ${symbol}`}</h3>
             <div className="seg">{(Object.keys(KIND_LABEL) as Kind[]).map((k) => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>)}</div>
             <div className="form-grid">
               {kind === 'builder' && (

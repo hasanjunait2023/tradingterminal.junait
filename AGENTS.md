@@ -40,7 +40,8 @@ the points where you stop and ask him (🛑). Its rules section overrides anythi
 `engine/AGENTS.md` and `desktop/AGENTS.md` hold the rules for code in those folders. Read the one for the folder you change.
 
 ## Layout
-- `engine/tt_engine/`: `server.py` (HTTP + WebSocket, token auth, 127.0.0.1 only), `engine.py`, `risk.py`,
+- `engine/tt_engine/`: `server.py` (HTTP + WebSocket, token auth, 127.0.0.1 only), `engine.py`
+  (+ `engine_research.py`, the read-only research/analytics mixin split out of Engine), `risk.py`,
   `brokers/` (mt5, sim, worker processes), `journal.py`, `alerts.py`, `backtest.py`, `conditions.py`,
   `market.py`, `orderflow/` (Binance, Rithmic, simulator), `ai/`, `doctor.py`, `verify.py`, `bench.py`,
   `technicals.py` (ratings, pivots), `planner.py` (calculator, pip rule), `optimize.py` (sweep, walk-forward),

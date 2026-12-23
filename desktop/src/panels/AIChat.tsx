@@ -2,8 +2,10 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
+import { McpConnect } from './McpConnect';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import { servedByNote } from './aiProviderPresets.ts';
+import { QUANT_KEY, chatTitle, greeting, parseQuant, preparePayload, searchChats, serializeQuant, setupContext, slashMatches, upsertChat, quantPrompt, quantPrompt2, parseChartCommand, type QuantFlow, type QuantFlow2, type QuantState } from './aiQuant.ts';
 import './ai.css';
 import { Icon } from './Icon';
 
@@ -175,6 +177,31 @@ function PendingDetails({ action }: { action: PendingAction }) {
 const PENDING_TITLE: Record<string, string> = { alert: 'Create this alert?', memory: 'Remember this?', note: 'Save this note to the knowledge base?' };
 const PENDING_DONE: Record<string, string> = { alert: 'Alert created', memory: 'Saved to memory', note: 'Note saved' };
 
+function MiniChart() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [label, setLabel] = useState('');
+  async function draw() {
+    const st = getState();
+    try {
+      const rows: any[] = await api(`/bars?${new URLSearchParams({ account_id: st.activeAccount, symbol: st.activeSymbol, timeframe: st.activeTimeframe, limit: '80' })}`);
+      const c = ref.current; if (!c || !rows.length) { setLabel('No bars yet'); return; }
+      const g = c.getContext('2d'); if (!g) return;
+      const W = c.width = c.clientWidth * 2, H = c.height = 240;
+      const hi = Math.max(...rows.map((r) => r.high)), lo = Math.min(...rows.map((r) => r.low));
+      const Y = (v: number) => H - ((v - lo) / Math.max(hi - lo, 1e-9)) * (H - 16) - 8;
+      const w = W / rows.length;
+      g.clearRect(0, 0, W, H);
+      rows.forEach((r, i) => { const up = r.close >= r.open; g.strokeStyle = g.fillStyle = up ? '#26a69a' : '#ef5350';
+        g.beginPath(); g.moveTo(i * w + w / 2, Y(r.high)); g.lineTo(i * w + w / 2, Y(r.low)); g.stroke();
+        g.fillRect(i * w + 1, Y(Math.max(r.open, r.close)), Math.max(w - 2, 1), Math.max(Math.abs(Y(r.open) - Y(r.close)), 2)); });
+      setLabel(`${st.activeSymbol} ${st.activeTimeframe} · last ${rows[rows.length - 1].close}`);
+    } catch (e: any) { setLabel(e.message); }
+  }
+  useEffect(() => { draw(); }, []);
+  return <div className="aiq-mini"><canvas ref={ref} aria-label="Live mini chart" />
+    <div className="aiq-mini-bar"><span className="muted">{label}</span><button type="button" className="ai-link" onClick={draw}>Refresh</button></div></div>;
+}
+
 export function AIChat() {
   const [providers, setProviders] = useState<any[]>([]);
   const [provider, setProvider] = useState(localStorage.getItem('tt.ai') || '');
@@ -183,6 +210,7 @@ export function AIChat() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMcp, setShowMcp] = useState(false);
   const [routing, setRouting] = useState<{ default_provider?: string; analysis_provider?: string }>({});
   const [fallback, setFallback] = useState('');
   const [deep, setDeep] = useState(false); // off by default; never remembered between starts
@@ -192,12 +220,23 @@ export function AIChat() {
   const [briefNew, setBriefNew] = useState(0);
   const [briefOpen, setBriefOpen] = useState<any | null>(null);
   const sessionProvider = useRef('');
+  const [tab, setTab] = useState<'chat' | 'all' | 'quant'>('chat');
+  const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const [quantDetail, setQuantDetail] = useState('');
+  const [quant, setQuant] = useState<QuantState>(() => parseQuant(localStorage.getItem(QUANT_KEY)));
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [folder, setFolder] = useState('');
+  const [search, setSearch] = useState('');
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const saveQuant = (next: QuantState) => { setQuant(next); localStorage.setItem(QUANT_KEY, serializeQuant(next)); };
   const proposals = useApp((s) => s.proposals);
   const accountId = useApp((s) => s.activeAccount);
   const accountName = useApp((s) => s.accounts[s.activeAccount]?.name);
   const accountKind = useApp((s) => s.accounts[s.activeAccount]?.kind);
   // a chat belongs to one account: switching accounts starts a new chat
-  useEffect(() => { setSession(null); setMsgs([]); setDeepAsk(null); }, [accountId]);
+  useEffect(() => { setSession(null); setMsgs([]); setDeepAsk(null); setChatId(null); setTab('chat'); }, [accountId]);
   const end = useRef<HTMLDivElement>(null);
 
   function loadProviders() {
@@ -229,6 +268,20 @@ export function AIChat() {
     catch (err: any) { setSrcView({ mark, error: err.message }); }
   }
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [msgs, proposals, deepAsk]);
+  useEffect(() => {
+    const keep = msgs.filter((m) => m.role === 'user' || m.role === 'ai').map((m) => ({ role: m.role, text: m.text }));
+    if (!keep.length) return;
+    const id = chatId || `q${Date.now()}`;
+    if (!chatId) setChatId(id);
+    setQuant((prev) => {
+      const old = prev.chats.find((c) => c.id === id);
+      const next = upsertChat(prev, { id, title: old?.title || chatTitle(keep.find((m) => m.role === 'user')?.text || ''),
+        folder: old?.folder ?? folder, accountId, sessionId: session, provider: sessionProvider.current, updated: Date.now(), msgs: keep });
+      localStorage.setItem(QUANT_KEY, serializeQuant(next));
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msgs, session]);
 
   const push = (m: Msg) => setMsgs((xs) => [...xs, m]);
   /** Attach something to the newest AI answer of this question (warning marks, cost). */
@@ -270,6 +323,13 @@ export function AIChat() {
   async function ask() {
     const q = text.trim();
     if (!q || busy) return;
+    const cmd = parseChartCommand(q);
+    if (cmd) {
+      if (cmd.symbol) setState({ activeSymbol: cmd.symbol });
+      if (cmd.timeframe) setState({ activeTimeframe: cmd.timeframe });
+      setText(''); push({ role: 'note', text: `Chart → ${cmd.symbol || getState().activeSymbol} ${cmd.timeframe || getState().activeTimeframe}` });
+      return;
+    }
     if (deep) {
       // the engine picks the deep route's model; "same as chat" there means the provider picked in this chat
       const pid = provider === 'auto' || provider === '' ? '' : provider;
@@ -279,7 +339,7 @@ export function AIChat() {
       } catch (e: any) { toast(e.message, 'bad'); }
       return;
     }
-    setText('');
+    setText(''); setPendingImage(null);
     setBusy(true);
     push({ role: 'user', text: q });
     const st = getState();
@@ -287,7 +347,7 @@ export function AIChat() {
     if (!session) sessionProvider.current = pid;
     try {
       for await (const ev of apiStream('/ai/chat', {
-        text: q, provider_id: pid, session_id: session, account_id: st.activeAccount,
+        text: setupContext(quant.setup) + q, image_b64: pendingImage || undefined, provider_id: pid, session_id: session, account_id: st.activeAccount,
         chart: { symbol: st.activeSymbol, timeframe: st.activeTimeframe },
       })) {
         if (ev.session_id) setSession(ev.session_id);
@@ -343,26 +403,166 @@ export function AIChat() {
     setState({ proposals: getState().proposals.filter((x) => x.id !== p.id) });
   }
 
+  const myChats = quant.chats.filter((c) => !c.accountId || c.accountId === accountId);
+  const latestChat = myChats.find((c) => c.id !== chatId);
+  const empty = msgs.length === 0 && !briefs;
+  function newChat() { setSession(null); setMsgs([]); setDeepAsk(null); setChatId(null); setTab('chat'); }
+  function resumeChat(id: string) {
+    const c = quant.chats.find((x) => x.id === id); if (!c) return;
+    setChatId(c.id); setSession(c.sessionId); sessionProvider.current = c.provider || '';
+    setMsgs(c.msgs.map((m) => ({ role: m.role as Msg['role'], text: m.text }))); setTab('chat');
+  }
+  function askTemplate(t: string) { setText(t); }
+  function prepare(p: any) {
+    const d = preparePayload(p); if (!d) { toast('Proposal has no valid symbol/side to prepare', 'bad'); return; }
+    setState({ activeSymbol: d.symbol });
+    window.dispatchEvent(new CustomEvent('tt-signal-prep', { detail: d }));
+    toast(`Prepared ${d.side.toUpperCase()} ${d.symbol} in the order ticket — set SL/TP and confirm yourself`, 'info');
+  }
+  function mic() {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) { toast('Voice input is not available in this build — type instead', 'info'); return; }
+    const r = new SR(); r.lang = 'bn-BD'; r.interimResults = false;
+    r.onresult = (e: any) => setText((t) => `${t} ${e.results[0][0].transcript}`.trim());
+    r.onerror = () => toast('Voice input failed — type instead', 'bad');
+    r.start();
+  }
+  async function attach(f: File) {
+    if (f.type.startsWith('image/')) {
+      if (f.size > 3_000_000) { toast('Screenshot too large (3 MB max)', 'bad'); return; }
+      const buf = new Uint8Array(await f.arrayBuffer());
+      let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      setPendingImage(btoa(bin));
+      if (!text.trim()) setText(quantPrompt('screenshot', { symbol: getState().activeSymbol, tf: getState().activeTimeframe }));
+      toast('Screenshot attached — Ask to analyse', 'info'); return;
+    }
+    if (f.size > 200_000) { toast('Attachment too large (200 KB max, text only)', 'bad'); return; }
+    const body = await f.text().catch(() => '');
+    setText((t) => `${t}
+[Attached ${f.name}]
+${body.slice(0, 8000)}`.trim());
+  }
   const est = deepAsk?.est;
   return (
     <div className="ai">
+      <div className="aiq-tabs" role="tablist" aria-label="AI chats">
+        <button type="button" role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>✦ Chat</button>
+        <button type="button" role="tab" aria-selected={tab === 'all'} className={tab === 'all' ? 'on' : ''} onClick={() => setTab('all')}>All chats</button>
+        <button type="button" role="tab" aria-selected={tab === 'quant'} className={tab === 'quant' ? 'on' : ''} onClick={() => setTab('quant')}>Quant</button>
+        <span className="ai-grow" />
+        <button type="button" className="aiq-icon" aria-label="New chat" title="New chat" onClick={newChat}>＋</button>
+        <button type="button" className="aiq-icon" aria-label="Morning briefs" title="Morning briefs" onClick={() => (briefs ? setBriefs(null) : openBriefs())}>
+          <Icon name="bell" />{briefNew > 0 && <span className="ai-brief-badge">{briefNew}</span>}</button>
+        <span className="aiq-menuwrap">
+          <button type="button" className="aiq-icon" aria-label="More" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>⋮</button>
+          {menuOpen && <span className="aiq-menu">
+            <button type="button" onClick={() => { setMenuOpen(false); setShowSettings(true); }}>AI settings</button>
+            <button type="button" onClick={() => { setMenuOpen(false); setSetupOpen(true); }}>Trade setup questions</button>
+            <button type="button" onClick={() => { setMenuOpen(false); setShowMcp(!showMcp); }}>Connect AI (MCP)</button>
+            <button type="button" onClick={() => { setMenuOpen(false); newChat(); }}>New chat</button>
+          </span>}
+        </span>
+      </div>
       <div className="panel-bar">
         <select aria-label="AI provider" value={provider} onChange={(e) => { setProvider(e.target.value); localStorage.setItem('tt.ai', e.target.value); setSession(null); }}>
           <option value="">Chat route (AI settings)</option>
           {routing.analysis_provider && <option value="auto">Auto (analysis → {providers.find((p) => p.id === routing.analysis_provider)?.label || routing.analysis_provider})</option>}
           {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}{p.key_ref && !p.has_key ? ' (no key)' : ''}</option>)}
         </select>
-        <div className="ai-head-actions">
-          <button type="button" className="ai-brief-btn" aria-label={`Morning briefs${briefNew ? `, ${briefNew} new` : ''}`} title="Morning briefs (scheduled in AI settings › Routing)"
-            onClick={() => (briefs ? setBriefs(null) : openBriefs())}><Icon name="bell" />{briefNew > 0 && <span className="ai-brief-badge">{briefNew}</span>}</button>
-          <button onClick={() => { setSession(null); setMsgs([]); setDeepAsk(null); }}>New chat</button>
-          <button className="ai-settings-btn" aria-haspopup="dialog" title="Knowledge base, skills, memory, analyses, instructions and evals"
-            onClick={() => setShowSettings(true)}>AI settings</button>
-        </div>
       </div>
+      {showMcp && <McpConnect />}
       {showSettings && <AISettings providers={providers} onClose={() => { setShowSettings(false); loadProviders(); }} />}
+      {tab === 'quant' ? (
+        <div className="aiq-all aiq-quant">
+          <b>Quant coding agent</b>
+          <div className="muted">Prompt to code. Generated strategies go to backtest/shadow only — never live/demo execution without your word.</div>
+          <textarea rows={4} aria-label="Quant detail or code" placeholder="Describe it, or paste code to fix…"
+            value={quantDetail} onChange={(e) => setQuantDetail(e.target.value)} />
+          {([['strategy', 'Create strategy', 'Pine code + rules + backtest settings'],
+             ['indicator', 'Create indicator', 'Pine code, no repaint/lookahead'],
+             ['fix', 'Fix my code', 'Bug explained + whole corrected file'],
+             ['backtest', 'Backtest loop', 'Tester settings, pass/fail, next round']] as [QuantFlow, string, string][]).map(([flow, label, sub]) => (
+            <button key={flow} type="button" className="aiq-flow" onClick={() => {
+              setText(quantPrompt(flow, { symbol: getState().activeSymbol, tf: getState().activeTimeframe }, quantDetail));
+              setTab('chat'); }}>
+              <b>{label}</b><span className="muted">{sub}</span></button>))}
+          <button type="button" className="aiq-flow" onClick={() => fileRef.current?.click()}>
+            <b>Screenshot analysis</b><span className="muted">Attach a chart screenshot — vision model reads it</span></button>
+          <input ref={fileRef} type="file" accept=".txt,.md,.json,.csv,.png,.jpg,.jpeg,.webp" hidden
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) { attach(f); setTab('chat'); } e.target.value = ''; }} />
+          {pendingImage && <div className="muted">Screenshot attached — go to Chat and press Ask.</div>}
+          <MiniChart />
+          {([['markup', 'Chart reading + markup', 'Levels to draw, exact prices'],
+             ['validate', 'Validate code', 'Syntax, repaint, risk — PASS/FAIL'],
+             ['loop', 'Autonomous backtest loop', 'Rounds until plateau, shadow only'],
+             ['journal-auto', 'Journal automation', 'Tag, lesson, tomorrow rule'],
+             ['watchlist-auto', 'Watchlist automation', 'Adds/removes from signals'],
+             ['layout-auto', 'Layout automation', 'Session layouts, you confirm'],
+             ['library-auto', 'Library automation', 'Find + rank Pine scripts'],
+             ['alerts-auto', 'Alerts automation', 'Proposed only, OFF until you enable']] as [QuantFlow2, string, string][]).map(([flow, label, sub]) => (
+            <button key={flow} type="button" className="aiq-flow" onClick={() => {
+              setText(quantPrompt2(flow, { symbol: getState().activeSymbol, tf: getState().activeTimeframe }, quantDetail));
+              setTab('chat'); }}>
+              <b>{label}</b><span className="muted">{sub}</span></button>))}
+          <div className="aiq-connect">
+            <b>Connect external AI</b>
+            <span className="muted">Claude, ChatGPT &amp; Codex connect in AI settings › Providers — keys are yours, stored in Credential Manager.</span>
+            <button type="button" onClick={() => setShowSettings(true)}>Open providers</button>
+          </div>
+          <div className="muted">Chart control from chat: /go XAUUSD 15 · /symbol GBPUSD · /tf 60</div>
+        </div>
+      ) : tab === 'all' ? (
+        <div className="aiq-all">
+          <input type="search" aria-label="Search chats" placeholder="Search chats…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <div className="aiq-folders">
+            <button type="button" className={!folder ? 'on' : ''} onClick={() => setFolder('')}>All</button>
+            {quant.folders.map((f) => <button key={f} type="button" className={folder === f ? 'on' : ''} onClick={() => setFolder(f)}>{f}</button>)}
+            <button type="button" onClick={() => { const f = prompt('Folder name'); if (f?.trim()) saveQuant({ ...quant, folders: [...new Set([...quant.folders, f.trim()])] }); }}>＋ Folder</button>
+          </div>
+          <ul className="aiq-chatlist">
+            {searchChats(myChats.filter((c) => !folder || c.folder === folder), search).map((c) => (
+              <li key={c.id} className={c.id === chatId ? 'on' : ''}>
+                <button type="button" className="aiq-chat" onClick={() => resumeChat(c.id)}>
+                  <b>{c.title}</b><span className="muted">{c.folder ? `${c.folder} · ` : ''}{new Date(c.updated).toLocaleString()}</span>
+                </button>
+                <button type="button" className="aiq-icon" aria-label={`Rename ${c.title}`} title="Rename" onClick={() => {
+                  const t = prompt('Chat title', c.title); if (t?.trim()) saveQuant({ ...quant, chats: quant.chats.map((x) => x.id === c.id ? { ...x, title: t.trim() } : x) }); }}>✎</button>
+                <select aria-label="Move to folder" value={c.folder} onChange={(e) => saveQuant({ ...quant, chats: quant.chats.map((x) => x.id === c.id ? { ...x, folder: e.target.value } : x) })}>
+                  <option value="">No folder</option>{quant.folders.map((f) => <option key={f} value={f}>{f}</option>)}
+                </select>
+                <button type="button" className="aiq-icon" aria-label={`Delete ${c.title}`} title="Delete" onClick={() => saveQuant({ ...quant, chats: quant.chats.filter((x) => x.id !== c.id) })}>✕</button>
+              </li>))}
+            {!myChats.length && <li className="muted">No chats yet — start one in the Chat tab.</li>}
+          </ul>
+        </div>
+      ) : (
       <div className="ai-log">
-        <div className="muted">Chat for {accountName ?? '—'} ({accountKind}). The AI can only propose; you send.</div>
+        {empty && (
+          <div className="aiq-empty">
+            <div className="aiq-logo" aria-hidden="true">✦</div>
+            <h2>{greeting(new Date().getHours())}</h2>
+            <div className="muted">Chat for {accountName ?? '—'} ({accountKind}). The AI can only propose; you confirm.</div>
+            <div className="aiq-chips">
+              <button type="button" onClick={() => askTemplate(`Analyse my current chart ${getState().activeSymbol} ${getState().activeTimeframe}: bias, key levels, invalidation, and a plan. Propose only.`)}>◎ Try <b>My chart</b></button>
+              {latestChat && <button type="button" onClick={() => resumeChat(latestChat.id)}>Your latest chat<b>{latestChat.title}</b></button>}
+            </div>
+            {!quant.setup.done && !quant.setup.dismissed && !setupOpen && (
+              <div className="aiq-setup-card">
+                <span>Answer a few quick questions and AI tunes to how you trade.</span>
+                <button type="button" className="ai-link" onClick={() => setSetupOpen(true)}>Set up</button>
+                <button type="button" className="aiq-icon" aria-label="Dismiss setup" onClick={() => saveQuant({ ...quant, setup: { ...quant.setup, dismissed: true } })}>✕</button>
+              </div>)}
+            {setupOpen && (
+              <form className="aiq-setup" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+                saveQuant({ ...quant, setup: { riskStyle: String(fd.get('riskStyle') || ''), sessions: String(fd.get('sessions') || ''), pairs: String(fd.get('pairs') || ''), dismissed: false, done: true } });
+                setSetupOpen(false); toast('Saved — AI will tune proposals to this', 'good'); }}>
+                <label>Risk style<input name="riskStyle" defaultValue={quant.setup.riskStyle} placeholder="scalp / intraday / swing" /></label>
+                <label>Sessions<input name="sessions" defaultValue={quant.setup.sessions} placeholder="London, New York" /></label>
+                <label>Pairs<input name="pairs" defaultValue={quant.setup.pairs} placeholder="XAUUSD, GBPUSD" /></label>
+                <div className="p-actions"><button type="button" onClick={() => setSetupOpen(false)}>Cancel</button>
+                <button type="submit" className="primary">Save</button></div>
+              </form>)}
+          </div>)}
         {briefs && (
           <div className="ai-card ai-briefs" role="group" aria-label="Morning briefs">
             <div className="ai-card-head"><b>Morning briefs</b><span className="ai-grow" /><button type="button" className="ai-link" onClick={() => { setBriefs(null); setBriefOpen(null); }}>Close</button></div>
@@ -426,8 +626,9 @@ export function AIChat() {
             {p.decision.reasons.map((r: string) => <div key={r} className="bad">✕ {r}</div>)}
             <div className="p-actions">
               <button onClick={() => decide(p, false)}>Reject</button>
-              <button className="primary" disabled={!p.decision.allowed} onClick={() => decide(p, true)}>Accept & send</button>
+              <button className="primary" disabled={!p.decision.allowed} onClick={() => prepare(p)}>Prepare in ticket</button>
             </div>
+            <div className="muted ai-card-foot">Proposal only — Prepare fills the ticket; you set SL/TP and confirm.</div>
           </div>
         ))}
         {srcView && <SourceView view={srcView} onClose={() => setSrcView(null)} />}
@@ -446,15 +647,48 @@ export function AIChat() {
           </div>
         )}
         <div ref={end} />
-      </div>
-      <div className="ai-input">
-        <button type="button" className={`ai-deep-toggle${deep ? ' on' : ''}`} aria-pressed={deep} disabled={busy}
-          title="Deep analysis: bull, bear and risk passes plus a judge. About 4x the cost of a normal answer; the estimate is shown before it runs."
-          onClick={() => { setDeep(!deep); setDeepAsk(null); }}>Deep</button>
-        <textarea rows={2} value={text} placeholder={deep ? 'Deep analysis: যেমন XAUUSD H4 থেকে London plan' : 'জিজ্ঞেস করো: XAUUSD H4 bias কী? London entry plan দাও…'} onChange={(e) => setText(e.target.value)}
+      </div>)}
+      {tab === 'chat' && (<>
+      {slashMatches(text).length > 0 && (
+        <div className="aiq-slash" role="listbox" aria-label="Slash commands">
+          {slashMatches(text).map((c) => (
+            <button key={c.cmd} type="button" onClick={() => setText(c.template({ symbol: getState().activeSymbol, tf: getState().activeTimeframe }))}>
+              <b>/{c.cmd}</b><span className="muted">{c.label}</span></button>))}
+        </div>)}
+      <div className="aiq-composer">
+        <div className="aiq-composer-top">
+          <select aria-label="Add to folder" value={folder} onChange={(e) => setFolder(e.target.value)}>
+            <option value="">Add to folder</option>{quant.folders.map((f) => <option key={f} value={f}>{f}</option>)}
+          </select>
+          <button type="button" className="ai-link" onClick={() => setText('/')}>/ commands</button>
+          <span className="ai-grow" />
+          <button type="button" className={`ai-deep-toggle${deep ? ' on' : ''}`} aria-pressed={deep} disabled={busy}
+            title="Deep analysis: bull, bear and risk passes plus a judge. Estimate shown before it runs."
+            onClick={() => { setDeep(!deep); setDeepAsk(null); }}>Deep</button>
+        </div>
+        <textarea rows={3} value={text} aria-label="Message AI"
+          placeholder={deep ? 'Deep analysis: যেমন XAUUSD H4 থেকে London plan' : 'জিজ্ঞেস করো: XAUUSD H4 bias কী? /chart লিখলেও হবে…'}
+          onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} />
-        <button className="primary" disabled={busy} onClick={ask}>{busy ? '…' : deep ? 'Estimate' : 'Ask'}</button>
+        <div className="aiq-composer-bottom">
+          <button type="button" className="aiq-icon" aria-label="Attach text file" title="Attach a text file" onClick={() => fileRef.current?.click()}>＋</button>
+          <input ref={fileRef} type="file" accept=".txt,.md,.json,.csv,.png,.jpg,.jpeg,.webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) attach(f); e.target.value = ''; }} />
+          <select className="aiq-model" aria-label="AI model" value={provider}
+            onChange={(e) => { setProvider(e.target.value); localStorage.setItem('tt.ai', e.target.value); setSession(null); }}>
+            <option value="">Chat route (AI settings)</option>
+            {routing.analysis_provider && <option value="auto">Auto</option>}
+            {providers.map((pr) => <option key={pr.id} value={pr.id}>{pr.label || pr.id}{pr.model ? ` · ${pr.model}` : ''}{pr.key_ref && !pr.has_key ? ' (no key)' : ''}</option>)}
+          </select>
+          <span className="ai-grow" />
+          <button type="button" className="aiq-icon" aria-label="Voice input" title="Voice input" onClick={mic}>🎙</button>
+          <button className="primary aiq-send" disabled={busy || !text.trim()} onClick={ask}>{busy ? '…' : deep ? 'Estimate' : '↑'}</button>
+        </div>
       </div>
+      <div className="aiq-footer">
+        <button type="button" className="ai-link" onClick={() => setShowSettings(true)}>Or connect Claude, ChatGPT &amp; Codex</button>
+        <span className="muted">AI can make mistakes. Check important results before you trade.</span>
+      </div>
+      </>)}
     </div>
   );
 }

@@ -215,7 +215,7 @@ function Ledger({ acc }: { acc: string }) {
       <div className="modal-actions"><button className="primary" onClick={add}>Add entry</button></div>
       <table className="ledger-rows"><tbody>
         {mine.map((e: any) => <tr key={e.id}><td>{e.date}</td><td>{KINDS.find((k) => k[0] === e.kind)?.[1]}</td><td>{money(e.amount)} {e.currency}</td>
-          <td className="muted" style={{ textAlign: 'left' }}>{e.note}</td><td className="row-actions"><button className="x" title="Delete" onClick={() => del(e.id)}>×</button></td></tr>)}
+          <td className="muted" style={{ textAlign: 'left' }}>{e.note}</td><td className="row-actions"><button className="x" title="Delete" aria-label="Delete ledger entry" onClick={() => del(e.id)}>×</button></td></tr>)}
       </tbody></table>
     </div>
   );

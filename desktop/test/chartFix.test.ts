@@ -7,6 +7,7 @@ test('bars retry: queue/worker failures transient, bad symbol not', () => {
   assert.equal(isTransientBarsError(new Error('bars waited 15.0s in the account queue and was dropped')), true);
   assert.equal(isTransientBarsError(new Error('account worker is not running; bars not executed')), true);
   assert.equal(isTransientBarsError(new Error('Failed to fetch')), true);
+  assert.equal(isTransientBarsError(new Error('Engine request timed out — retry')), true);
   assert.equal(isTransientBarsError(new Error('unknown symbol NOPE')), false);
 });
 

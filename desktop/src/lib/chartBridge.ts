@@ -292,6 +292,41 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
       if (!params.attach) res.remove?.();
       return { ok: true, attached: !!params.attach, title: run?.title, plots, warnings: run?.warnings };
     }
+    case 'chart_read': {
+      return { ok: true, symbol: c.market.symbol, timeframe: c.market.timeframe,
+        visible: c.getVisibleRange?.() ?? null,
+        drawings: (c.drawings.all() as any[]).map((d) => ({ id: d.id, type: d.type, anchors: d.anchors, text: d.text?.value })),
+        indicators: ((c as any).indicators?.list?.() ?? (c as any).studies?.() ?? []) };
+    }
+    case 'drawings_list':
+      return { drawings: (c.drawings.all() as any[]).map((d) => ({ id: d.id, type: d.type, anchors: d.anchors })) };
+    case 'drawings_remove':
+      c.drawings.removeMany(params.ids || []); return { ok: true, removed: (params.ids || []).length };
+    case 'indicator_add': {
+      if (params.source) { const r = await c.runScript(params.source); return { ok: !!r.ok, attached: true, error: r.ok ? undefined : String(r.error?.message ?? r.error) }; }
+      const add = (c as any).indicators?.add ?? (c as any).addIndicator;
+      if (!add) return { error: 'built-in indicator add not exposed; pass Pine source' };
+      return { ok: true, result: await add.call((c as any).indicators ?? c, params.name, params.settings || {}) };
+    }
+    case 'indicator_settings': {
+      const set = (c as any).indicators?.setSettings ?? (c as any).setIndicatorSettings;
+      if (!set) return { error: 'indicator settings not exposed by chart runtime' };
+      return { ok: true, result: await set.call((c as any).indicators ?? c, params.name, params.settings) };
+    }
+    case 'indicator_remove': {
+      const rm = (c as any).indicators?.remove ?? (c as any).removeIndicator;
+      if (!rm) return { error: 'indicator remove not exposed by chart runtime' };
+      return { ok: true, result: await rm.call((c as any).indicators ?? c, params.name) };
+    }
+    case 'layout_open': {
+      if (!ws?.setLayout) return { error: 'layout not available' };
+      await (ws as any).setLayout(params.name); return { ok: true, layout: params.name };
+    }
+    case 'watchlist_apply': {
+      localStorage.setItem('tt.mcpWatchlist', JSON.stringify(params));
+      window.dispatchEvent(new CustomEvent('tt-mcp-watchlist', { detail: params }));
+      return { ok: true, applied: params.name, symbols: params.symbols };
+    }
   }
   return { error: `unknown method ${method}` };
 }

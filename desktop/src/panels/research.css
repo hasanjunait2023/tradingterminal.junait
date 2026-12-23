@@ -7,18 +7,18 @@ button.link { background: none; border: none; padding: 0; color: var(--accent-te
 .repaint-result.bad { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); }
 .repaint-result .trades-scroll { max-height: 180px; margin-top: 6px; }
 .data-source { display: inline-flex; gap: 4px; align-items: center; }
-.metric-grid.costs b { font-size: 12px; }
+.metric-grid.costs b { font-size: var(--fs-small); }
 .forward-tests { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
 .fw-table { width: 100%; }
 .fw-table tr.on { background: var(--hover); }
 .fw-table .row-actions { display: flex; gap: 4px; justify-content: flex-end; }
 .fw-detail { padding: 6px 0; }
 .fw-compare { margin: 6px 0; }
-.data-manager { padding: 12px; overflow: auto; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; }
+.data-manager { padding: 12px; overflow: auto; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
 .data-manager section { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 8px 12px; }
-.data-manager h4 { margin: 0 0 8px; font-size: 13px; font-weight: 500; }
+.data-manager h4 { margin: 0 0 8px; font-size: var(--fs-body); font-weight: 500; }
 .data-manager table { width: 100%; }
 .data-manager tr.on { background: var(--hover); }
-.data-manager .progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+.data-manager .progress { height: 4px; background: var(--line); border-radius: var(--r-xs); overflow: hidden; margin-top: 6px; }
 .data-manager .progress > div { height: 100%; background: var(--accent); }
 .data-manager .qa-list { max-height: 220px; overflow: auto; }

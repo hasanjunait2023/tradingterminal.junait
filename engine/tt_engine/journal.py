@@ -12,18 +12,36 @@ from .models import Deal, Instrument
 
 
 def store_deals(store: Store, account_id: str, deals: list[Deal]) -> set[int]:
-    """Insert new deals (ignores ones already stored). Returns position ids that changed."""
-    changed: set[int] = set()
-    for d in deals:
-        cur = store.execute(
+    """Insert new deals (ignores ones already stored). Returns position ids that changed.
+
+    One transaction for the whole sync window: the old per-deal autocommit paid a FULL-sync
+    fsync per deal, so a 90-day first sync (thousands of deals) took minutes and held the
+    store lock in slices the whole time. Which deals are new is read first (the store lock
+    makes that race-free in this process) so the changed set is exact; INSERT OR IGNORE
+    stays as the belt-and-braces guard."""
+    if not deals:
+        return set()
+    with store.transaction():
+        existing: set[int] = set()
+        ids = [d.deal_id for d in deals]
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            existing.update(r["deal_id"] for r in store.query(
+                f"SELECT deal_id FROM deals WHERE account_id=? AND deal_id IN ({','.join('?' * len(chunk))})",
+                (account_id, *chunk)))
+        new: list[Deal] = []
+        seen: set[int] = set()
+        for d in deals:  # first copy wins, as INSERT OR IGNORE did row by row
+            if d.deal_id not in existing and d.deal_id not in seen:
+                seen.add(d.deal_id)
+                new.append(d)
+        store.executemany(
             "INSERT OR IGNORE INTO deals(account_id,deal_id,position_id,order_ticket,symbol,side,entry,volume,price,"
             "time_ms,commission,swap,profit,comment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (account_id, d.deal_id, d.position_id, d.order_ticket, d.symbol, d.side.value, d.entry, d.volume, d.price,
-             d.time_ms, d.commission, d.swap, d.profit, d.comment),
+            [(account_id, d.deal_id, d.position_id, d.order_ticket, d.symbol, d.side.value, d.entry, d.volume,
+              d.price, d.time_ms, d.commission, d.swap, d.profit, d.comment) for d in new],
         )
-        if cur.rowcount:
-            changed.add(d.position_id)
-    return changed
+    return {d.position_id for d in new}
 
 
 def excursions(bars: list[dict[str, Any]], side: str, entry: float, inst: Instrument, volume: float) -> tuple[float, float]:
@@ -119,13 +137,20 @@ def apply_entry_capture(store: Store, account_id: str, position_id: int) -> bool
     trader is never overwritten by a re-sync. Returns True when something was written."""
     if not position_id:
         return False
+    # three indexed branches, not one OR: with OR the planner picked a single index and
+    # scanned every order of the account on every deal sync (measured ~10 ms at 10k orders,
+    # per position). UNION ALL may repeat a row; the earliest created_ms is still the earliest.
+    branch = ("SELECT journal_setup, journal_note, created_ms FROM orders WHERE account_id=? AND {cond} "
+              "AND (journal_setup IS NOT NULL AND journal_setup<>'' "
+              "OR journal_note IS NOT NULL AND journal_note<>'')")
     row = store.one(
-        "SELECT journal_setup, journal_note FROM orders WHERE account_id=? "
-        "AND (position_ticket=? OR broker_ticket=? OR broker_ticket IN "
-        "(SELECT order_ticket FROM deals WHERE account_id=? AND position_id=?)) "
-        "AND (journal_setup IS NOT NULL AND journal_setup<>'' "
-        "OR journal_note IS NOT NULL AND journal_note<>'') ORDER BY created_ms LIMIT 1",
-        (account_id, position_id, position_id, account_id, position_id))
+        "SELECT journal_setup, journal_note FROM ("
+        + branch.format(cond="position_ticket=?") + " UNION ALL "
+        + branch.format(cond="broker_ticket=?") + " UNION ALL "
+        + branch.format(cond="broker_ticket IN (SELECT order_ticket FROM deals "
+                             "WHERE account_id=? AND position_id=?)")
+        + ") ORDER BY created_ms LIMIT 1",
+        (account_id, position_id, account_id, position_id, account_id, account_id, position_id))
     if not row:
         return False
     existing = store.one("SELECT setup, strategy, notes FROM journal_entries WHERE account_id=? AND position_id=?",

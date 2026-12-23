@@ -10,8 +10,9 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Iterator, Optional, Sequence
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -42,6 +43,11 @@ CREATE TABLE IF NOT EXISTS orders (
     created_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS orders_account_pos ON orders(account_id, position_ticket);
+-- unknown-order reconcile + exposure day scan (account, status, created_ms); entry-capture and the
+-- reliability ticket union look orders up by broker ticket; AI outcomes by proposal
+CREATE INDEX IF NOT EXISTS orders_account_status ON orders(account_id, status, created_ms);
+CREATE INDEX IF NOT EXISTS orders_account_broker ON orders(account_id, broker_ticket);
+CREATE INDEX IF NOT EXISTS orders_proposal ON orders(proposal_id) WHERE proposal_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS deals (
     account_id TEXT NOT NULL,
     deal_id INTEGER NOT NULL,
@@ -76,6 +82,11 @@ CREATE TABLE IF NOT EXISTS trades (
     PRIMARY KEY (account_id, position_id)
 );
 CREATE INDEX IF NOT EXISTS trades_close ON trades(close_ms);
+-- journal list is ORDER BY COALESCE(close_ms, open_ms) DESC (per account and across accounts);
+-- calendar/review is status='closed' AND close_ms BETWEEN, usually per account
+CREATE INDEX IF NOT EXISTS trades_account_activity ON trades(account_id, (COALESCE(close_ms, open_ms)) DESC);
+CREATE INDEX IF NOT EXISTS trades_activity ON trades((COALESCE(close_ms, open_ms)) DESC);
+CREATE INDEX IF NOT EXISTS trades_account_status_close ON trades(account_id, status, close_ms);
 CREATE TABLE IF NOT EXISTS journal_entries (
     account_id TEXT NOT NULL,
     position_id INTEGER NOT NULL,
@@ -122,6 +133,9 @@ CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS risk_events_account_time ON risk_events(account_id, time_ms);
+CREATE INDEX IF NOT EXISTS proposals_account_created ON proposals(account_id, created_ms);
+CREATE INDEX IF NOT EXISTS ai_calls_time ON ai_calls(time_ms);
 """
 
 
@@ -152,6 +166,7 @@ class Store:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._txn_depth = 0
         self._scripts: list[str] = []  # schema other modules added through executescript (replayed by reopen)
         self._open()
 
@@ -159,6 +174,16 @@ class Store:
         self._conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
+            # synchronous stays FULL (the default, stated so nobody "optimises" it away): an order
+            # row written before the send must survive a power cut, or a filled order becomes an
+            # unknown one. Speed comes from batching writes into one transaction (one fsync for
+            # the batch), never from weakening durability. marketdata.db is rebuildable and uses
+            # NORMAL (datastore.py); this file is not.
+            for pragma in ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL",
+                           "PRAGMA cache_size=-16384",  # 16 MiB page cache (default is 2 MiB)
+                           "PRAGMA temp_store=MEMORY", "PRAGMA mmap_size=268435456",
+                           "PRAGMA busy_timeout=5000"):
+                self._conn.execute(pragma)
             self._conn.executescript(SCHEMA)
             for sql in MIGRATIONS:  # additive columns for databases made by an older version
                 try:
@@ -187,8 +212,41 @@ class Store:
         with self._lock:
             return self._conn.execute(sql, params if isinstance(params, dict) else tuple(params))
 
+    def executemany(self, sql: str, rows: Sequence[Sequence[Any]]) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.executemany(sql, rows)
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Batch writes into one commit (one fsync at FULL) instead of one per statement.
+
+        The store lock is held for the whole batch, so other threads wait: keep batches short
+        (chunk big syncs) so an order write never queues behind a long journal rebuild.
+        Re-entrant for the owning thread; an exception rolls the whole batch back, so a failed
+        sync leaves no half-written deals/trades. Reads inside see the batch's own writes."""
+        with self._lock:
+            if self._txn_depth:
+                self._txn_depth += 1
+                try:
+                    yield
+                finally:
+                    self._txn_depth -= 1
+                return
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._txn_depth = 1
+            try:
+                yield
+            except BaseException:
+                self._txn_depth = 0
+                self._conn.execute("ROLLBACK")
+                raise
+            self._txn_depth = 0
+            self._conn.execute("COMMIT")
+
     def executescript(self, sql: str) -> None:
         with self._lock:
+            if self._txn_depth:
+                raise RuntimeError("executescript inside a transaction would commit it early")
             self._conn.executescript(sql)
             # remember schema-only scripts so reopen() can re-create tables a restored file lacks
             if sql not in self._scripts and not _WRITES.search(sql):

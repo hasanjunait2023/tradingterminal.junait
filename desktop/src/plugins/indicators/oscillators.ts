@@ -1,8 +1,8 @@
 // Price-series and oscillator indicators missing from Vela's built-in set (TradingView names).
-import { C, num, str, type Marker, type Spec } from './spec.ts';
+import { bool, C, num, str, type Marker, type Spec } from './spec.ts';
 import {
   atr, cci, closes, ema, extremeOffset, highest, highs, hl2, hlc3, lowest, lows, ma, ohlc4, pivots, rci, roc, rsi,
-  sma, source, stdev, linreg, type Num,
+  sma, source, stdev, linreg, pearsonR, type Num,
 } from './math.ts';
 import { vols } from './math.ts';
 
@@ -290,10 +290,42 @@ export const woodiesCci: Spec = {
   },
 };
 
+/** TradingView's Linear Regression Curve: the regression line plus a deviation channel
+ *  (upper/lower = line + deviation * stdev(source - line) over the same length), each band
+ *  switchable, and Pearson's R for the current window. Defaults match TradingView (+2 / -2, on). */
 export const linRegCurve: Spec = {
   type: 'tt.linreg-curve', title: 'Linear Regression Curve', short: 'LinReg', overlay: true, multi: true,
-  inputs: [{ key: 'length', title: 'Length', type: 'int', defval: 25, min: 2 }, { key: 'offset', title: 'Offset', type: 'int', defval: 0, min: 0 }, SRC],
-  compute: (b, i) => ({ plots: [{ title: 'LinReg', values: linreg(source(b, str(i.source, 'close')), num(i.length, 25), num(i.offset, 0)), color: C.blue, width: 2 }] }),
+  inputs: [
+    { key: 'length', title: 'Length', type: 'int', defval: 25, min: 2 },
+    { key: 'offset', title: 'Offset', type: 'int', defval: 0, min: 0 },
+    SRC,
+    { key: 'upperDev', title: 'Upper deviation', type: 'float', defval: 2, step: 0.1 },
+    { key: 'lowerDev', title: 'Lower deviation', type: 'float', defval: -2, step: 0.1 },
+    { key: 'useUpper', title: 'Use upper deviation', type: 'bool', defval: true },
+    { key: 'useLower', title: 'Use lower deviation', type: 'bool', defval: true },
+    { key: 'showR', title: "Show Pearson's R", type: 'bool', defval: true },
+  ],
+  compute: (b, i) => {
+    const src = source(b, str(i.source, 'close'));
+    const n = Math.max(2, Math.round(num(i.length, 25)));
+    const line = linreg(src, n, num(i.offset, 0));
+    const dev = stdev(src.map((v, k) => (line[k] == null ? null : v - (line[k] as number))), n);
+    const band = (mult: number, on: boolean) =>
+      line.map((v, k) => (!on || v == null || dev[k] == null ? null : v + mult * (dev[k] as number)));
+    const out: ReturnType<Spec['compute']> = {
+      plots: [
+        { title: 'Upper', values: band(num(i.upperDev, 2), bool(i.useUpper, true)), color: C.blue },
+        { title: 'LinReg', values: line, color: C.blue, width: 2 },
+        { title: 'Lower', values: band(num(i.lowerDev, -2), bool(i.useLower, true)), color: C.blue },
+      ],
+      fills: [{ a: 0, b: 2, color: 'rgba(41,98,255,0.05)' }],
+    };
+    if (bool(i.showR, true)) {
+      const r = pearsonR(src, n);
+      if (r != null) out.table = { position: 'top_right', rows: [['Pearson R', r.toFixed(3)]] };
+    }
+    return out;
+  },
 };
 
 export const bollingerBars: Spec = {

@@ -117,6 +117,7 @@ class WatchBody(BaseModel):
     account_id: str
     symbol: str
     on: bool = True
+    chart: bool = False  # visible-chart symbol: tick priority over watchlist
 
 
 class GroupBody(BaseModel):
@@ -422,7 +423,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
 
     @app.post("/watch", dependencies=A, response_model=OkResponse)
     async def watch(body: WatchBody):
-        engine.watch_symbol(body.account_id, body.symbol, body.on)
+        engine.watch_symbol(body.account_id, body.symbol, body.on, chart=body.chart)
         return {"ok": True}
 
     # ----- journal ---------------------------------------------------------------------
@@ -916,15 +917,16 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
             return
         await socket.accept()
         q = engine.subscribe_events()
-        watched: list[tuple[str, str]] = []
+        watched: list[tuple[str, str, bool]] = []
         of_watched: list[str] = []
 
         async def reader():
             while True:
                 msg = json.loads(await socket.receive_text())
                 if msg.get("type") == "watch":
-                    engine.watch_symbol(msg["account_id"], msg["symbol"], msg.get("on", True))
-                    key = (msg["account_id"], msg["symbol"])
+                    engine.watch_symbol(msg["account_id"], msg["symbol"], msg.get("on", True),
+                                        chart=bool(msg.get("chart", False)))
+                    key = (msg["account_id"], msg["symbol"], bool(msg.get("chart", False)))
                     watched.append(key) if msg.get("on", True) else (watched.remove(key) if key in watched else None)
                 elif msg.get("type") == "of_watch" and isinstance(msg.get("key"), str):
                     on = bool(msg.get("on", True))
@@ -948,8 +950,8 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         finally:
             rtask.cancel()
             engine.unsubscribe_events(q)
-            for acc, sym in watched:
-                engine.watch_symbol(acc, sym, False)
+            for acc, sym, chart in watched:
+                engine.watch_symbol(acc, sym, False, chart=chart)
             for k in of_watched:
                 engine.orderflow.watch(k, False)
 
@@ -971,4 +973,6 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     trade_side_routes.register(app, engine, A, settings_file)
     from . import signals as signals_mod  # Seating Time results from n8n (top-bar strip)
     signals_mod.register(app, engine, A, settings_file)
+    from . import mcp_server  # terminal's own MCP for Boss's Claude/ChatGPT/Codex (propose-only)
+    mcp_server.register(app, engine, A, ui_call)
     return app

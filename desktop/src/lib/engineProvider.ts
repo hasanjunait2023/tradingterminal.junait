@@ -54,6 +54,12 @@ async function waitFor(accountId: () => string): Promise<string> {
   return accountId();
 }
 
+// Last good bars per account|ticker|tf: a transient engine failure returns these
+// instantly instead of a silent blank chart, while the retry loop keeps trying
+// on the next Vela request. In-flight dedupe stops 2 cells + seed racing 3 calls.
+const barsCache = new Map<string, OHLCV[]>();
+const barsInFlight = new Map<string, Promise<OHLCV[]>>();
+
 export function createEngineProvider(accountId: () => string): DataProvider {
   return {
     info: () => ({ name: 'MT5', description: 'MetaTrader 5 via the local engine' }) as any,
@@ -61,26 +67,36 @@ export function createEngineProvider(accountId: () => string): DataProvider {
     async getBars(ticker, timeframe, range) {
       const acc = await waitFor(accountId);
       if (!acc) return [];
+      const cacheKey = `${acc}|${ticker}|${engineTf(timeframe)}|${range.limit ?? 1500}|${range.from ?? ''}|${range.to ?? ''}`;
+      const flying = barsInFlight.get(cacheKey);
+      if (flying) return flying;
       const params = new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: String(range.limit ?? 1500) });
       if (range.from != null) params.set('from', String(range.from));
       if (range.to != null) params.set('to', String(range.to));
-      // A single failed history request must never leave a blank chart forever
-      // (2026-12-22: queue timeout behind watchlist polls, Vela dots, no candles).
-      // Retry transient engine/queue/worker failures with backoff; only give up
-      // after ~45s, and then throw so Vela shows its error instead of spinning.
-      let lastErr: unknown = null;
-      for (const waitMs of [0, 1000, 2000, 4000, 8000, 15000, 15000]) {
-        if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
-        try {
-          const rows = await api<OHLCV[]>(`/bars?${params}`);
-          rows.sort((a, b) => a.time - b.time);
-          return rows.filter((b, i) => i === 0 || b.time !== rows[i - 1].time);
-        } catch (e) {
-          lastErr = e;
-          if (!isTransientBarsError(e)) throw e;
+      // Retry transient failures with backoff, each attempt time-boxed (20s) so a
+      // saturated pipe can never hang the chart forever; then serve last good
+      // bars if we have them, else throw so Vela shows an honest error state.
+      const run = (async (): Promise<OHLCV[]> => {
+        let lastErr: unknown = null;
+        for (const waitMs of [0, 1000, 2000, 4000, 8000, 15000]) {
+          if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
+          try {
+            const rows = await api<OHLCV[]>(`/bars?${params}`, { timeoutMs: 20_000 });
+            rows.sort((a, b) => a.time - b.time);
+            const clean = rows.filter((b, i) => i === 0 || b.time !== rows[i - 1].time);
+            if (clean.length) barsCache.set(cacheKey, clean);
+            return clean;
+          } catch (e) {
+            lastErr = e;
+            if (!isTransientBarsError(e)) throw e;
+          }
         }
-      }
-      throw lastErr;
+        const cached = barsCache.get(cacheKey);
+        if (cached?.length) return cached;
+        throw lastErr;
+      })();
+      barsInFlight.set(cacheKey, run);
+      try { return await run; } finally { barsInFlight.delete(cacheKey); }
     },
 
     async listSymbols(): Promise<SymbolDescriptor[]> {
@@ -104,17 +120,28 @@ export function createEngineProvider(accountId: () => string): DataProvider {
       let bar: OHLCV | null = null;
       let lastTick = '';
       let alive = true;
-      // seed the forming candle from history so the first tick extends it instead of starting a new one
-      api<OHLCV[]>(`/bars?${new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: '2' })}`)
-        .then((rows) => { if (alive && rows.length) bar = { ...rows[rows.length - 1] }; })
+      let lastTickAt = Date.now();
+      // Seed the forming candle from history (time-boxed, retried by watchdog).
+      const seed = () => api<OHLCV[]>(`/bars?${new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: '2' })}`, { timeoutMs: 15_000 })
+        .then((rows) => { if (alive && rows.length) { bar = { ...rows[rows.length - 1] }; onBar(bar); } })
         .catch(() => {});
-      watch(acc, ticker, true);
+      void seed();
+      watch(acc, ticker, true, true); // visible chart: tick priority over watchlist
+      // Watchdog: no tick for 20s (pipe stall, worker restart) -> re-watch + reseed
+      // so the chart recovers itself instead of hanging blank (2026-12-22 night).
+      const watchdog = setInterval(() => {
+        if (!alive || Date.now() - lastTickAt < 20_000) return;
+        lastTickAt = Date.now();
+        watch(acc, ticker, true, true);
+        void seed();
+      }, 10_000);
       const off = onEvent((e) => {
         if (e.type !== 'tick' || e.account_id !== acc || e.symbol !== ticker) return;
         const price: number = e.bid;
         const sig = `${e.time_ms}|${e.bid}`;
         if (sig === lastTick) return; // the engine polls; count each tick once (tick charts depend on it)
         lastTick = sig;
+        lastTickAt = Date.now();
         if (sub?.kind === 'T') {
           if (!bar || (bar.volume ?? 0) >= sub.n) {
             const t = bar && e.time_ms <= bar.time ? bar.time + 1 : e.time_ms;
@@ -135,7 +162,7 @@ export function createEngineProvider(accountId: () => string): DataProvider {
         }
         onBar(bar);
       });
-      return () => { alive = false; off(); watch(acc, ticker, false); };
+      return () => { alive = false; clearInterval(watchdog); off(); watch(acc, ticker, false, true); };
     },
   };
 }

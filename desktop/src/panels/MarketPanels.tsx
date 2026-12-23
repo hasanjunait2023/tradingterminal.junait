@@ -125,9 +125,9 @@ export function Strength() {
         <div key={c} className="s-row"><span>{c}</span><div className="s-bar"><div className={v >= 0 ? 'pos' : 'neg'} style={{ width: `${(Math.abs(v) / max) * 50}%`, [v >= 0 ? 'left' : 'right']: '50%' } as any} /></div><span className={v >= 0 ? 'good' : 'bad'}>{v.toFixed(2)}%</span></div>
       ))}</div>
       <div className="heat">{pairs.map(([p, v]) => (
-        <div key={p} className="heat-cell clickable" onClick={() => setChartSymbol(p)} style={{ background: v >= 0 ? `rgba(8,153,129,${0.15 + (0.75 * v) / pmax})` : `rgba(242,54,69,${0.15 + (0.75 * -v) / pmax})` }}>
+        <button type="button" key={p} className="heat-cell clickable" title={`Open ${p} on the chart`} aria-label={`Open ${p} on the chart, ${v.toFixed(2)} percent`} onClick={() => setChartSymbol(p)} style={{ background: v >= 0 ? `rgba(8,153,129,${0.15 + (0.75 * v) / pmax})` : `rgba(242,54,69,${0.15 + (0.75 * -v) / pmax})` }}>
           <b>{p}</b><span>{v.toFixed(2)}%</span>
-        </div>
+        </button>
       ))}</div>
     </div>
   );

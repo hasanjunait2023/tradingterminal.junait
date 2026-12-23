@@ -13,7 +13,7 @@
 //   checks apply (an order without a stop loss is refused before it is sent).
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { contract, newOrderId, type OrderResult, type PlaceOrderResponse } from '../lib/api';
-import { getState, notify, toast, useApp } from '../lib/store';
+import { feedbackToast, getState, notify, toast, useApp } from '../lib/store';
 import { getOneClick, setOneClick, useOneClick } from './OneClick';
 import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, clampPartialPct, comboOf, hotkeyBlocked, isTypingTarget, mergeSuggestedBindings, nothingToDo, parseBindings, partialClosePlan, reversePlan, sizeStep, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
 import { isRealMoney, realMoneyConfirmed, realMoneyWord } from './tradeRules';
@@ -95,8 +95,8 @@ async function marketOrder(acc: string, symbol: string, side: 'buy' | 'sell', vo
   const [sl, tp] = await Promise.all([level('sl', p.slPips), level('tp', p.tpPips)]);
   if (sl == null) throw new Error('no stop loss: set the SL pips in Order → One-click');
   const r = await contract.placeOrder({ client_order_id: newOrderId('hk'), account_id: acc, symbol, side, type: 'market', volume, sl, tp, t_ui_ms: Date.now(), comment });
-  if (r.ok) { const m = `${side.toUpperCase()} ${r.decision?.volume ?? volume} ${symbol} filled at ${r.result?.fill_price ?? entry} (hotkey)`; toast(m, 'good'); notify('fill', m, 'good'); }
-  else if (r.status === 'unknown') toast(`Outcome unknown (${r.message}). Check Positions; new orders stay blocked until it is resolved.`, 'bad');
+  if (r.ok) { const m = `${side.toUpperCase()} ${r.decision?.volume ?? volume} ${symbol} filled at ${r.result?.fill_price ?? entry} (hotkey)`; feedbackToast(m, 'good'); notify('fill', m, 'good'); }
+  else if (r.status === 'unknown') feedbackToast(`Outcome unknown (${r.message}). Check Positions; new orders stay blocked until it is resolved.`, 'bad');
   else throw new Error(refused(r));
   return r;
 }

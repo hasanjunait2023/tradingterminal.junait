@@ -86,14 +86,14 @@ class ForwardRunner:
         bms = self.bar_ms(t["timeframe"])
         missed = max(0, (self.clock() - since) // bms)
         if missed + WARMUP + 5 <= 4_500:
-            return await self.engine.bars(t["account_id"], t["symbol"], t["timeframe"], None, None, int(missed + WARMUP + 5))
+            return await self.engine.bars(t["account_id"], t["symbol"], t["timeframe"], None, None, int(missed + WARMUP + 5), priority="bulk")
         return await self.engine.history(t["account_id"], t["symbol"], t["timeframe"], since - (WARMUP + 5) * bms * 3, self.clock())
 
     async def minute_path(self, t: dict[str, Any], bar: dict[str, Any], bms: int) -> list[dict[str, Any]]:
         if bms <= 60_000:
             return [bar]
         try:
-            m = await self.engine.bars(t["account_id"], t["symbol"], "1", int(bar["time"]), int(bar["time"]) + bms - 60_000, 5000)
+            m = await self.engine.bars(t["account_id"], t["symbol"], "1", int(bar["time"]), int(bar["time"]) + bms - 60_000, 5000, priority="bulk")
             m = [b for b in m if bar["time"] <= b["time"] < bar["time"] + bms]
             return m or [bar]
         except Exception:  # noqa: BLE001

@@ -1,19 +1,13 @@
-// SEC-01 compact banner: ONE line while MT5's internal MCP/AI server looks ON.
-// Boss 2026-12-22: the old 3-line red block ate the screen. Now: single line,
-// details on expand (title tooltip too), dismissible for the session — but a
-// small warning chip always remains so the state is never hidden.
-// Boss 2026-12-22 10:40 PM: warning only, orders allowed. Turning MCP off is Boss's clicks.
-import { useEffect, useState } from 'react';
+// SEC-01: MT5 internal MCP/AI looks ON -> warnings centre only.
+// Boss 2026-12-22 10:40 PM: warning only, orders allowed.
+// Boss 2026-12-22 11:48 PM: no frontline warnings at all.
+import { useEffect, useRef, useState } from 'react';
+import { warn } from '../lib/store';
 import { api, onEvent } from '../lib/api';
 import { mcpBanner, parseMcpGuard, type McpGuardStatus } from './mcpGuard';
-import './mcpGuard.css';
-
-const DISMISS_KEY = 'tt.mcpBannerDismissed';
 
 export function McpGuardBanner() {
   const [status, setStatus] = useState<McpGuardStatus | null>(null);
-  const [open, setOpen] = useState(false);
-  const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(DISMISS_KEY) === '1');
   useEffect(() => {
     let dead = false;
     const load = () => api('/mcp-guard')
@@ -25,27 +19,13 @@ export function McpGuardBanner() {
     return () => { dead = true; off(); clearInterval(t); };
   }, []);
   const banner = mcpBanner(status);
-  if (!banner) return null;
-  if (dismissed && !open) {
-    return (
-      <button type="button" className="mcp-guard-chip" role="alert"
-        title={`${banner.title}. ${banner.detail} ${banner.fix}`}
-        onClick={() => setOpen(true)}>
-        ⚠ MT5 MCP ON — warning only
-      </button>
-    );
-  }
-  return (
-    <div className="mcp-guard-banner" role="alert" title={`${banner.detail} ${banner.fix}`}>
-      <b>⚠ {banner.title}</b>
-      <button type="button" className="mcp-guard-btn" onClick={() => setOpen((v) => !v)}>
-        {open ? 'Hide' : 'Details'}
-      </button>
-      <button type="button" className="mcp-guard-btn" aria-label="Dismiss for this session"
-        onClick={() => { sessionStorage.setItem(DISMISS_KEY, '1'); setDismissed(true); setOpen(false); }}>
-        ✕
-      </button>
-      {open && <span className="mcp-guard-detail">{banner.detail} {banner.fix}</span>}
-    </div>
-  );
+  const sent = useRef('');
+  useEffect(() => {
+    if (!banner) { sent.current = ''; return; }
+    const sig = banner.title + banner.detail;
+    if (sent.current === sig) return;
+    sent.current = sig;
+    warn(banner.title, 'warn', { detail: `${banner.detail} ${banner.fix}`, source: 'MT5 MCP', key: 'mcp-guard' });
+  }, [banner?.title, banner?.detail]);
+  return null; // warnings centre only — no frontline banner (Boss 2026-12-22)
 }
