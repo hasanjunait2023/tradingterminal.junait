@@ -1,0 +1,2822 @@
+{
+ "generatedAt": "2026-12-23T15:43:32.464Z",
+ "commit": "df53b0c",
+ "chrome": "/home/hatch/.cache/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell",
+ "dataSource": "MOCK engine (in-process, deterministic) — layout evidence only, no order placed",
+ "viewport": "1600x950",
+ "shots": [
+  {
+   "file": "journal-trades-1600x950.png",
+   "bytes": 229653,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "journal-calendar-1600x950.png",
+   "bytes": 211026,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "journal-breakdown-1600x950.png",
+   "bytes": 213451,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "journal-review-1600x950.png",
+   "bytes": 224642,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "journal-missed-1600x950.png",
+   "bytes": 210925,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "journal-playbooks-1600x950.png",
+   "bytes": 214835,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "journal-trade-editor-1600x950.png",
+   "bytes": 248569,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "alerts-1600x950.png",
+   "bytes": 202170,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "alerts-editor-1600x950.png",
+   "bytes": 225980,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "tester-rules-1600x950.png",
+   "bytes": 173752,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "tester-result-1600x950.png",
+   "bytes": 186021,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "tester-research-repaint-1600x950.png",
+   "bytes": 182732,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "tester-pine-1600x950.png",
+   "bytes": 199207,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "market-screener-news-1600x950.png",
+   "bytes": 305037,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "market-calendar-1600x950.png",
+   "bytes": 304988,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "market-derivs-1600x950.png",
+   "bytes": 319413,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "market-alerts-news-1600x950.png",
+   "bytes": 285609,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "technicals-1600x950.png",
+   "bytes": 224247,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "quant-tester-screener-1600x950.png",
+   "bytes": 211940,
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "journal-trades-light-1600x950.png",
+   "bytes": 229320,
+   "hard": [],
+   "warn": []
+  }
+ ],
+ "pageErrors": [],
+ "consoleErrors": [],
+ "stepErrors": [],
+ "inventory": [
+  {
+   "label": "journal-trades",
+   "count": 19,
+   "items": [
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Trades",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Calendar",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Breakdown",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Weekly review",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Missed",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Playbooks",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Journal source",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sync",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Import statement",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Tilt today34elevatedPressure is building. Consider a break a",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Export CSV",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "XAUUSD buy net 53.10, open the review",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "EURUSD sell net 31.00, open the review",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "GBPUSD buy net -7.50, open the review",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "XAUUSD sell net -19.00, open the review",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "USDJPY buy net 39.40, open the review",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "BTCUSD buy net 12.00, open the review",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "EURUSD buy net -19.00, open the review",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "XAUUSD buy net 63.90, open the review",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "journal-import-modal",
+   "count": 6,
+   "items": [
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Close",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Exness 1234 December",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "number",
+     "label": "0",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "file",
+     "label": "",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Cancel",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "submit",
+     "label": "Import",
+     "disabled": true
+    }
+   ]
+  },
+  {
+   "label": "journal-calendar",
+   "count": 43,
+   "items": [
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Trades",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Calendar",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Breakdown",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Weekly review",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Missed",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Playbooks",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Journal source",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sync",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Import statement",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Previous month",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Next month",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "This month",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Tue, Dec 1: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Wed, Dec 2: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Thu, Dec 3: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Fri, Dec 4: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sat, Dec 5: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sun, Dec 6: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Mon, Dec 7: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Tue, Dec 8: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Wed, Dec 9: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Thu, Dec 10: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Fri, Dec 11: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sat, Dec 12: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sun, Dec 13: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Mon, Dec 14: +63.90, 1 trade, 2.13R",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Tue, Dec 15: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Wed, Dec 16: +44.90, 2 trades, 1.91R",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Thu, Dec 17: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Fri, Dec 18: -7.00, 1 trade, -0.63R",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sat, Dec 19: +39.40, 2 trades, 1.31R",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sun, Dec 20: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Mon, Dec 21: -19.00, 1 trade, -0.95R",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Tue, Dec 22: +23.50, 3 trades, 0.53R",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Wed, Dec 23: +53.10, 2 trades, 2.80R",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Thu, Dec 24: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Fri, Dec 25: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sat, Dec 26: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sun, Dec 27: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Mon, Dec 28: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Tue, Dec 29: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Wed, Dec 30: no trades",
+     "disabled": true
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Thu, Dec 31: no trades",
+     "disabled": true
+    }
+   ]
+  },
+  {
+   "label": "journal-review",
+   "count": 12,
+   "items": [
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Trades",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Calendar",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Breakdown",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Weekly review",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Missed",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Playbooks",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Journal source",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sync",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Import statement",
+     "disabled": false
+    },
+    {
+     "tag": "li",
+     "type": "option",
+     "label": "2026-W52 · runningDec 20 – Dec 27 · 5 trades+84.60",
+     "disabled": false
+    },
+    {
+     "tag": "li",
+     "type": "option",
+     "label": "2026-W51Dec 13 – Dec 20 · 8 trades+153.90",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Rebuild",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "journal-missed",
+   "count": 16,
+   "items": [
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Trades",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Calendar",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Breakdown",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Weekly review",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Missed",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Playbooks",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Journal source",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sync",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Import statement",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Log a missed trade",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Check",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Edit",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete missed trade XAUUSD",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Check",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Edit",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete missed trade EURUSD",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "journal-missed-editor",
+   "count": 13,
+   "items": [
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Close",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "XAUUSD",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Buy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Sell",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "datetime-local",
+     "label": "2026-12-23T15:42",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "NoneGold sweepLondon ORBTrend pullback",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "empty = at market",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "optional",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "—hesitatednews lockaway from deskrisk limit",
+     "disabled": false
+    },
+    {
+     "tag": "textarea",
+     "type": "",
+     "label": "What you saw, what held you back.",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Cancel",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "submit",
+     "label": "Save and check",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "journal-playbooks",
+   "count": 25,
+   "items": [
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Trades",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Calendar",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Breakdown",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Weekly review",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Missed",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "tab",
+     "label": "Playbooks",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Journal source",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Sync",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Import statement",
+     "disabled": false
+    },
+    {
+     "tag": "li",
+     "type": "option",
+     "label": "Gold sweep3 rules",
+     "disabled": false
+    },
+    {
+     "tag": "li",
+     "type": "option",
+     "label": "London ORB3 rules",
+     "disabled": false
+    },
+    {
+     "tag": "li",
+     "type": "option",
+     "label": "Trend pullback3 rules",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "New playbook",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Save playbooks",
+     "disabled": true
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Gold sweep",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Rule 1",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Remove rule 1",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Rule 2",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Remove rule 2",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Rule 3",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Remove rule 3",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "New rule",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Add rule",
+     "disabled": true
+    },
+    {
+     "tag": "textarea",
+     "type": "",
+     "label": "Mock playbook.",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete playbook",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "journal-trade-editor",
+   "count": 31,
+   "items": [
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Close",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Replay on chart",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Step through",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Add screenshot",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Upload picture",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "London ORB, liquidity sweep…",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "NoneGold sweepLondon ORBTrend pullbackPlaybook 4",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Yes",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "No",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Not marked",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "—calmconfidentfearfulgreedyrevengeboredtired",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "moved SL",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "early exit",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "oversized",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "no SL plan",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "chased entry",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "overtraded",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "ignored news",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "1 of 5",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "2 of 5",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "3 of 5",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "4 of 5",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "5 of 5",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "news, A+ setup (comma separated)",
+     "disabled": false
+    },
+    {
+     "tag": "textarea",
+     "type": "",
+     "label": "Mock trade — layout evidence only.",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Cancel",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Save",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "alerts",
+   "count": 10,
+   "items": [
+    {
+     "tag": "button",
+     "type": "",
+     "label": "+ New alert",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Edit",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Pause",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete alert on XAUUSD",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Edit",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Pause",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete alert on EURUSD",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Edit",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Resume",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete alert on GBPUSD",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "alerts-editor-edit",
+   "count": 21,
+   "items": [
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Conditions",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Price",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "RSI",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "EMA cross",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Drawing",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Advanced JSON",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Left",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Operator",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Right",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Value",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "+ Add condition",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "151530602401D",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "On bar closeAs it happens",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "OnceOnce per barEvery time",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "datetime-local",
+     "label": "",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Gold above 2675",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Cancel",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Save",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "tester-rules",
+   "count": 28,
+   "items": [
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Pine editor",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Rule backtest (engine)",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Backtest symbol",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Backtest timeframe",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "number",
+     "label": "30",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Spread mode",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Fill mode",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Rule strategy template",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Run backtest",
+     "disabled": false
+    },
+    {
+     "tag": "textarea",
+     "type": "",
+     "label": "Rule strategy JSON",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Data manager",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "First parameter, dotted path equals values",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Second parameter (optional)",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Optimize metric",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Optimize mode",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Run sweep",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Check repaint / look-ahead",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Shadow (no orders)Paper (simulator orders)",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Start forward test",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "EMA cross shadow (mock)",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Stop",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Compare",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "ORB paper (mock)",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Resume",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Compare",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "tester-result",
+   "count": 31,
+   "items": [
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Pine editor",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Rule backtest (engine)",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Backtest symbol",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Backtest timeframe",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "number",
+     "label": "30",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "checkbox",
+     "label": "on",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Spread mode",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Fill mode",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Rule strategy template",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Run backtest",
+     "disabled": false
+    },
+    {
+     "tag": "textarea",
+     "type": "",
+     "label": "Rule strategy JSON",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Data manager",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "First parameter, dotted path equals values",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Second parameter (optional)",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Optimize metric",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Optimize mode",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Run sweep",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Check repaint / look-ahead",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Shadow (no orders)Paper (simulator orders)",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Start forward test",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Bootstrap (resample trades)Shuffle (same trades, new order)",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "number",
+     "label": "—",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Run 2,000 paths",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "EMA cross shadow (mock)",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Stop",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Compare",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "ORB paper (mock)",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Resume",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Compare",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Delete",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "tester-pine",
+   "count": 7,
+   "items": [
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Pine editor",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Rule backtest (engine)",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Pine library",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Remove from chart",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Add to chart",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "481220",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Check repaint",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "market-news",
+   "count": 10,
+   "items": [
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Filter headlines",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "News currency",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "News importance",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Refresh",
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "type": "",
+     "label": "Dec 23, 03:14 PM (28m ago) · Reuters (mock) highFed official",
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "type": "",
+     "label": "Dec 23, 02:29 PM (1h ago) · MarketWatch (mock) highGold stea",
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "type": "",
+     "label": "Dec 23, 01:29 PM (2h ago) · FXStreet (mock) mediumECB speake",
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "type": "",
+     "label": "Dec 23, 12:09 PM (3h ago) · Bloomberg (mock) mediumOil slips",
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "type": "",
+     "label": "Dec 23, 10:19 AM (5h ago) · Reuters (mock)Yen firms after Bo",
+     "disabled": false
+    },
+    {
+     "tag": "a",
+     "type": "",
+     "label": "Dec 23, 07:59 AM (7h ago) · CoinDesk (mock)Bitcoin holds abo",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "screener",
+   "count": 24,
+   "items": [
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Symbols, comma separated",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Screener timeframe",
+     "disabled": false
+    },
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Optional condition JSON",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Scan",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Symbol",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Last",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Chg % ▼",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "ATR %",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "RSI",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Rating",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "ETHUSD3,420.002.310.3945.0Strong buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "BTCUSD97,400.001.840.3238.0Strong buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "XAUUSD2,650.2500.420.1838.0Strong buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "USDJPY154.6000.330.1873.0Buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "EURJPY167.8000.270.1866.0Buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "GBPJPY196.6000.190.2573.0Buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "XAGUSD31.4000.180.2545.0Buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "EURUSD1.085000.120.3959.0Buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "NZDUSD0.591000.090.4659.0Buy",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "USDCAD1.402000.050.3245.0Neutral",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "GBPUSD1.27200-0.080.4666.0Neutral",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "USDCHF0.88400-0.140.3952.0Sell",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "AUDUSD0.65200-0.210.2538.0Sell",
+     "disabled": false
+    },
+    {
+     "tag": "tr",
+     "type": "",
+     "label": "USOIL78.400-0.610.3252.0Strong sell",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "calendar",
+   "count": 3,
+   "items": [
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Calendar impact",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Calendar currency",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "Refresh",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "strength",
+   "count": 13,
+   "items": [
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Strength timeframe",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open CADJPY on the chart, 0.38 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open USDJPY on the chart, 0.33 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open EURJPY on the chart, 0.27 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open GBPJPY on the chart, 0.19 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open EURGBP on the chart, 0.16 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open EURUSD on the chart, 0.12 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open NZDUSD on the chart, 0.09 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open AUDJPY on the chart, 0.04 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open USDCAD on the chart, -0.05 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open GBPUSD on the chart, -0.08 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open USDCHF on the chart, -0.14 percent",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "Open AUDUSD on the chart, -0.21 percent",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "derivs",
+   "count": 2,
+   "items": [
+    {
+     "tag": "input",
+     "type": "",
+     "label": "Binance USD-M symbols, comma separated",
+     "disabled": false
+    },
+    {
+     "tag": "select",
+     "type": "",
+     "label": "Derivatives period",
+     "disabled": false
+    }
+   ]
+  },
+  {
+   "label": "technicals",
+   "count": 18,
+   "items": [
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "1m",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "5m",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "15m",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "30m",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "1h",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "4h",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "1D",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "1W",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "button",
+     "label": "1M",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "1mBuy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "5mBuy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "15mStrong buy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "30mStrong buy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "1hStrong buy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "4hStrong buy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "1DBuy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "1WBuy",
+     "disabled": false
+    },
+    {
+     "tag": "button",
+     "type": "",
+     "label": "1MNeutral",
+     "disabled": false
+    }
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "name": "journal: tilt expand",
+   "ok": true
+  },
+  {
+   "name": "journal: Sync",
+   "ok": true
+  },
+  {
+   "name": "journal: Export CSV",
+   "ok": true
+  },
+  {
+   "name": "journal: Import statement opens",
+   "ok": true
+  },
+  {
+   "name": "journal: import cancel",
+   "ok": true
+  },
+  {
+   "name": "journal: source select to imported",
+   "ok": true
+  },
+  {
+   "name": "journal: source select back to active",
+   "ok": true
+  },
+  {
+   "name": "journal tab: Calendar",
+   "ok": true
+  },
+  {
+   "name": "journal calendar: previous month",
+   "ok": true
+  },
+  {
+   "name": "journal calendar: next month",
+   "ok": true
+  },
+  {
+   "name": "journal calendar: This month",
+   "ok": true
+  },
+  {
+   "name": "journal calendar: day with trades filters trades",
+   "ok": true
+  },
+  {
+   "name": "journal: clear day filter",
+   "ok": true
+  },
+  {
+   "name": "journal tab: Breakdown",
+   "ok": true
+  },
+  {
+   "name": "journal breakdown group: Setup",
+   "ok": true
+  },
+  {
+   "name": "journal breakdown group: Symbol",
+   "ok": true
+  },
+  {
+   "name": "journal breakdown group: Weekday",
+   "ok": true
+  },
+  {
+   "name": "journal breakdown group: Hour",
+   "ok": true
+  },
+  {
+   "name": "journal breakdown group: Side",
+   "ok": true
+  },
+  {
+   "name": "journal breakdown group: Plan",
+   "ok": true
+  },
+  {
+   "name": "journal breakdown period: Last 30 days",
+   "ok": true
+  },
+  {
+   "name": "journal tab: Weekly review",
+   "ok": true
+  },
+  {
+   "name": "journal review: select running week",
+   "ok": true
+  },
+  {
+   "name": "journal review: Rebuild",
+   "ok": true
+  },
+  {
+   "name": "journal tab: Missed",
+   "ok": true
+  },
+  {
+   "name": "journal missed: Check (re-evaluate)",
+   "ok": true
+  },
+  {
+   "name": "journal missed: Log a missed trade opens",
+   "ok": true
+  },
+  {
+   "name": "journal missed editor: Sell side",
+   "ok": true
+  },
+  {
+   "name": "journal missed editor: stop loss",
+   "ok": true
+  },
+  {
+   "name": "journal missed editor: take profit",
+   "ok": true
+  },
+  {
+   "name": "journal missed editor: Save and check",
+   "ok": true
+  },
+  {
+   "name": "journal missed result: Done",
+   "ok": true
+  },
+  {
+   "name": "journal missed: Edit opens",
+   "ok": true
+  },
+  {
+   "name": "journal missed editor: Cancel",
+   "ok": true
+  },
+  {
+   "name": "journal missed: Delete (mock, confirm stubbed)",
+   "ok": true
+  },
+  {
+   "name": "journal tab: Playbooks",
+   "ok": true
+  },
+  {
+   "name": "journal playbooks: select second",
+   "ok": true
+  },
+  {
+   "name": "journal playbooks: New playbook",
+   "ok": true
+  },
+  {
+   "name": "journal playbooks: new rule text",
+   "ok": true
+  },
+  {
+   "name": "journal playbooks: Add rule",
+   "ok": true
+  },
+  {
+   "name": "journal playbooks: remove rule",
+   "ok": true
+  },
+  {
+   "name": "journal playbooks: Save playbooks",
+   "ok": true
+  },
+  {
+   "name": "journal playbooks: Delete playbook (mock)",
+   "ok": true
+  },
+  {
+   "name": "journal tab: Trades",
+   "ok": true
+  },
+  {
+   "name": "journal: trade row opens editor",
+   "ok": true
+  },
+  {
+   "name": "journal editor: checklist toggle",
+   "ok": true
+  },
+  {
+   "name": "journal editor: plan No",
+   "ok": true
+  },
+  {
+   "name": "journal editor: mistake chip",
+   "ok": true
+  },
+  {
+   "name": "journal editor: rating 4 stars",
+   "ok": true
+  },
+  {
+   "name": "journal editor: emotion",
+   "ok": true
+  },
+  {
+   "name": "journal editor: Add screenshot (mock chart)",
+   "ok": true
+  },
+  {
+   "name": "journal editor: auto-shots toggle",
+   "ok": true
+  },
+  {
+   "name": "journal editor: Save",
+   "ok": true
+  },
+  {
+   "name": "alerts: Pause first",
+   "ok": true
+  },
+  {
+   "name": "alerts: Resume paused",
+   "ok": true
+  },
+  {
+   "name": "alerts: Edit opens",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: Cancel",
+   "ok": true
+  },
+  {
+   "name": "alerts: New alert opens",
+   "ok": true
+  },
+  {
+   "name": "alerts editor kind: Price",
+   "ok": true
+  },
+  {
+   "name": "alerts editor kind: RSI",
+   "ok": true
+  },
+  {
+   "name": "alerts editor kind: EMA cross",
+   "ok": true
+  },
+  {
+   "name": "alerts editor kind: Drawing",
+   "ok": true
+  },
+  {
+   "name": "alerts editor kind: Advanced JSON",
+   "ok": true
+  },
+  {
+   "name": "alerts editor kind: Conditions",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: Add condition",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: remove condition",
+   "ok": true
+  },
+  {
+   "name": "alerts editor kind: Price again",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: Create with empty price is refused",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: price value",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: Telegram delivery reveals chat id",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: Webhook delivery reveals URL",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: Telegram off again",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: Webhook off again",
+   "ok": true
+  },
+  {
+   "name": "alerts editor: Create valid alert (mock)",
+   "ok": true
+  },
+  {
+   "name": "alerts: Delete (mock, confirm stubbed)",
+   "ok": true
+  },
+  {
+   "name": "tester: template select",
+   "ok": true
+  },
+  {
+   "name": "tester: spread mode variable",
+   "ok": true
+  },
+  {
+   "name": "tester: fills ticks",
+   "ok": true
+  },
+  {
+   "name": "tester: bar magnifier toggle",
+   "ok": true
+  },
+  {
+   "name": "tester: Run backtest",
+   "ok": true
+  },
+  {
+   "name": "tester MC: method shuffle",
+   "ok": true
+  },
+  {
+   "name": "tester MC: Run 2,000 paths",
+   "ok": true
+  },
+  {
+   "name": "tester optimize: Run sweep",
+   "ok": true
+  },
+  {
+   "name": "tester optimize: heat cell copies settings",
+   "ok": true
+  },
+  {
+   "name": "tester optimize: mode walk-forward",
+   "ok": true
+  },
+  {
+   "name": "tester optimize: Run walk-forward",
+   "ok": true
+  },
+  {
+   "name": "tester research: Check repaint / look-ahead",
+   "ok": true
+  },
+  {
+   "name": "tester forward: mode select (shadow)",
+   "ok": true
+  },
+  {
+   "name": "tester forward: Start forward test (mock shadow)",
+   "ok": true
+  },
+  {
+   "name": "tester forward: expand first test",
+   "ok": true
+  },
+  {
+   "name": "tester forward: Compare",
+   "ok": true
+  },
+  {
+   "name": "tester forward: Stop running",
+   "ok": true
+  },
+  {
+   "name": "tester forward: Resume stopped",
+   "ok": true
+  },
+  {
+   "name": "tester forward: Delete (mock, confirm stubbed)",
+   "ok": true
+  },
+  {
+   "name": "tester: Data manager link",
+   "ok": true
+  },
+  {
+   "name": "tester tab: Pine editor",
+   "ok": true
+  },
+  {
+   "name": "tester pine: library select",
+   "ok": true
+  },
+  {
+   "name": "tester pine: Add to chart (mock bars)",
+   "ok": true
+  },
+  {
+   "name": "tester pine: Remove from chart",
+   "ok": true
+  },
+  {
+   "name": "tester pine: Check repaint",
+   "ok": true
+  },
+  {
+   "name": "news: filter gold",
+   "ok": true
+  },
+  {
+   "name": "news: filter cleared",
+   "ok": true
+  },
+  {
+   "name": "news: currency USD",
+   "ok": true
+  },
+  {
+   "name": "news: currency all",
+   "ok": true
+  },
+  {
+   "name": "news: importance high",
+   "ok": true
+  },
+  {
+   "name": "news: importance all",
+   "ok": true
+  },
+  {
+   "name": "news: Refresh",
+   "ok": true
+  },
+  {
+   "name": "news: headline link present (external click not taken)",
+   "ok": true
+  },
+  {
+   "name": "screener sort: Symbol",
+   "ok": true
+  },
+  {
+   "name": "screener sort: Last",
+   "ok": true
+  },
+  {
+   "name": "screener sort: Chg %",
+   "ok": true
+  },
+  {
+   "name": "screener sort: ATR %",
+   "ok": true
+  },
+  {
+   "name": "screener sort: RSI",
+   "ok": true
+  },
+  {
+   "name": "screener sort: Rating",
+   "ok": true
+  },
+  {
+   "name": "screener: timeframe 15",
+   "ok": true
+  },
+  {
+   "name": "screener: condition JSON",
+   "ok": true
+  },
+  {
+   "name": "screener: Scan with condition",
+   "ok": true
+  },
+  {
+   "name": "screener: row click opens chart symbol",
+   "ok": true
+  },
+  {
+   "name": "calendar: impact High",
+   "ok": true
+  },
+  {
+   "name": "calendar: currency USD",
+   "ok": true
+  },
+  {
+   "name": "calendar: currency all",
+   "ok": true
+  },
+  {
+   "name": "calendar: Refresh",
+   "ok": true
+  },
+  {
+   "name": "strength: timeframe 60",
+   "ok": true
+  },
+  {
+   "name": "strength: heat cell opens chart symbol",
+   "ok": true
+  },
+  {
+   "name": "derivs: period 4h",
+   "ok": true
+  },
+  {
+   "name": "derivs: symbols edit (debounced)",
+   "ok": true
+  },
+  {
+   "name": "technicals timeframe: 1m",
+   "ok": true
+  },
+  {
+   "name": "technicals timeframe: 1D",
+   "ok": true
+  },
+  {
+   "name": "technicals timeframe: 1h",
+   "ok": true
+  },
+  {
+   "name": "technicals: MTF cell click",
+   "ok": true
+  }
+ ],
+ "mockRoutesHit": {
+  "/alerts": 54,
+  "/alerts/1": 2,
+  "/alerts/1/active": 2,
+  "/alerts/3/active": 2,
+  "/alerts/log": 53,
+  "/backtest": 4,
+  "/backtest/montecarlo": 2,
+  "/backtest/optimize": 3,
+  "/backtest/repaint": 4,
+  "/bars": 53,
+  "/calendar": 6,
+  "/copier": 77,
+  "/copier/links": 43,
+  "/copier/log": 43,
+  "/crypto/derivs": 8,
+  "/data/source": 8,
+  "/data/status": 6,
+  "/disk": 18,
+  "/forward": 27,
+  "/forward/fw1": 3,
+  "/forward/fw1/compare": 2,
+  "/forward/fw1/stop": 2,
+  "/forward/fw2/start": 2,
+  "/health": 26,
+  "/instrument/mock-paper/XAUUSD": 17,
+  "/journal/breakdown": 6,
+  "/journal/calendar": 7,
+  "/journal/media/mock-paper/1001": 6,
+  "/journal/missed": 9,
+  "/journal/missed/1": 2,
+  "/journal/missed/1/evaluate": 2,
+  "/journal/mock-paper/1001": 2,
+  "/journal/playbooks": 19,
+  "/journal/reviews": 4,
+  "/journal/reviews/2026-W51": 4,
+  "/journal/reviews/2026-W52": 2,
+  "/journal/reviews/2026-W52/regenerate": 2,
+  "/journal/sources": 11,
+  "/journal/sync": 2,
+  "/journal/tilt": 35,
+  "/journal/trades": 19,
+  "/manage": 10,
+  "/mcp-guard": 33,
+  "/news": 6,
+  "/orders/preview": 10,
+  "/orders/unknown": 24,
+  "/prop/mock-paper/tracker": 24,
+  "/reliability/startup_report": 16,
+  "/screener": 27,
+  "/signals/latest": 23,
+  "/signals/status": 23,
+  "/strength/mock-paper": 6,
+  "/symbols/mock-paper": 21,
+  "/technicals": 10,
+  "/technicals/mtf": 8
+ },
+ "hardTotal": 0,
+ "warnTotal": 0,
+ "verdict": "PASS (pending non-builder review)"
+}

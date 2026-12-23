@@ -81,3 +81,9 @@ never invent usage after the fact.
 - Specialist agents: builder (fixes) + coordinator finished exhaustive click/screenshot pass
 - Evidence: docs/evidence/audit-20261223/ai/ (REPORT.md, report.json, report-ai-settings.json, 45 PNG);
   full run 38 screens/254 elements/164 click-tested, targeted AI-settings PASS hard=0; desktop tests 365/365, typecheck clean
+
+### 2026-12-23 tt/audit-panels
+- Skills loaded: none
+- Tools/connectors: headless Chromium + mock engine (tests-ui/audit_panels.mjs, screenshot-gate pattern), git worktree
+- Specialist agents: builder (this stream); reviewer pending
+- Evidence: docs/evidence/audit-20261223/panels/ (REPORT.md + report.json + 20 PNG); baseline 17 screens reviewed; post-fix 20 screens hard=0 warn=0, inventory 19 surfaces/332 elements, interactions 130/130; desktop tests 364/364, typecheck + build clean; reviewer pending

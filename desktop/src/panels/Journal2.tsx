@@ -12,7 +12,7 @@ import {
 } from './journalMetrics';
 import './journal2.css';
 import { useDialogFocus } from './dialogFocus';
-import { StaleNote, loadError } from './PanelState';
+import { PanelState, StaleNote, loadError } from './PanelState';
 
 const tz = () => -new Date().getTimezoneOffset();
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -31,10 +31,11 @@ export interface JTrade {
 // ----- tilt -------------------------------------------------------------------------------------
 function useTilt(account: string, live = true) {
   const [t, setT] = useState<Tilt | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!account) { setT(null); return; }
     let on = true;
-    const load = () => api<Tilt>(`/journal/tilt?account_id=${encodeURIComponent(account)}&tz_min=${tz()}`).then((x) => { if (on) setT(x); }).catch(() => {});
+    const load = () => api<Tilt>(`/journal/tilt?account_id=${encodeURIComponent(account)}&tz_min=${tz()}`).then((x) => { if (on) { setT(x); setFailed(false); } }).catch(() => { if (on) setFailed(true); });
     load();
     const off = onEvent((e) => { if (e.type === 'trade_closed' || e.type === 'risk_event' || (e.type === 'order' && e.status === 'filled')) setTimeout(load, 400); });
     const onSaved = () => load();
@@ -42,7 +43,7 @@ function useTilt(account: string, live = true) {
     const iv = live ? setInterval(load, 60_000) : undefined;
     return () => { on = false; off(); window.removeEventListener('tt-journal-saved', onSaved); if (iv) clearInterval(iv); };
   }, [account, live]);
-  return t;
+  return { t, failed };
 }
 
 function Meter({ score, level }: { score: number; level: Tilt['level'] }) {
@@ -56,7 +57,7 @@ function Meter({ score, level }: { score: number; level: Tilt['level'] }) {
 /** Status bar: a small, quiet meter for the active account. */
 export function TiltMeter() {
   const account = useApp((s) => s.activeAccount);
-  const t = useTilt(account);
+  const { t } = useTilt(account);
   if (!t) return null;
   return (
     <span className="jx-tilt-sb" title={tiltText(t)} data-level={t.level}>
@@ -67,9 +68,11 @@ export function TiltMeter() {
 
 /** Journal trades tab: the meter with what drives it. Never blocks anything. */
 export function TiltCard({ source }: { source: string }) {
-  const t = useTilt(source, !source.startsWith('import:'));
+  const { t, failed } = useTilt(source, !source.startsWith('import:'));
   const [open, setOpen] = useState(false);
-  if (!t) return null;
+  if (!t) return failed && !source.startsWith('import:')
+    ? <div className="muted jx-small" role="status">Tilt meter unavailable — the journal could not be read. It only informs; risk rules still apply.</div>
+    : null;
   return (
     <div className={`jx-tilt ${tiltTone(t.level)}`} aria-live="polite">
       <button className="jx-tilt-head" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="What drives the tilt meter">
@@ -229,9 +232,10 @@ const emptyForm = (symbol: string): MissedForm => ({ symbol, side: 'buy', time: 
 
 export function MissedTab({ source, books, Modal }: { source: string; books: { name: string }[]; Modal: (p: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) => ReactNode }) {
   const [data, setData] = useState<MissedList | null>(null);
+  const [err, setErr] = useState('');
   const [edit, setEdit] = useState<Missed | 'new' | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const load = () => api<MissedList>(`/journal/missed?account_id=${encodeURIComponent(source)}`).then(setData).catch((e) => toast(`Missed trades: ${e.message}`, 'bad'));
+  const load = () => api<MissedList>(`/journal/missed?account_id=${encodeURIComponent(source)}`).then((d) => { setData(d); setErr(''); }).catch((e) => setErr(loadError('Missed trades', e)));
   useEffect(() => { if (source) load(); }, [source]);
   const s = data?.summary;
   async function recheck(m: Missed) {
@@ -249,9 +253,11 @@ export function MissedTab({ source, books, Modal }: { source: string; books: { n
         {s && <span className="jx-sum" aria-live="polite">
           <span>Logged <b>{s.count}</b></span><span>Would win <b className="good">{s.would_win}</b></span><span>Would lose <b className="bad">{s.would_lose}</b></span>
           <span>Total <b className={tone(s.total_r)}>{s.total_r >= 0 ? '+' : ''}{s.total_r.toFixed(2)}R</b></span>
-          {Object.keys(s.by_reason).length > 0 && <span className="muted">Top reason: {Object.entries(s.by_reason)[0]![0]}</span>}
+          {Object.keys(s.by_reason).length > 0 && <span className="muted">Top reason: {Object.entries(s.by_reason).sort((a, b) => b[1] - a[1])[0]![0]}</span>}
         </span>}
       </div>
+      {err && !data && <PanelState message={`${err} Missed trades appear here once the journal loads.`} onRetry={load} />}
+      {err && data && <StaleNote message={`${err} Showing the last loaded list.`} onRetry={load} />}
       <div className="jr-scroll">
         <table className="jr-trades jx-missed-table">
           <thead><tr><th>Seen</th><th>Symbol</th><th>Side</th><th>Playbook</th><th>Entry</th><th>SL</th><th>TP</th><th>Reason</th><th>Would have</th><th /></tr></thead>
@@ -273,7 +279,7 @@ export function MissedTab({ source, books, Modal }: { source: string; books: { n
               );
             })}
             {data && !data.missed.length && <tr><td colSpan={10} className="muted jr-empty">Setups you saw but did not take go here. The outcome is read from the price bars after the time you saw it: which of SL and TP was reached first.</td></tr>}
-            {!data && <tr><td colSpan={10} className="muted jr-empty">Loading…</td></tr>}
+            {!data && <tr><td colSpan={10} className="muted jr-empty">{err ? 'Missed trades could not be loaded.' : 'Loading…'}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -370,21 +376,23 @@ export function ReviewTab({ source }: { source: string }) {
   const [sel, setSel] = useState('');
   const [rv, setRv] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!source) return;
     let on = true;
     setWeeks(null);
     api<{ weeks: WeekRow[]; current: string }>(`/journal/reviews?account_id=${encodeURIComponent(source)}&tz_min=${tz()}`)
-      .then((r) => { if (!on) return; setWeeks(r.weeks); const lastFinal = r.weeks.find((w) => w.final && w.trades); setSel((s) => (s && r.weeks.some((w) => w.week === s) ? s : (lastFinal?.week ?? r.current))); })
-      .catch((e) => toast(`Reviews: ${e.message}`, 'bad'));
+      .then((r) => { if (!on) return; setWeeks(r.weeks); setErr(''); const lastFinal = r.weeks.find((w) => w.final && w.trades); setSel((s) => (s && r.weeks.some((w) => w.week === s) ? s : (lastFinal?.week ?? r.current))); })
+      .catch((e) => { if (on) setErr(loadError('Weekly reviews', e)); });
     return () => { on = false; };
-  }, [source]);
+  }, [source, retry]);
   useEffect(() => {
     if (!sel || !source) return;
     let on = true;
-    api<Review>(`/journal/reviews/${sel}?account_id=${encodeURIComponent(source)}&tz_min=${tz()}`).then((r) => { if (on) setRv(r); }).catch((e) => toast(`Review: ${e.message}`, 'bad'));
+    api<Review>(`/journal/reviews/${sel}?account_id=${encodeURIComponent(source)}&tz_min=${tz()}`).then((r) => { if (on) { setRv(r); setErr(''); } }).catch((e) => { if (on) setErr(loadError('Weekly review', e)); });
     return () => { on = false; };
-  }, [sel, source]);
+  }, [sel, source, retry]);
   async function regen() {
     setBusy(true);
     try { setRv(await api<Review>(`/journal/reviews/${sel}/regenerate?account_id=${encodeURIComponent(source)}&tz_min=${tz()}`, { json: {} })); toast('Review rebuilt from the journal', 'good'); }
@@ -404,7 +412,7 @@ export function ReviewTab({ source }: { source: string }) {
             </li>
           ))}
           {weeks && !weeks.length && <li className="muted jr-note">No weeks yet.</li>}
-          {!weeks && <li className="muted jr-note">Loading…</li>}
+          {!weeks && <li className="muted jr-note">{err ? 'Weeks could not be loaded.' : 'Loading…'}</li>}
         </ul>
       </aside>
       {rv ? (
@@ -451,7 +459,9 @@ export function ReviewTab({ source }: { source: string }) {
           </div>
           <p className="muted jx-small">Built from the journal on {rv.generated_ms ? new Date(rv.generated_ms).toLocaleString() : 'request'}; plain arithmetic, the same every time.</p>
         </section>
-      ) : <section className="jx-week muted">{weeks?.length ? 'Loading…' : 'Close some trades to get a weekly review.'}</section>}
+      ) : <section className="jx-week muted">{err
+        ? <PanelState message={`${err} The weekly review appears here once the journal loads.`} onRetry={() => setRetry((r) => r + 1)} />
+        : weeks?.length ? 'Loading…' : 'Close some trades to get a weekly review.'}</section>}
     </div>
   );
 }

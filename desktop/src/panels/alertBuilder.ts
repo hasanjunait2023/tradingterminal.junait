@@ -141,3 +141,43 @@ export function expiryInput(ms: number | null | undefined): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+/** Shortcut editors (price / RSI / EMA cross / drawing / advanced JSON) share the
+ *  builder's refusal to guess numbers: an empty price used to become an alert at 0. */
+export type AlertKind = 'builder' | 'price' | 'rsi' | 'ema-cross' | 'drawing' | 'custom';
+export function shortcutCondition(kind: Exclude<AlertKind, 'builder'>, f: Record<string, any>): any {
+  switch (kind) {
+    case 'price': return { left: { src: 'close' }, op: f.op, right: { value: num(String(f.price ?? ''), 'Price') } };
+    case 'rsi': return { left: { ind: 'rsi', len: len(String(f.len ?? ''), 'RSI') }, op: f.op, right: { value: num(String(f.level ?? ''), 'RSI level') } };
+    case 'ema-cross': {
+      const fast = len(String(f.fast ?? ''), 'Fast EMA'), slow = len(String(f.slow ?? ''), 'Slow EMA');
+      if (fast >= slow) throw new Error('fast EMA length must be below the slow EMA length');
+      return { left: { ind: 'ema', len: fast }, op: f.op, right: { ind: 'ema', len: slow } };
+    }
+    case 'drawing':
+      if (!Array.isArray(f.line) || f.line.length !== 4 || !f.line.every((v: unknown) => typeof v === 'number' && Number.isFinite(v)))
+        throw new Error('draw or select a trend line / horizontal line on the chart first');
+      return { left: { src: 'close' }, op: f.op, right: { line: f.line } };
+    default: {
+      const parsed = JSON.parse(f.json || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.keys(parsed).length)
+        throw new Error('advanced JSON needs a condition object');
+      return parsed;
+    }
+  }
+}
+
+/** Delivery must reach somewhere, and a ticked channel needs its address. */
+export function validateDelivery(f: { app?: boolean; telegram?: boolean; webhook?: boolean; chat?: string; url?: string }): string[] {
+  const delivery = [f.app && 'app', f.telegram && 'telegram', f.webhook && 'webhook'].filter(Boolean) as string[];
+  if (!delivery.length) throw new Error('pick at least one delivery: app toast, Telegram or webhook');
+  if (f.telegram && !String(f.chat ?? '').trim()) throw new Error('Telegram delivery needs a chat id');
+  if (f.webhook) {
+    const url = String(f.url ?? '').trim();
+    if (!url) throw new Error('webhook delivery needs a URL');
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { throw new Error('webhook URL is not a valid URL'); }
+    if (parsed.protocol !== 'https:') throw new Error('webhook URL must start with https://');
+  }
+  return delivery;
+}

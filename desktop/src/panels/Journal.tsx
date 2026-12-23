@@ -8,7 +8,7 @@ import './journal.css';
 import { EffCell, EffFacts, MissedTab, ReplayButtons, ReviewTab, ShotStrip, TiltCard } from './Journal2';
 import { tradesToCsv } from './journalMetrics';
 import { useDialogFocus } from './dialogFocus';
-import { StaleNote, loadError } from './PanelState';
+import { PanelState, StaleNote, loadError } from './PanelState';
 
 // ----- types ------------------------------------------------------------------------------------
 interface Trade {
@@ -206,17 +206,19 @@ export function Journal() {
 function TradesTab({ source, rev, day, clearDay, books, onSaved }: { source: string; rev: number; day: string | null; clearDay: () => void; books: Playbook[]; onSaved: () => void }) {
   const [data, setData] = useState<{ trades: Trade[]; stats: Stats }>({ trades: [], stats: {} });
   const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [retry, setRetry] = useState(0);
   const [edit, setEdit] = useState<Trade | null>(null);
   useEffect(() => {
     if (!source) { setLoading(false); return; }
     let live = true;
     setLoading(true);
     api<{ trades: Trade[]; stats: Stats }>(`/journal/trades?account_id=${encodeURIComponent(source)}&limit=2000`)
-      .then((d) => { if (live) setData({ trades: d.trades || [], stats: d.stats || {} }); })
-      .catch((e) => { if (live) toast(`Journal: ${e.message}`, 'bad'); })
+      .then((d) => { if (live) { setData({ trades: d.trades || [], stats: d.stats || {} }); setErr(''); } })
+      .catch((e) => { if (live) setErr(loadError('Journal trades', e)); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [source, rev]);
+  }, [source, rev, retry]);
 
   const rows = useMemo(() => (day ? data.trades.filter((t) => t.close_ms && dayKey(t.close_ms) === day) : data.trades), [data, day]);
   const s = day ? localStats(rows) : data.stats;
@@ -240,9 +242,11 @@ function TradesTab({ source, rev, day, clearDay, books, onSaved }: { source: str
           a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         }}>Export CSV</button>
       </div>
+      {err && !rows.length && <PanelState message={`${err} An empty list here does not mean you have no closed trades.`} onRetry={() => setRetry((r) => r + 1)} />}
+      {err && rows.length > 0 && <StaleNote message={`${err} Showing the last loaded trades.`} onRetry={() => setRetry((r) => r + 1)} />}
       <div className="jr-scroll">
       <table className="jr-trades">
-        <thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th>Lot</th><th>Entry</th><th>Exit</th><th>Net</th><th>R</th><th>MAE</th><th>MFE</th><th title="Share of the best open profit the exit kept">Kept</th><th>Held</th><th>Setup</th><th>Playbook</th><th>Rating</th></tr></thead>
+        <thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th>Lot</th><th>Entry</th><th>Exit</th><th>Net</th><th>R</th><th title="Worst open loss during the trade (money)">MAE</th><th title="Best open profit during the trade (money)">MFE</th><th title="Share of the best open profit the exit kept">Kept</th><th>Held</th><th>Setup</th><th>Playbook</th><th>Rating</th></tr></thead>
         <tbody>
           {rows.map((t) => (
             <tr key={`${t.account_id}|${t.position_id}`} className="clickable" tabIndex={0} onClick={() => setEdit(t)} onKeyDown={onEnter(() => setEdit(t))}
@@ -257,7 +261,7 @@ function TradesTab({ source, rev, day, clearDay, books, onSaved }: { source: str
           ))}
           {!rows.length && (
             <tr><td colSpan={15} className="muted jr-empty">
-              {loading ? 'Loading…' : day ? 'No trades closed on this day.' : source.startsWith('import:') ? 'This statement holds no closed positions.' : "Closed trades appear here within seconds, from the broker's own history. Import an MT5 statement to review older trades."}
+              {loading ? 'Loading…' : err ? 'Trades could not be loaded.' : day ? 'No trades closed on this day.' : source.startsWith('import:') ? 'This statement holds no closed positions.' : "Closed trades appear here within seconds, from the broker's own history. Import an MT5 statement to review older trades."}
             </td></tr>
           )}
         </tbody>
@@ -271,15 +275,17 @@ function TradesTab({ source, rev, day, clearDay, books, onSaved }: { source: str
 // ----- calendar ---------------------------------------------------------------------------------
 function CalendarTab({ source, rev, month, setMonth, pickDay }: { source: string; rev: number; month: { y: number; m: number }; setMonth: (m: { y: number; m: number }) => void; pickDay: (d: string) => void }) {
   const [cal, setCal] = useState<Calendar | null>(null);
+  const [err, setErr] = useState('');
+  const [retry, setRetry] = useState(0);
   const first = new Date(month.y, month.m, 1);
   useEffect(() => {
     if (!source) return;
     let live = true;
     const from = new Date(month.y, month.m, 1).getTime(), to = new Date(month.y, month.m + 1, 1).getTime() - 1;
     api<Calendar>(`/journal/calendar?from_ms=${from}&to_ms=${to}&account_id=${encodeURIComponent(source)}&tz_min=${tz()}`)
-      .then((c) => { if (live) setCal(c); }).catch((e) => { if (live) { setCal(null); toast(`Calendar: ${e.message}`, 'bad'); } });
+      .then((c) => { if (live) { setCal(c); setErr(''); } }).catch((e) => { if (live) setErr(loadError('Journal calendar', e)); });
     return () => { live = false; };
-  }, [source, rev, month.y, month.m]);
+  }, [source, rev, month.y, month.m, retry]);
 
   const byDate = useMemo(() => new Map((cal?.days || []).map((d) => [d.date, d])), [cal]);
   const maxAbs = Math.max(1e-9, ...(cal?.days || []).map((d) => Math.abs(d.net)));
@@ -313,6 +319,8 @@ function CalendarTab({ source, rev, month, setMonth, pickDay }: { source: string
         <button aria-label="Next month" title="Next month" onClick={() => shift(1)}>›</button>
         <button onClick={() => { const d = new Date(); setMonth({ y: d.getFullYear(), m: d.getMonth() }); }}>This month</button>
       </div>
+      {err && !cal && <PanelState message={`${err} The month's P/L calendar appears here once the journal loads.`} onRetry={() => setRetry((r) => r + 1)} />}
+      {err && cal && <StaleNote message={`${err} Showing the last loaded month.`} onRetry={() => setRetry((r) => r + 1)} />}
       <div className="metric-grid jr-cards">
         <div><span>Month net</span><b className={tone(net)}>{s2(net)}</b></div>
         <div><span>Trades</span><b>{trades}</b></div>
@@ -367,14 +375,16 @@ function BreakdownTab({ source, rev }: { source: string; rev: number }) {
   const [group, setGroup] = useState('setup');
   const [period, setPeriod] = useState('all');
   const [data, setData] = useState<Breakdown | null>(null);
+  const [err, setErr] = useState('');
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!source) return;
     let live = true;
     const [from, to] = periodRange(period);
     api<Breakdown>(`/journal/breakdown?from_ms=${from}&to_ms=${to}&account_id=${encodeURIComponent(source)}&tz_min=${tz()}`)
-      .then((d) => { if (live) setData(d); }).catch((e) => { if (live) { setData({}); toast(`Breakdown: ${e.message}`, 'bad'); } });
+      .then((d) => { if (live) { setData(d); setErr(''); } }).catch((e) => { if (live) setErr(loadError('Breakdown', e)); });
     return () => { live = false; };
-  }, [source, rev, period]);
+  }, [source, rev, period, retry]);
   const rows = data?.[group] || [];
   const maxAbs = Math.max(1e-9, ...rows.map((r) => Math.abs(r.net ?? 0)));
   const gLabel = GROUPS.find((g) => g[0] === group)?.[1] ?? group;
@@ -390,6 +400,8 @@ function BreakdownTab({ source, rev }: { source: string; rev: number }) {
           </select>
         </label>
       </div>
+      {err && !data && <PanelState message={`${err} Breakdowns appear here once the journal loads.`} onRetry={() => setRetry((r) => r + 1)} />}
+      {err && data && <StaleNote message={`${err} Showing the last loaded breakdown.`} onRetry={() => setRetry((r) => r + 1)} />}
       <table className="jr-break">
         <thead><tr><th>{gLabel}</th><th>Trades</th><th>Win %</th><th>Net</th><th>PF</th><th>Avg R</th><th>Expectancy</th><th className="jr-barcol">Net P/L</th></tr></thead>
         <tbody>
@@ -405,7 +417,7 @@ function BreakdownTab({ source, rev }: { source: string; rev: number }) {
               </tr>
             );
           })}
-          {!rows.length && <tr><td colSpan={8} className="muted jr-empty">{data ? 'No closed trades in this period.' : 'Loading…'}</td></tr>}
+          {!rows.length && <tr><td colSpan={8} className="muted jr-empty">{err && !data ? 'Breakdown could not be loaded.' : data ? 'No closed trades in this period.' : 'Loading…'}</td></tr>}
         </tbody>
       </table>
     </div>
