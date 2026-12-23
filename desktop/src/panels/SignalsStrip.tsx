@@ -63,12 +63,12 @@ export function SignalsStrip() {
         title={signal ? `${sum.label} — click for GO / WAIT / SKIP` : 'Seating Time signals — click to run "hi"'}
         aria-expanded={open}
       >
-        <span className="sig-session">🎯 <span className="sig-session-name">{sum.label}</span></span>
+        <span className="sig-session"><span className="sig-session-name">{sum.label}</span></span>
         {signal ? (
           <>
-            <span className="sig-chip go">🟢 {sum.go}</span>
-            <span className="sig-chip wait">🟡 {sum.wait}</span>
-            <span className="sig-chip skip">🔴 {sum.skip}</span>
+            <span className="sig-chip go">GO {sum.go}</span>
+            <span className="sig-chip wait">WAIT {sum.wait}</span>
+            <span className="sig-chip skip">SKIP {sum.skip}</span>
             <span className={`sig-age${stale ? ' warn' : ''}`}>{ageLabel(signal.ts_ms, now)}</span>
           </>
         ) : (
@@ -140,9 +140,9 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
     toast(`${i.chart_symbol} ${i.side.toUpperCase()} prepared — set SL/TP and confirm`, 'info');
   }
 
-  const section = (title: string, dot: string, items: SignalItem[], cls: string) => (
+  const section = (title: string, _dot: string, items: SignalItem[], cls: string) => (
     <div className={`sig-section ${cls}`}>
-      <h4>{dot} {title}</h4>
+      <h4>{title}</h4>
       {items.length === 0 && <div className="sig-empty">—</div>}
       {items.map((i, n) => (
         <div key={n} className="sig-row">
@@ -165,7 +165,7 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
       <div ref={panelRef} tabIndex={-1} className="signals-panel" role="dialog" aria-label="Seating Time signals">
         <div className="sig-head">
           <div>
-            <b>🎯 {shown ? `${shown.session}${shown.clock ? ` · ${shown.clock}` : ''}` : 'Seating Time'}</b>
+            <b>{shown ? `${shown.session}${shown.clock ? ` · ${shown.clock}` : ''}` : 'Seating Time'}</b>
             <span className="sig-sub">
               {shown ? ` ${ageLabel(shown.ts_ms, now)} · via ${shown.source}` : ' no result yet'}
             </span>
@@ -189,9 +189,9 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
           ? <pre className="sig-json">{JSON.stringify(shown, null, 2)}</pre>
           : (
             <>
-              {section('GO', '🟢', shown.go, 'go')}
-              {section('WAIT', '🟡', shown.wait, 'wait')}
-              {section('SKIP', '🔴', shown.skip, 'skip')}
+              {section('GO', '', shown.go, 'go')}
+              {section('WAIT', '', shown.wait, 'wait')}
+              {section('SKIP', '', shown.skip, 'skip')}
             </>
           ))}
 
@@ -202,7 +202,7 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
             <h4>History</h4>
             {history.map((h) => (
               <button key={h.id} className={shown?.id === h.id ? 'on' : ''} onClick={() => setView(h)}>
-                {h.session}{h.clock ? ` · ${h.clock}` : ''} — 🟢{h.go.length} 🟡{h.wait.length} 🔴{h.skip.length}
+                {h.session}{h.clock ? ` · ${h.clock}` : ''} — GO {h.go.length} · WAIT {h.wait.length} · SKIP {h.skip.length}
                 <span className="sig-age"> {ageLabel(h.ts_ms, now)}</span>
               </button>
             ))}

@@ -62,3 +62,10 @@ never invent usage after the fact.
 - Tools/connectors: headless Chromium screenshot script
 - Specialist agents: builder+reviewer
 - Evidence: docs/evidence/screenshots-20261223/ (8 PNG + REPORT.md, hard=0 warn=6); review PASS WITH FINDINGS, phone shot unproven
+
+### 2026-12-23 tt/audit-ai
+- Skills loaded: none recorded
+- Tools/connectors: headless Chromium (Playwright cache) + one Vite server, sequential/load-controlled; in-process mock engine
+- Specialist agents: builder (fixes) + coordinator finished exhaustive click/screenshot pass
+- Evidence: docs/evidence/audit-20261223/ai/ (REPORT.md, report.json, report-ai-settings.json, 45 PNG);
+  full run 38 screens/254 elements/164 click-tested, targeted AI-settings PASS hard=0; desktop tests 365/365, typecheck clean

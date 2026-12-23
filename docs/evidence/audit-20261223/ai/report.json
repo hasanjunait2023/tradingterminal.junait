@@ -1,0 +1,1586 @@
+{
+ "generatedAt": "2026-12-23T15:00:17.973Z",
+ "commit": "df53b0c",
+ "chrome": "/home/hatch/.cache/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell",
+ "dataSource": "MOCK engine (in-process, deterministic, paper) — layout evidence only; MCP token is a labelled fake",
+ "shots": [
+  {
+   "file": "onboarding-1600x950.png",
+   "bytes": 208737,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1600,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     },
+     {
+      "text": "Today42.50",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "onboarding-last-1600x950.png",
+   "bytes": 204372,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1600,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     },
+     {
+      "text": "Today42.50",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "topbar-1600-1600x950.png",
+   "bytes": 198970,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1600,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     },
+     {
+      "text": "Today42.50",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "topbar-1366-1366x768.png",
+   "bytes": 170807,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "topbar-1100-1100x768.png",
+   "bytes": 153962,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1100,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "workspace-market-1366x768.png",
+   "bytes": 153374,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "workspace-quant-1366x768.png",
+   "bytes": 203589,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "workspace-technicals-1366x768.png",
+   "bytes": 4819,
+   "probe": {
+    "topbar": null,
+    "kvWrap": [],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "workspace-chart-1366x768.png",
+   "bytes": 171139,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "workspace-order-flow-1366x768.png",
+   "bytes": 113696,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "topbar-after-workspaces-1366x768.png",
+   "bytes": 126591,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "bell-1366x768.png",
+   "bytes": 176622,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "app-menu-1366x768.png",
+   "bytes": 174206,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "topbar-light-1366x768.png",
+   "bytes": 172278,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "shortcuts-1366x768.png",
+   "bytes": 176528,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "signals-popover-1366x768.png",
+   "bytes": 196890,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": [
+     411,
+     44,
+     871,
+     413
+    ],
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "signals-json-1366x768.png",
+   "bytes": 196790,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": [
+     411,
+     44,
+     871,
+     643
+    ],
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "warnings-centre-1366x768.png",
+   "bytes": 170221,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": [
+     824,
+     38,
+     1184,
+     467
+    ],
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "warnings-empty-1366x768.png",
+   "bytes": 167794,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": [
+     824,
+     38,
+     1184,
+     170
+    ],
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-chat-1366x768.png",
+   "bytes": 199424,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-chat-answer-1366x768.png",
+   "bytes": 192344,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-briefs-1366x768.png",
+   "bytes": 200001,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-more-menu-1366x768.png",
+   "bytes": 201829,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-setup-1366x768.png",
+   "bytes": 210305,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-all-chats-1366x768.png",
+   "bytes": 179558,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-all-empty-filter-1366x768.png",
+   "bytes": 169052,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-quant-1366x768.png",
+   "bytes": 211140,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": {
+     "scrollH": 1380,
+     "clientH": 663,
+     "overflowY": "auto",
+     "canScroll": true
+    }
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-quant-scrolled-1366x768.png",
+   "bytes": 210903,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": {
+     "scrollH": 1380,
+     "clientH": 663,
+     "overflowY": "auto",
+     "canScroll": true
+    }
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-connect-mcp-1366x768.png",
+   "bytes": 249862,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-connect-mcp-token-1366x768.png",
+   "bytes": 247971,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-settings-1366x768.png",
+   "bytes": 4819,
+   "probe": {
+    "topbar": null,
+    "kvWrap": [],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "settings-1366x768.png",
+   "bytes": 151812,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": [
+     223,
+     16,
+     1143,
+     752
+    ],
+    "saveAccount": [
+     1007,
+     665,
+     1118,
+     697
+    ],
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "settings-1600-1600x950.png",
+   "bytes": 207551,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1600,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     },
+     {
+      "text": "Today42.50",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": [
+     340,
+     16,
+     1260,
+     934
+    ],
+    "saveAccount": [
+     1124,
+     665,
+     1235,
+     697
+    ],
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "settings-search-1366x768.png",
+   "bytes": 148612,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": [
+     223,
+     16,
+     1143,
+     752
+    ],
+    "saveAccount": [
+     1007,
+     665,
+     1118,
+     697
+    ],
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "settings-remote-1366x768.png",
+   "bytes": 149849,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": [
+     223,
+     16,
+     1143,
+     752
+    ],
+    "saveAccount": [
+     1007,
+     -2472,
+     1118,
+     -2440
+    ],
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "settings-exness-api-1366x768.png",
+   "bytes": 160700,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": [
+     223,
+     16,
+     1143,
+     752
+    ],
+    "saveAccount": [
+     1007,
+     691,
+     1118,
+     723
+    ],
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "settings-signals-1366x768.png",
+   "bytes": 167048,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": [
+     223,
+     16,
+     1143,
+     752
+    ],
+    "saveAccount": [
+     1007,
+     -1333,
+     1118,
+     -1301
+    ],
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "topbar-390-390x844.png",
+   "bytes": 20628,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     390,
+     45
+    ],
+    "kvWrap": [],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  }
+ ],
+ "pageErrors": [
+  "TypeError: Cannot read properties of undefined (reading 'rating')\n    at Technicals (http://127.0.0.1:5237/src/panels/Technicals.tsx:161:87)\n    at Object.react_stack_bottom_frame (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:389319)\n    at renderWithHooks (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:4:191109)\n    at updateFunctionComponent (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:6:5731)\n    at beginWork (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:6:51852)\n    at runWithFiberInDEV (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:4:23896)\n    at performUnitOfWork (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:156361)\n    at workLoopSync (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:152304)\n    at renderRootSync (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:151799)\n    at performWorkOnRoot (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:131075)",
+  "TypeError: Cannot read properties of undefined (reading 'map')\n    at MultiVenuePanel (http://127.0.0.1:5237/src/orderflow/MultiVenue.tsx:167:51)\n    at Object.react_stack_bottom_frame (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:389319)\n    at renderWithHooks (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:4:191109)\n    at updateFunctionComponent (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:6:5731)\n    at beginWork (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:6:51852)\n    at runWithFiberInDEV (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:4:23896)\n    at performUnitOfWork (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:156361)\n    at workLoopSync (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:152304)\n    at renderRootSync (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:151799)\n    at performWorkOnRoot (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:131075)",
+  "TypeError: Cannot read properties of undefined (reading 'length')\n    at InstructionsTab (http://127.0.0.1:5237/src/panels/AISettings.tsx:2461:16)\n    at Object.react_stack_bottom_frame (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:389319)\n    at renderWithHooks (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:4:191109)\n    at updateFunctionComponent (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:6:5731)\n    at beginWork (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:6:51852)\n    at runWithFiberInDEV (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:4:23896)\n    at performUnitOfWork (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:156361)\n    at workLoopSync (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:152304)\n    at renderRootSync (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:151799)\n    at performWorkOnRoot (http://127.0.0.1:5237/@fs/tmp/tt-audit-vite-cache-73773/deps/react-dom_client.js?v=1ba2a7ae:8:131075)"
+ ],
+ "hard": [
+  "click target not found: AI rail close",
+  "click-test failed: AI rail close"
+ ],
+ "inventory": [
+  {
+   "surface": "onboarding",
+   "count": 8,
+   "items": [
+    "Dismiss tour",
+    "Go to step 1: Watchlist: click vs double-click",
+    "Go to step 2: Chart tabs and layouts",
+    "Go to step 3: Order ticket and safety frames",
+    "Go to step 4: Workspaces and the command bar",
+    "Go to step 5: AI panel and shortcuts",
+    "Skip tour",
+    "Next"
+   ]
+  },
+  {
+   "surface": "topbar",
+   "count": 12,
+   "items": [
+    "Paper (mock) · demo",
+    "London · 14:00GO 2WAIT 1SKIP 116m ago",
+    "Chart",
+    "Market",
+    "Quant",
+    "Order flow",
+    "Technicals",
+    "Warnings, 2 unread",
+    "Notifications",
+    "Settings",
+    "Menu",
+    "Kill"
+   ]
+  },
+  {
+   "surface": "bell",
+   "count": 7,
+   "items": [
+    "All",
+    "Fills",
+    "Closed",
+    "Risk",
+    "Alerts",
+    "System",
+    "Clear"
+   ]
+  },
+  {
+   "surface": "app menu",
+   "count": 6,
+   "items": [
+    "Theme Dark Alt+T",
+    "Sound for alerts Off",
+    "Sound when a trade closes On",
+    "Keyboard shortcuts Ctrl+/",
+    "Export workspace…",
+    "Import workspace…"
+   ]
+  },
+  {
+   "surface": "shortcuts sheet",
+   "count": 2,
+   "items": [
+    "Close",
+    "Search shortcuts"
+   ]
+  },
+  {
+   "surface": "signals popover",
+   "count": 11,
+   "items": [
+    "JSON",
+    "hi · Run now",
+    "Close",
+    "XAUUSD BUY 8→ above VWAP",
+    "Prepare",
+    "GBPUSD SELL 7→ range top",
+    "Prepare",
+    "EURUSD 5→ news soon",
+    "USDJPY 2→ spread wide",
+    "London · 14:00 — GO 2 · WAIT 1 · SKIP 1 17m ago",
+    "Asia · 09:00 — GO 2 · WAIT 1 · SKIP 1 4h 59m ago"
+   ]
+  },
+  {
+   "surface": "warnings centre",
+   "count": 6,
+   "items": [
+    "Clear all",
+    "Dismiss",
+    "Dismiss",
+    "Dismiss",
+    "Dismiss",
+    "Dismiss"
+   ]
+  },
+  {
+   "surface": "ai chat",
+   "count": 17,
+   "items": [
+    "Chat",
+    "All chats",
+    "Quant",
+    "New chat",
+    "Morning briefs",
+    "More",
+    "Try My chart",
+    "Your latest chatXAUUSD London plan (mock)",
+    "Add to folder",
+    "/ commands",
+    "Deep",
+    "Message AI",
+    "Attach text file",
+    "AI provider",
+    "Voice input",
+    "↑ [disabled]",
+    "Or connect Claude, ChatGPT & Codex"
+   ]
+  },
+  {
+   "surface": "ai slash list",
+   "count": 6,
+   "items": [
+    "/chartAnalyse my chart",
+    "/signalsSeating Time signals",
+    "/riskRisk check",
+    "/journalJournal review",
+    "/newsNews that matters",
+    "/helpWhat can you do?"
+   ]
+  },
+  {
+   "surface": "ai more menu",
+   "count": 4,
+   "items": [
+    "AI settings",
+    "Trade setup questions",
+    "Connect AI (MCP)",
+    "New chat"
+   ]
+  },
+  {
+   "surface": "ai all chats",
+   "count": 12,
+   "items": [
+    "Search chats",
+    "All",
+    "Gold",
+    "+ Folder",
+    "Bias? (mock)12/23/2026, 2:55:50 PM",
+    "Rename Bias? (mock)",
+    "Move to folder",
+    "Delete Bias? (mock)",
+    "XAUUSD London plan (mock)Gold · 12/23/2026, 2:55",
+    "Rename XAUUSD London plan (mock)",
+    "Move to folder",
+    "Delete XAUUSD London plan (mock)"
+   ]
+  },
+  {
+   "surface": "ai quant",
+   "count": 16,
+   "items": [
+    "Quant detail or code",
+    "Create strategyPine code + rules + backtest sett",
+    "Create indicatorPine code, no repaint/lookahead",
+    "Fix my codeBug explained + whole corrected file",
+    "Backtest loopTester settings, pass/fail, next ro",
+    "Screenshot analysisAttach a chart screenshot — v",
+    "Refresh",
+    "Chart reading + markupLevels to draw, exact pric",
+    "Validate codeSyntax, repaint, risk — PASS/FAIL",
+    "Autonomous backtest loopRounds until plateau, sh",
+    "Journal automationTag, lesson, tomorrow rule",
+    "Watchlist automationAdds/removes from signals",
+    "Layout automationSession layouts, you confirm",
+    "Library automationFind + rank Pine scripts",
+    "Alerts automationProposed only, OFF until you en",
+    "Open providers"
+   ]
+  },
+  {
+   "surface": "connect mcp",
+   "count": 6,
+   "items": [
+    "Regenerate token",
+    "Revoke",
+    "Copy Claude Code snippet",
+    "Copy Codex snippet",
+    "Copy ChatGPT / Claude app snippet",
+    "Copy Stdio (any client) snippet"
+   ]
+  },
+  {
+   "surface": "ai settings tabs",
+   "count": 7,
+   "items": [
+    "Providers",
+    "Knowledge",
+    "Skills",
+    "Memory",
+    "Analyses",
+    "Instructions",
+    "Evals"
+   ]
+  },
+  {
+   "surface": "ai settings Providers",
+   "count": 4,
+   "items": [
+    "Add a provider to the fallback order",
+    "Add [disabled]",
+    "Save order [disabled]",
+    "INPUT"
+   ]
+  },
+  {
+   "surface": "ai settings Knowledge",
+   "count": 11,
+   "items": [
+    "Search the knowledge base",
+    "Search",
+    "allrulesstrategymethodologyresearchbrokerpropnot",
+    "+ New",
+    "Import…",
+    "Semantic search…",
+    "e.g. London breakout plan",
+    "rulesstrategymethodologyresearchbrokerpropnote",
+    "gold, london",
+    "INPUT",
+    "Add document [disabled]"
+   ]
+  },
+  {
+   "surface": "ai settings Skills",
+   "count": 2,
+   "items": [
+    "New skill name",
+    "+ New skill"
+   ]
+  },
+  {
+   "surface": "ai settings Memory",
+   "count": 10,
+   "items": [
+    "preferencefactlessonanalysis",
+    "optional",
+    "INPUT",
+    "Memory text",
+    "Add memory [disabled]",
+    "all",
+    "preference",
+    "fact",
+    "lesson",
+    "analysis"
+   ]
+  },
+  {
+   "surface": "ai settings Analyses",
+   "count": 2,
+   "items": [
+    "Check outcomes now",
+    "Check now"
+   ]
+  },
+  {
+   "surface": "ai settings Instructions",
+   "count": 5,
+   "items": [
+    "(from settings.json)Mock Provider AMock Provider [disabled]",
+    "(same as default)Mock Provider AMock Provider B  [disabled]",
+    "Preview system prompt",
+    "Save [disabled]",
+    "Verify chain"
+   ]
+  },
+  {
+   "surface": "ai settings Evals",
+   "count": 0,
+   "items": []
+  },
+  {
+   "surface": "settings",
+   "count": 83,
+   "items": [
+    "Search settings",
+    "Close settings",
+    "Accounts",
+    "Risk rules",
+    "AI provider keys",
+    "Signals (Seating Time)",
+    "Telegram alerts",
+    "Notifications",
+    "Backups",
+    "Rithmic",
+    "Remote access",
+    "MT5 terminal (Exness, Vantage, prop firms)Exness",
+    "Exness Pro 1",
+    "demoliveprop",
+    "INPUT",
+    "Exness-MT5Real8",
+    "INPUT",
+    "kept in Windows Credential Manager",
+    "C:\\MT5\\exness-1\\terminal64.exe",
+    "XAUUSD=XAUUSDm, EURUSD=EURUSDm",
+    "INPUT",
+    "Save account",
+    "Paper (mock)",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "Max net risk per currency, %",
+    "Max risk in a correlated group, %",
+    "INPUT",
+    "Max trades per day",
+    "Max trades per symbol per day",
+    "Max fx risk",
+    "Max metals risk",
+    "Max indices risk",
+    "Max crypto risk",
+    "Max energy risk",
+    "Max other risk",
+    "gold miners: XAUUSD, XAGUSD; usd: EURUSD, -USDCH",
+    "No new orders, minutes before news",
+    "and minutes after",
+    "News impact",
+    "News symbols",
+    "INPUT",
+    "Save risk rules",
+    "Open AI panel",
+    "choose…Mock Provider A (key saved)",
+    "INPUT",
+    "Save key [disabled]",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "Save signals",
+    "INPUT",
+    "Save token [disabled]",
+    "INPUT",
+    "INPUT [disabled]",
+    "INPUT [disabled]",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "Save notifications",
+    "Back up now",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "Save Rithmic",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "pc-name.tailxxxx.ts.net",
+    "Set up authenticator",
+    "Close"
+   ]
+  },
+  {
+   "surface": "settings search results",
+   "count": 5,
+   "items": [
+    "Risk rules",
+    "Remote access",
+    "Accounts",
+    "Signals (Seating Time)",
+    "Notifications"
+   ]
+  },
+  {
+   "surface": "topbar phone",
+   "count": 12,
+   "items": [
+    "Paper (mock) · demo",
+    "London · 14:00GO 2WAIT 1SKIP 123m ago",
+    "Chart",
+    "Market",
+    "Quant",
+    "Order flow",
+    "Technicals",
+    "Warnings, 2 unread",
+    "Notifications",
+    "Settings",
+    "Menu",
+    "Kill"
+   ]
+  }
+ ],
+ "tested": [
+  "onboarding dot 4",
+  "onboarding Back",
+  "onboarding Next",
+  "onboarding Next to last",
+  "onboarding Done",
+  "onboarding closed after Done",
+  "onboarding Escape dismisses",
+  "onboarding Skip tour",
+  "onboarding x dismiss",
+  "workspace Market",
+  "workspace Quant",
+  "workspace Technicals",
+  "workspace Chart",
+  "workspace Order flow",
+  "bell open",
+  "bell filter Fills",
+  "bell filter Closed",
+  "bell filter Risk",
+  "bell filter Alerts",
+  "bell filter System",
+  "bell filter All",
+  "bell Clear",
+  "bell Escape closes",
+  "app menu open",
+  "menu theme to light",
+  "menu theme back to dark",
+  "menu alert sound on",
+  "menu alert sound back OFF",
+  "menu close sound toggle",
+  "menu close sound toggle back",
+  "menu shortcuts",
+  "shortcuts search",
+  "app menu reopen",
+  "menu export workspace (mock download)",
+  "native dialog: confirm \"Kill switch on Paper (mock): block new orders and close ever\" -> dismiss",
+  "kill switch click -> confirm dismissed",
+  "kill switch stayed off after dismiss",
+  "signals strip open",
+  "signals JSON view",
+  "signals Result view",
+  "signals history item",
+  "signals Run now (mock)",
+  "signals GO item opens chart",
+  "signals panel closed after GO item",
+  "signals reopen",
+  "signals Prepare (ticket only, no order)",
+  "signals reopen 2",
+  "signals backdrop close",
+  "signals reopen 3",
+  "signals Escape closes",
+  "warnings open",
+  "warnings dismiss one",
+  "warnings Escape closes",
+  "warnings reopen",
+  "warnings Clear all",
+  "warnings outside click closes",
+  "AI rail open",
+  "ai chip My chart fills composer",
+  "ai slash commands open",
+  "ai slash command pick",
+  "ai composer type /go",
+  "ai send /go (local chart command)",
+  "ai composer type question",
+  "ai send question (mock stream)",
+  "ai Deep toggle on",
+  "ai Deep toggle off",
+  "ai provider select mock-b",
+  "ai provider select back",
+  "ai Mic click (no SR in headless -> toast)",
+  "ai briefs open",
+  "ai briefs close",
+  "ai New chat button",
+  "ai More menu open",
+  "ai More menu Escape closes",
+  "ai More reopen",
+  "ai menu Trade setup questions",
+  "ai setup Cancel",
+  "ai All chats tab",
+  "ai search no match",
+  "ai search clear",
+  "ai folder chip Gold",
+  "ai folder chip All",
+  "native dialog: prompt \"Folder name\" -> accept",
+  "ai + Folder prompt",
+  "native dialog: prompt \"Chat title\" -> accept",
+  "ai rename chat prompt",
+  "ai move chat to folder",
+  "ai resume chat row",
+  "ai All chats again",
+  "ai delete chat",
+  "ai Quant tab",
+  "quant detail type",
+  "quant flow Create strategy",
+  "quant back after Create strategy",
+  "quant flow Create indicator",
+  "quant back after Create indicator",
+  "quant flow Fix my code",
+  "quant back after Fix my code",
+  "quant flow Backtest loop",
+  "quant back after Backtest loop",
+  "quant flow Chart reading + markup",
+  "quant back after Chart reading + markup",
+  "quant flow Validate code",
+  "quant back after Validate code",
+  "quant flow Autonomous backtest loop",
+  "quant back after Autonomous backtest loop",
+  "quant flow Journal automation",
+  "quant back after Journal automation",
+  "quant flow Watchlist automation",
+  "quant back after Watchlist automation",
+  "quant flow Layout automation",
+  "quant back after Layout automation",
+  "quant flow Library automation",
+  "quant back after Library automation",
+  "quant flow Alerts automation",
+  "quant back after Alerts automation",
+  "quant mini chart Refresh",
+  "ai Chat tab back",
+  "ai More for MCP",
+  "ai menu Connect AI (MCP)",
+  "mcp regenerate token (mock)",
+  "mcp token masked in snippets",
+  "mcp Copy button 1",
+  "mcp Copy button 2",
+  "mcp Copy button 3",
+  "mcp Copy button 4",
+  "mcp Copy button 5",
+  "mcp Revoke (mock)",
+  "ai More for settings",
+  "ai menu AI settings",
+  "ai settings tab Providers",
+  "ai settings tab Knowledge",
+  "ai settings tab Skills",
+  "ai settings tab Memory",
+  "ai settings tab Analyses",
+  "ai settings tab Instructions",
+  "ai settings tab Evals",
+  "ai settings Escape closes",
+  "AI rail close",
+  "settings open",
+  "settings search type",
+  "settings search result jump",
+  "settings rail Accounts",
+  "settings rail Risk rules",
+  "settings rail AI provider keys",
+  "settings rail Signals (Seating Time)",
+  "settings rail Telegram alerts",
+  "settings rail Notifications",
+  "settings rail Backups",
+  "settings rail Rithmic",
+  "settings rail Remote access",
+  "settings rail back to Accounts",
+  "settings platform Exness API",
+  "settings platform back to MT5",
+  "settings Save account validation (empty form)",
+  "settings rail Risk for save",
+  "settings Save risk rules (mock)",
+  "settings rail Signals for save",
+  "settings Save signals (mock)",
+  "settings rail AI keys",
+  "settings Save key disabled without key",
+  "settings Escape closes",
+  "settings reopen",
+  "settings x close"
+ ],
+ "untestable": [
+  "Technicals workspace: app blanked under mock engine (see pageErrors) — panel stream owns that surface; reloaded to continue",
+  "accounts menu button not found in mock top bar",
+  "Import workspace: native file chooser (headless); import logic unit-tested elsewhere",
+  "New window button: Electron-only (window.tt absent in browser mock)",
+  "AI attach file / screenshot: native file chooser (headless)",
+  "Quant Screenshot analysis: native file chooser (headless)",
+  "Settings secret fields (password/API key/token): never typed in tests, by rule",
+  "Settings Restore backup / authenticator setup: destructive/secret flows, not run even on mock"
+ ],
+ "verdict": "FAIL"
+}

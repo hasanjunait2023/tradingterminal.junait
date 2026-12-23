@@ -102,7 +102,9 @@ function KnowledgeTab() {
   const file = useRef<HTMLInputElement>(null);
 
   const load = () => api(`/ai/knowledge${kind ? `?kind=${kind}` : ''}`).then((r) => {
-    setItems(r.items); setInfo({ fts: r.fts, embeddings: r.embeddings }); setEmb(r.embeddings);
+    setItems(Array.isArray(r?.items) ? r.items : []);
+    setInfo({ fts: !!r?.fts, embeddings: r?.embeddings ?? null });
+    if (r?.embeddings) setEmb((cur) => ({ ...cur, ...r.embeddings }));
   }).catch(err);
   useEffect(() => { load(); }, [kind]);
 
@@ -249,7 +251,7 @@ function SkillsTab() {
   const [versions, setVersions] = useState<any[]>([]);
   const [newName, setNewName] = useState('');
 
-  const load = () => api('/ai/skills').then(setSkills).catch(err);
+  const load = () => api('/ai/skills').then((r) => setSkills(Array.isArray(r) ? r : [])).catch(err);
   useEffect(() => { load(); }, []);
   async function open(name: string) {
     try {
@@ -351,7 +353,7 @@ function MemoryTab() {
   const [form, setForm] = useState({ kind: 'preference', text: '', symbol: '', pinned: false });
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
-  const load = () => api(`/ai/memory${kind ? `?kind=${kind}` : ''}`).then(setItems).catch(err);
+  const load = () => api(`/ai/memory${kind ? `?kind=${kind}` : ''}`).then((r) => setItems(Array.isArray(r) ? r : [])).catch(err);
   useEffect(() => { load(); }, [kind]);
 
   async function add(e: FormEvent) {
@@ -543,9 +545,9 @@ function InstructionsTab({ providers }: { providers: any[] }) {
   const [saved, setSaved] = useState<any>(null);
   const [preview, setPreview] = useState<any>(null);
   // the fields stay disabled until this answer is in, so it can never overwrite text typed meanwhile
-  useEffect(() => { api('/ai/instructions').then((r) => { setV(r); setSaved(r); }).catch(err); }, []);
+  useEffect(() => { api('/ai/instructions').then((r) => { const v = { text: '', default_provider: '', analysis_provider: '', ...(r || {}) }; setV(v); setSaved(v); }).catch(err); }, []);
   async function save() {
-    try { const r = await api('/ai/instructions', { method: 'PUT', json: v }); setSaved(r); setV(r); toast('Instructions saved; new chats use them', 'good'); }
+    try { const r = await api('/ai/instructions', { method: 'PUT', json: v }); const nv = { text: '', default_provider: '', analysis_provider: '', ...(r || {}) }; setSaved(nv); setV(nv); toast('Instructions saved; new chats use them', 'good'); }
     catch (e) { err(e); }
   }
   async function show() {
@@ -597,9 +599,9 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
   const [form, setForm] = useState({ fallback: [] as string[], auto_ollama: true, daily_budget_usd: '0', context_budget_tokens: '24000' });
   const [routes, setRoutes] = useState<RoutesForm>(routesFormFrom({}));
   const [add, setAdd] = useState('');
-  const toForm = (x: any) => ({ fallback: x.fallback, auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0),
+  const toForm = (x: any) => ({ fallback: Array.isArray(x?.fallback) ? x.fallback : [], auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0),
     context_budget_tokens: String(x.context_budget_tokens || 24000) });
-  const load = () => api('/ai/routing').then((x) => { setR(x); setForm(toForm(x)); setRoutes(routesFormFrom(x.routes)); }).catch(err);
+  const load = () => api('/ai/routing').then((x) => { const r = { providers: [], chain: [], fallback: [], routes: {}, spend: { today_usd: 0, month_usd: 0 }, ...(x || {}) }; setR(r); setForm(toForm(r)); setRoutes(routesFormFrom(r.routes)); }).catch(err);
   useEffect(() => { load(); }, [savedDefault]);
   if (!r) return <div className="ais-box"><h4>Model routing and budget</h4><div className="muted">Loading…</div></div>;
   const label = (id: string) => providers.find((p) => p.id === id)?.label || r.providers.find((p: any) => p.id === id)?.label || id;
@@ -622,13 +624,13 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
     try {
       const x = await api('/ai/routing', { method: 'PUT', json: { fallback: form.fallback, auto_ollama: form.auto_ollama, daily_budget_usd: budget,
         context_budget_tokens: ctx, routes: routesPayload(routes) } });
-      setR(x); setForm(toForm(x)); setRoutes(routesFormFrom(x.routes));
+      const r = { providers: [], chain: [], fallback: [], routes: {}, spend: { today_usd: 0, month_usd: 0 }, ...(x || {}) }; setR(r); setForm(toForm(r)); setRoutes(routesFormFrom(r.routes));
       toast('Routing and budget saved', 'good');
     } catch (e) { err(e); }
   }
   const setRoute = (id: RouteId, patch: Partial<RoutesForm[RouteId]>) => setRoutes({ ...routes, [id]: { ...routes[id], ...patch } });
   const provOf = (id: string) => r.providers.find((p: any) => p.id === id);
-  const sp = r.spend;
+  const sp = r.spend || { today_usd: 0, month_usd: 0 };
   return (
     <section className="ais-box" aria-label="Model routing and budget">
       <h4>Model routing and budget</h4>
@@ -734,8 +736,8 @@ function BriefBox({ providers }: { providers: any[] }) {
   const [open, setOpen] = useState<any>(null);
   const load = () => api('/ai/brief?limit=10').then((x) => {
     setD(x);
-    const s = x.settings;
-    setForm({ enabled: s.enabled, time: s.time, weekdays_only: s.weekdays_only, watchlist: (s.watchlist || []).join(', '), provider_id: s.provider_id || '', telegram: s.telegram });
+    const s = x?.settings || {};
+    setForm({ enabled: !!s.enabled, time: s.time || '13:30', weekdays_only: s.weekdays_only !== false, watchlist: (s.watchlist || []).join(', '), provider_id: s.provider_id || '', telegram: s.telegram });
   }).catch(err);
   useEffect(() => { load(); }, []);
   if (!d) return <div className="ais-box"><h4>Morning brief</h4><div className="muted">Loading…</div></div>;
@@ -834,8 +836,8 @@ function EvalsTab({ providers }: { providers: any[] }) {
   const [busy, setBusy] = useState(false);
   const [run, setRun] = useState<any>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const loadHist = () => api('/ai/evals/history').then(setHist).catch(err);
-  useEffect(() => { api('/ai/evals/cases').then(setCases).catch(err); loadHist(); }, []);
+  const loadHist = () => api('/ai/evals/history').then((r) => setHist(Array.isArray(r) ? r : [])).catch(err);
+  useEffect(() => { api('/ai/evals/cases').then((r) => setCases(Array.isArray(r) ? r : [])).catch(err); loadHist(); }, []);
   const mode = pid === 'offline' ? 'offline' : 'live';
   const shown = useMemo(() => cases.filter((c) => c.mode === mode), [cases, mode]);
   async function go() {

@@ -1,0 +1,315 @@
+{
+ "generatedAt": "2026-12-23T15:12:26.372Z",
+ "only": "ai-settings",
+ "shots": [
+  {
+   "file": "ai-settings-providers-1366x768.png",
+   "bytes": 114467,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-settings-knowledge-1366x768.png",
+   "bytes": 101735,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-settings-skills-1366x768.png",
+   "bytes": 84137,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-settings-memory-1366x768.png",
+   "bytes": 93614,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-settings-analyses-1366x768.png",
+   "bytes": 94648,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-settings-instructions-1366x768.png",
+   "bytes": 150987,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  },
+  {
+   "file": "ai-settings-evals-1366x768.png",
+   "bytes": 92016,
+   "probe": {
+    "topbar": [
+     0,
+     0,
+     1366,
+     40
+    ],
+    "kvWrap": [
+     {
+      "text": "Equity10,042.50 USD",
+      "h": 28
+     }
+    ],
+    "warnPanel": null,
+    "signalsPanel": null,
+    "settingsCard": null,
+    "saveAccount": null,
+    "quantScroll": null
+   },
+   "fails": []
+  }
+ ],
+ "pageErrors": [],
+ "hard": [],
+ "inventory": [
+  {
+   "surface": "ai settings tabs",
+   "count": 7,
+   "items": [
+    "Providers",
+    "Knowledge",
+    "Skills",
+    "Memory",
+    "Analyses",
+    "Instructions",
+    "Evals"
+   ]
+  },
+  {
+   "surface": "ai settings Providers",
+   "count": 0,
+   "items": []
+  },
+  {
+   "surface": "ai settings Knowledge",
+   "count": 11,
+   "items": [
+    "Search the knowledge base",
+    "Search",
+    "allrulesstrategymethodologyresearchbrokerpropnot",
+    "+ New",
+    "Import…",
+    "Semantic search…",
+    "e.g. London breakout plan",
+    "rulesstrategymethodologyresearchbrokerpropnote",
+    "gold, london",
+    "INPUT",
+    "Add document [disabled]"
+   ]
+  },
+  {
+   "surface": "ai settings Skills",
+   "count": 2,
+   "items": [
+    "New skill name",
+    "+ New skill"
+   ]
+  },
+  {
+   "surface": "ai settings Memory",
+   "count": 10,
+   "items": [
+    "preferencefactlessonanalysis",
+    "optional",
+    "INPUT",
+    "Memory text",
+    "Add memory [disabled]",
+    "all",
+    "preference",
+    "fact",
+    "lesson",
+    "analysis"
+   ]
+  },
+  {
+   "surface": "ai settings Analyses",
+   "count": 2,
+   "items": [
+    "Check outcomes now",
+    "Check now"
+   ]
+  },
+  {
+   "surface": "ai settings Instructions",
+   "count": 41,
+   "items": [
+    "(from settings.json)Mock Provider AMock Provider [disabled]",
+    "(same as default)Mock Provider AMock Provider B  [disabled]",
+    "Preview system prompt",
+    "Save [disabled]",
+    "Add a fallback provider",
+    "Add [disabled]",
+    "INPUT",
+    "INPUT",
+    "INPUT",
+    "chat provider",
+    "chat model [disabled]",
+    "chat input price [disabled]",
+    "chat output price [disabled]",
+    "chat daily cap",
+    "deep provider",
+    "deep model [disabled]",
+    "deep input price [disabled]",
+    "deep output price [disabled]",
+    "deep daily cap",
+    "news provider",
+    "news model [disabled]",
+    "news input price [disabled]",
+    "news output price [disabled]",
+    "news daily cap",
+    "compaction provider",
+    "compaction model [disabled]",
+    "compaction input price [disabled]",
+    "compaction output price [disabled]",
+    "compaction daily cap",
+    "brief provider",
+    "brief model [disabled]",
+    "brief input price [disabled]",
+    "brief output price [disabled]",
+    "brief daily cap",
+    "evals provider",
+    "evals model [disabled]",
+    "evals input price [disabled]",
+    "evals output price [disabled]",
+    "evals daily cap",
+    "Save routing [disabled]",
+    "Verify chain"
+   ]
+  },
+  {
+   "surface": "ai settings Evals",
+   "count": 2,
+   "items": [
+    "Eval provider",
+    "Run 0 offline cases"
+   ]
+  }
+ ],
+ "tested": [
+  "AI rail open",
+  "ai More for settings",
+  "ai menu AI settings",
+  "ai settings tab Providers",
+  "ai settings tab Knowledge",
+  "ai settings tab Skills",
+  "ai settings tab Memory",
+  "ai settings tab Analyses",
+  "ai settings tab Instructions",
+  "ai settings tab Evals",
+  "ai settings Escape closes"
+ ],
+ "untestable": [],
+ "verdict": "PASS (pending reviewer eyes)"
+}
