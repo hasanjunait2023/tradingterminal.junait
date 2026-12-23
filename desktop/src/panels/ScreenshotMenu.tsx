@@ -107,17 +107,19 @@ export function ScreenshotMenu({ ws, wrap }: { ws: any; wrap: React.RefObject<HT
     <>
       <div className="tt-shot" ref={root}>
         <button type="button" className="tt-shot-btn" title="Screenshot (Alt+S download, Alt+C copy, Alt+Shift+S select portion)"
-          aria-haspopup="menu" aria-expanded={open} aria-label="Screenshot" onClick={() => setOpen((v) => !v)}><svg className="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></button>
+          aria-label="Screenshot" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <svg className="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+        </button>
         {open && (
           <div className="tt-shot-menu" role="menu">
             <button type="button" role="menuitem" onClick={() => { setOpen(false); void download(); }}>
-              Download screenshot
+              Download screenshot <span className="tt-shot-key">Alt+S</span>
             </button>
             <button type="button" role="menuitem" onClick={() => { setOpen(false); void copy(); }}>
-              Copy to clipboard
+              Copy to clipboard <span className="tt-shot-key">Alt+C</span>
             </button>
             <button type="button" role="menuitem" onClick={() => { setOpen(false); setSelecting(true); }}>
-              Select portion
+              Select portion <span className="tt-shot-key">Alt+Shift+S</span>
             </button>
           </div>
         )}

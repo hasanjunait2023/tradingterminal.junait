@@ -117,7 +117,7 @@ export function OneClickStrip({ symbol: symbolProp }: { symbol?: string } = {}) 
   const [busy, setBusy] = useState(false);
   const blocked = oneClickBlocked(cfg, account?.kind);
   if (!acc || !cfg.on) return null;
-  const digits = quote ? Math.max(2, (String(quote.bid).split('.')[1] || '').length) : 2;
+  const digits = quote ? Math.min(5, Math.max(2, (String(quote.bid).split('.')[1] || '').length)) : 2;
   const go = async (side: 'buy' | 'sell') => {
     if (!quote || busy || blocked) return;
     setBusy(true);

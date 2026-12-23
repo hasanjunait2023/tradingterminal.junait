@@ -1,0 +1,430 @@
+{
+ "generatedAt": "2026-12-23T10:40:14.643Z",
+ "commit": "df53b0c",
+ "chrome": "/home/hatch/.cache/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell",
+ "dataSource": "MOCK engine (in-process, deterministic) — layout evidence only",
+ "viewports": [
+  "1920x1080",
+  "1366x768"
+ ],
+ "shots": [
+  {
+   "file": "ticket-positions-1920x1080.png",
+   "bytes": 165710,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 931,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": [
+    "control clipped at right edge: \"BUY2651.5511350739857\" ends 2172px > viewport 1920px"
+   ]
+  },
+  {
+   "file": "accounts-menu-1920x1080.png",
+   "bytes": 247334,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1334,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [
+    "expected element missing: .acct-pop"
+   ],
+   "warn": [
+    "control clipped at right edge: \"BUY2649.45\" ends 1978px > viewport 1920px"
+   ]
+  },
+  {
+   "file": "screenshot-menu-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected element missing: .tt-shot-menu"
+   ],
+   "warn": []
+  },
+  {
+   "file": "positions-pending-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected text not on screen: \"GBPUSD\""
+   ],
+   "warn": []
+  },
+  {
+   "file": "positions-close-menu-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected element missing: .split .menu"
+   ],
+   "warn": []
+  },
+  {
+   "file": "positions-closed-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?"
+   ],
+   "warn": []
+  },
+  {
+   "file": "calculator-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected element missing: .calc"
+   ],
+   "warn": []
+  },
+  {
+   "file": "oneclick-settings-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected element missing: .oc-settings"
+   ],
+   "warn": []
+  },
+  {
+   "file": "oneclick-strip-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected element missing: .oneclick"
+   ],
+   "warn": []
+  },
+  {
+   "file": "click-place-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected element missing: .click-place-pop"
+   ],
+   "warn": []
+  },
+  {
+   "file": "bottom-minimized-1920x1080.png",
+   "bytes": 8515,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected element missing: .bottom-slim"
+   ],
+   "warn": []
+  },
+  {
+   "file": "ticket-1366-1366x768.png",
+   "bytes": 4819,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 1,
+   "canvases": [],
+   "hard": [
+    "no chart-sized canvas rendered (blank chart?)",
+    "near-uniform screenshot (1 sampled colours) — blank surface?",
+    "expected element missing: .ticket"
+   ],
+   "warn": []
+  },
+  {
+   "file": "ticket-light-1366x768.png",
+   "bytes": 143094,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 794,
+   "canvases": [
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    },
+    {
+     "w": 1008,
+     "h": 311
+    }
+   ],
+   "hard": [
+    "horizontal overflow: scrollWidth 1418 > viewport 1366"
+   ],
+   "warn": [
+    "control clipped at right edge: \"Menu\" ends 1374px > viewport 1366px",
+    "control clipped at right edge: \"Kill\" ends 1418px > viewport 1366px",
+    "control clipped at right edge: \"BUY2651.56\" ends 1424px > viewport 1366px"
+   ]
+  }
+ ],
+ "pageErrors": [
+  "TypeError: Failed to fetch dynamically imported module: http://127.0.0.1:5211/src/panels/StrategyTester.tsx"
+ ],
+ "consoleErrors": [],
+ "stepErrors": [
+  "click target not found: Screenshot menu",
+  "click target not found: Pending tab",
+  "click target not found: Close menu",
+  "click target not found: Closed tab",
+  "click target not found: Open tab",
+  "click target not found: Calculator tab",
+  "click target not found: Order tab",
+  "click target not found: One-click settings",
+  "click target not found: Enable one-click (mock)"
+ ],
+ "mockRoutesHit": {
+  "/bars": 12,
+  "/copier": 16,
+  "/disk": 4,
+  "/health": 8,
+  "/instrument/mock-paper/EURUSD": 4,
+  "/instrument/mock-paper/XAUUSD": 7,
+  "/journal/playbooks": 4,
+  "/journal/tilt": 4,
+  "/manage": 4,
+  "/mcp-guard": 10,
+  "/orders/preview": 2,
+  "/orders/unknown": 10,
+  "/plan": 2,
+  "/reliability/startup_report": 4,
+  "/screener": 8,
+  "/signals/latest": 6,
+  "/signals/status": 6,
+  "/symbols/mock-paper": 6
+ },
+ "hardTotal": 32,
+ "warnTotal": 5,
+ "verdict": "FAIL"
+}

@@ -376,20 +376,21 @@ export function OrderTicket() {
           </div>
           <TicketExtras symbol={symbol} pending={type !== 'market'} expiry={expiry} onExpiry={setExpiry}
             deviation={deviation} onDeviation={setDeviation}
-            onSlTp={(v) => { setSl(v.sl); setSlUnit(v.slUnit); setTp(v.tp); setTpUnit(v.tpUnit); }}
+            onSlTp={(v) => { autoFilled.current = { sl: null, tp: null }; setSl(v.sl); setSlUnit(v.slUnit); setTp(v.tp); setTpUnit(v.tpUnit); }}
             current={{ side, type, sizeBy, lots, riskPct, sl, slUnit, tp, tpUnit, expiry, deviation }}
             onApplyPreset={(pr: OrderPreset) => {
+              autoFilled.current = { sl: null, tp: null };
               setSide(pr.side); setType(pr.type); setSizeBy(pr.sizeBy); setLots(pr.lots); setRiskPct(pr.riskPct);
               setSl(pr.sl); setSlUnit(pr.slUnit); setTp(pr.tp); setTpUnit(pr.tpUnit);
               setExpiry(pr.expiry); setDeviation(pr.deviation);
               toast(`Preset "${pr.name}" loaded; check the prices, then send`, 'info');
             }} />
           <label className="field"><span>Setup / playbook <small className="muted">(journal, optional)</small></span>
-            <span className="field-in"><input value={setup} onChange={(e) => setSetup(e.target.value)} list="tt-playbooks" placeholder="e.g. London breakout" maxLength={60} /></span>
+            <span className="field-in"><input className="text-in" value={setup} onChange={(e) => setSetup(e.target.value)} list="tt-playbooks" placeholder="e.g. London breakout" maxLength={60} /></span>
             <datalist id="tt-playbooks">{playbooks.map((n) => <option key={n} value={n} />)}</datalist>
           </label>
           <label className="field"><span>Plan note <small className="muted">(journal, optional)</small></span>
-            <span className="field-in"><input value={planNote} onChange={(e) => setPlanNote(e.target.value)} placeholder="one line: why this trade, where you are wrong" maxLength={500} /></span>
+            <span className="field-in"><input className="text-in" value={planNote} onChange={(e) => setPlanNote(e.target.value)} placeholder="one line: why this trade, where you are wrong" maxLength={500} /></span>
           </label>
           {instErr && <StaleNote message={`${instErr} Pip and lot-step figures may be missing; the server preview and risk check still decide.`} />}
           <div className="preview" aria-live="off">
@@ -415,6 +416,7 @@ export function OrderTicket() {
             title={!gate.canSend && gate.reason ? gate.reason : undefined}>
             {busy ? 'Sending…' : `Confirm ${side === 'buy' ? 'Buy' : 'Sell'}${shownVolume != null ? ` ${shownVolume} lots` : ''}`}
           </button>
+          {!gate.canSend && !busy && gate.reason && <div className="send-reason">{gate.reason}</div>}
           {preparing && <button className="prep-cancel" onClick={() => setPreparing(false)}>Cancel</button>}
           <div className="muted prep-fees">
             <span>Fees: —</span>
@@ -433,7 +435,7 @@ const QuoteButtons = memo(function QuoteButtons({ side, onSide, digits: instDigi
 }) {
   const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
   const now = useNow();
-  const digits = instDigits ?? (quote ? Math.max(2, (String(quote.bid).split('.')[1] || '').length) : 2);
+  const digits = instDigits ?? (quote ? Math.min(5, Math.max(2, (String(quote.bid).split('.')[1] || '').length)) : 2);
   const spread = quote ? quote.ask - quote.bid : null;
   const stale = pricesStale(quoteFreshness(quote?.time_ms, now));
   return (

@@ -111,9 +111,15 @@ async function onDrawingEdited(e: any) {
   for (const id of ids) {
     const prepKind = prepKindOf(id);
     if (prepKind) { // drag released: final price to the ticket
+      if (prepSyncing) continue;
       const d = (chart().drawings.all() as any[]).find((x) => x.id === id);
       const price = d?.anchors?.[0]?.price;
-      if (typeof price === 'number' && price > 0) prepOnEdit?.(prepKind, price);
+      // echo of our own sync (ticket typing moved the line): not a drag — it must
+      // not write back and convert a pips/R level into a price level
+      if (typeof price === 'number' && price > 0 && price !== prepState.get(prepKind)?.price) {
+        prepState.set(prepKind, { price, label: prepState.get(prepKind)?.label ?? '' });
+        prepOnEdit?.(prepKind, price);
+      }
       continue;
     }
     const line = orderLines.get(id);
@@ -220,7 +226,7 @@ function onPrepDragging(e: any) {
   for (const doc of e.docs) {
     const kind = prepKindOf(doc.id);
     const price = doc.anchors?.[0]?.price;
-    if (kind && typeof price === 'number' && price > 0) {
+    if (kind && typeof price === 'number' && price > 0 && price !== prepState.get(kind)?.price) {
       prepState.set(kind, { price, label: prepState.get(kind)?.label ?? '' });
       prepOnEdit(kind, price);
     }
