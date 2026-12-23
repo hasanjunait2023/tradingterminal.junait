@@ -14,3 +14,4 @@ await page.waitForTimeout(800);
 await page.screenshot({ path: '/tmp/ui_m2.png' });
 console.log(JSON.stringify({ errors }));
 await browser.close();
+process.exit(errors.length ? 1 : 0); // CI gate: page errors must fail the run

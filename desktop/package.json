@@ -18,7 +18,11 @@
     "prebuild": "npm run pine-worker",
     "postinstall": "npm run pine-worker",
     "dist:portable": "node scripts/dist.mjs --portable",
-    "bundle:engine": "node scripts/bundle-engine.mjs"
+    "bundle:engine": "node scripts/bundle-engine.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:smoke": "playwright test --project=smoke",
+    "test:e2e:legacy": "playwright test --project=legacy",
+    "test:e2e:install": "playwright install chromium"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
@@ -35,11 +39,13 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",
     "electron": "45.8.2",
     "electron-builder": "^26",
+    "playwright": "1.66.1",
     "typescript": "^5.9",
     "vite": "^7"
   },

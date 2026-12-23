@@ -32,3 +32,11 @@ engine/coverage.json
 # worktree symlinks to the main clone's deps (pattern above needs a real dir)
 desktop/node_modules
 engine/.venv
+
+# Playwright E2E (desktop/playwright.config.ts, tests-ui/README.md)
+desktop/test-results/
+desktop/playwright-report/
+desktop/playwright-report-*/
+.e2e-data/
+tests-ui/node_modules
+*.tsbuildinfo

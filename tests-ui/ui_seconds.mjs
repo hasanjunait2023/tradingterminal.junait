@@ -35,3 +35,4 @@ for (const tf of ['5S', '20T']) {
 console.log(JSON.stringify(out, null, 1));
 console.log(errors.length ? errors.join('\n') : 'NO ERRORS');
 await browser.close();
+process.exit(errors.length ? 1 : 0); // CI gate: page errors must fail the run

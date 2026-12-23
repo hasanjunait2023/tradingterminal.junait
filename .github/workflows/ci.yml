@@ -1,5 +1,6 @@
 # Continuous integration: every push and pull request runs the engine tests, the desktop type check,
-# unit tests and production build, on Windows (Junait's PC) and Linux. No secrets are used.
+# unit tests and production build, on Windows (Junait's PC) and Linux, plus a headless-Chromium E2E
+# job on Linux (Playwright, paper simulator only). No secrets are used.
 # Real MT5, Exness and Rithmic cannot run here; their adapters are tested against fakes.
 # Dependency audits are reports only (they never fail the build); read them in the job log.
 # Branch protection ("require CI to pass before merging to main") is a GitHub repo setting:
@@ -8,7 +9,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "pc-fixes", "feature/**"]
+    branches: [main, "pc-fixes", "feature/**", "tt/**"]
   pull_request:
   workflow_dispatch:
 
@@ -111,6 +112,87 @@ jobs:
         run: |
           node --check electron/main.cjs
           node --check electron/preload.cjs
+
+  # Headless-browser E2E (P1-2): the real UI in Chromium against the real
+  # engine, Paper (simulator) account only, fresh data folder per run
+  # (desktop/scripts/e2e-stack.mjs). Two passes: the native smoke spec against
+  # the production preview build, then the curated legacy tests-ui scripts
+  # against the Vite dev server (they use the dev-only window.__ttWorkspace
+  # hook). Serial (one shared paper engine), 2 retries in CI, traces and
+  # screenshots kept as artifacts. Catalogue: tests-ui/README.md.
+  e2e:
+    name: e2e (chromium, paper)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: engine/requirements*.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Engine - install (runtime only)
+        working-directory: engine
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -c constraints.txt
+
+      - name: Desktop - install (also generates the Pine worker)
+        working-directory: desktop
+        run: npm ci
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+
+      - name: Playwright - install Chromium + system deps
+        working-directory: desktop
+        run: npx playwright install --with-deps chromium
+
+      - name: Desktop - production build (for the preview smoke pass)
+        working-directory: desktop
+        run: npx vite build
+
+      - name: E2E - smoke against vite preview
+        working-directory: desktop
+        env:
+          TT_E2E_SERVER: preview
+          TT_E2E_REPORT_DIR: playwright-report-preview
+        run: npm run test:e2e:smoke
+
+      - name: E2E - curated legacy scripts against vite dev
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        env:
+          TT_E2E_SERVER: dev
+          TT_E2E_REPORT_DIR: playwright-report-legacy
+        run: npm run test:e2e:legacy
+
+      - name: E2E - upload report, traces, screenshots, engine log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            desktop/playwright-report-preview
+            desktop/playwright-report-legacy
+            desktop/test-results
+            .e2e-data/engine.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   audit:
     name: dependency audit (report only)

@@ -120,3 +120,4 @@ const perf = await page.evaluate(() => new Promise((res) => {
 console.log(JSON.stringify({ recText, st1, st2, st3, sash: !!sash, replayStatus, afterExit, mvBar, perf }, null, 1));
 console.log(errors.length ? errors.join('\n') : 'NO ERRORS');
 await browser.close();
+process.exit(errors.length ? 1 : 0); // CI gate: page errors must fail the run
