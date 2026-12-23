@@ -91,6 +91,33 @@ test('tilesFromPlots: series cap per chart tile', () => {
   assert.equal(t!.series.length, MAX_CHART_SERIES);
 });
 
+test('throwing-getter points/plots are skipped, publish replaces stale tiles (M1)', () => {
+  let now = 0;
+  const bus = new TileBus(() => now, (fn) => setTimeout(fn, 0), () => {});
+  bus.publish([{ kind: 'table', title: 'Old', header: [], rows: [['a', 1]] }], 'OldScript');
+  assert.equal(bus.getSnapshot().tiles[0]!.title, 'Old');
+
+  const evilTime: any = { value: 999 };
+  Object.defineProperty(evilTime, 'time', { get() { throw new Error('boom'); } });
+  const evilValue: any = { time: 1500 };
+  Object.defineProperty(evilValue, 'value', { get() { throw new Error('boom'); } });
+  const plots: Record<string, any> = {
+    'tile:chart:NewChart:RSI': [{ time: 1000, value: 10 }, evilTime, evilValue, { time: 2000, value: 20 }],
+  };
+  Object.defineProperty(plots, 'tile:chart:Evil:Nope', { enumerable: true, get() { throw new Error('boom'); } });
+  plots['tile:table:NewTable:ATR'] = [{ time: 1000, value: 1.25 }, evilValue];
+
+  now = 1000; // past the coalesce window: deferred producer runs at flush
+  bus.publishLazy(() => tilesFromPlots(plots, 'NewScript'), 'NewScript');
+  const snap = bus.getSnapshot();
+  assert.equal(snap.source, 'NewScript'); // fresh snapshot, not the stale Old one
+  assert.deepEqual(snap.tiles.map((t) => t.title), ['NewChart', 'NewTable']);
+  const chart = snap.tiles[0] as ChartTile;
+  assert.deepEqual(chart.series[0]!.points, [{ time: 1000, value: 10 }, { time: 2000, value: 20 }]);
+  assert.deepEqual((snap.tiles[1] as any).rows, [['ATR', 1.25]]); // throwing latest skipped, earlier finite kept
+  bus.dispose();
+});
+
 test('chart scale: padded, flat series, all-na', () => {
   const mk = (vals: (number | null)[]): ChartTile => ({
     kind: 'chart', title: 'C',
@@ -195,6 +222,7 @@ test('bus: publish work coalesced — producer runs once at flush, latest wins',
 test('sanitiser edges: huge strings, odd cell types, NaN/Infinity, bidi controls', () => {
   assert.equal(cleanTileText('x'.repeat(1_000_000)).length, 80);
   assert.equal(cleanTileText('a\u202eb\u200bc\ufeffd'), 'a b c d');
+  assert.equal(cleanTileText('a\u2066b\u2069c\u061cd'), 'a b c d'); // bidi isolates + ALM stripped too
   assert.equal(cleanTileText(NaN), '');
   assert.equal(cleanTileText(Infinity), '');
   const [t] = sanitizeTiles([{ kind: 'table', title: 'T', rows: [[true, 10n, Symbol('s'), [1, 2], new Date(0), () => 1, ' ok ']] }]) as any[];

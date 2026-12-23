@@ -77,7 +77,7 @@ export function cleanTileText(v: unknown, max = MAX_TILE_TEXT): string {
   // Bound the scan before regex work: a megabyte string costs the same as a short one.
   // Also strips bidi/zero-width controls (title spoofing), not just C0/DEL.
   return v.slice(0, MAX_RAW_TEXT_SCAN)
-    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, ' ')
     .replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
@@ -166,7 +166,8 @@ export interface TileDirective { kind: 'table' | 'chart'; tile: string; name: st
  * Returns null for ordinary plot titles.
  */
 export function parseTileDirective(title: string, scriptTitle = ''): TileDirective | null {
-  const m = /^tile:(chart|table):(.+)$/i.exec(title.trim());
+  // Bound the scan before regex/split work, same as cleanTileText.
+  const m = /^tile:(chart|table):(.+)$/i.exec(title.slice(0, MAX_RAW_TEXT_SCAN).trim());
   if (!m) return null;
   const rest = m[2]!.split(':').map((s) => s.trim()).filter(Boolean);
   if (!rest.length) return null;
@@ -188,38 +189,53 @@ export function tilesFromPlots(plots: Record<string, PlotPoints> | null | undefi
   const charts = new Map<string, ChartTile>();
   const tables = new Map<string, TableTile>();
   let scannedTitles = 0;
-  for (const [title, pts] of Object.entries(plots)) {
+  // for-in + break, not Object.entries: a hostile plots object cannot force an
+  // unbounded entries array before the scan cap applies.
+  for (const title in plots) {
     if (++scannedTitles > MAX_PLOT_SCAN) break;
-    const d = parseTileDirective(title, scriptTitle);
-    if (!d || !Array.isArray(pts)) continue;
-    const key = `${d.kind}:${d.tile.toLowerCase()}`;
-    if (!charts.has(key) && !tables.has(key)) {
-      if (order.length >= MAX_TILES) continue;
-      order.push(key);
-      if (d.kind === 'chart') charts.set(key, { kind: 'chart', title: d.tile, series: [] });
-      else tables.set(key, { kind: 'table', title: d.tile, header: ['Name', 'Value'], rows: [] });
-    }
-    if (d.kind === 'chart') {
-      const tile = charts.get(key)!;
-      if (tile.series.length >= MAX_CHART_SERIES) continue;
-      const scanned = pts.length > MAX_RAW_POINTS ? downsamplePoints(pts, MAX_RAW_POINTS) : pts;
-      tile.series.push({
-        name: d.name,
-        points: downsamplePoints(scanned
-          .filter((p) => Number.isFinite(Number(p?.time)))
-          .map((p) => ({ time: Number(p.time), value: typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : null }))
-          .sort((a, b) => a.time - b.time)),
-      });
-    } else {
-      const tile = tables.get(key)!;
-      if (tile.rows.length >= MAX_TABLE_ROWS) continue;
-      let latest: number | null = null;
-      for (let i = pts.length - 1; i >= Math.max(0, pts.length - MAX_RAW_POINTS); i--) {
-        const v = pts[i]?.value;
-        if (typeof v === 'number' && Number.isFinite(v)) { latest = v; break; }
+    // Per-title guard (mirrors sanitizeTiles): a throwing plot getter skips that
+    // plot only. Without it the throw reaches the deferred flush, which keeps
+    // the previous snapshot — stale tiles misattributed to the new run.
+    try {
+      if (!Object.prototype.hasOwnProperty.call(plots, title)) continue;
+      const pts = plots[title];
+      const d = parseTileDirective(title, scriptTitle);
+      if (!d || !Array.isArray(pts)) continue;
+      const key = `${d.kind}:${d.tile.toLowerCase()}`;
+      if (!charts.has(key) && !tables.has(key)) {
+        if (order.length >= MAX_TILES) continue;
+        order.push(key);
+        if (d.kind === 'chart') charts.set(key, { kind: 'chart', title: d.tile, series: [] });
+        else tables.set(key, { kind: 'table', title: d.tile, header: ['Name', 'Value'], rows: [] });
       }
-      tile.rows.push([d.name, latest]);
-    }
+      if (d.kind === 'chart') {
+        const tile = charts.get(key)!;
+        if (tile.series.length >= MAX_CHART_SERIES) continue;
+        const scanned = pts.length > MAX_RAW_POINTS ? downsamplePoints(pts, MAX_RAW_POINTS) : pts;
+        const cleanPts: { time: number; value: number | null }[] = [];
+        for (const p of scanned) {
+          try {
+            const time = Number(p?.time);
+            if (!Number.isFinite(time)) continue;
+            const value = typeof p?.value === 'number' && Number.isFinite(p.value) ? p.value : null;
+            cleanPts.push({ time, value });
+          } catch { /* throwing getter: skip the point, keep the publish */ }
+        }
+        cleanPts.sort((a, b) => a.time - b.time);
+        tile.series.push({ name: d.name, points: downsamplePoints(cleanPts) });
+      } else {
+        const tile = tables.get(key)!;
+        if (tile.rows.length >= MAX_TABLE_ROWS) continue;
+        let latest: number | null = null;
+        for (let i = pts.length - 1; i >= Math.max(0, pts.length - MAX_RAW_POINTS); i--) {
+          try {
+            const v = pts[i]?.value;
+            if (typeof v === 'number' && Number.isFinite(v)) { latest = v; break; }
+          } catch { /* throwing getter: skip the point, keep scanning back */ }
+        }
+        tile.rows.push([d.name, latest]);
+      }
+    } catch { /* throwing getter on this plot: skip it, keep the rest */ }
   }
   return sanitizeTiles(order.map((k) => charts.get(k) ?? tables.get(k)!));
 }
