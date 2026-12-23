@@ -1,9 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  OPTION_CAPS, breakEven, bsPrice, layoutMarkerLabels, maxProfitLoss, normCdf, optionDelta, pnlAt,
-  pnlColor, pnlGrid, probabilityOfProfit, sanitizeOptionInput, theoreticalPrice,
-  type OptionInput,
+  OPTION_CAPS, OPTION_FIELD_DEFAULTS, OPTION_STORAGE_KEY, breakEven, breakEvenNote, bsPrice,
+  defaultOptionPanelState, formatAxisPrice, formatMoney, formatPrice, layoutMarkerLabels,
+  layoutPriceTicks, loadOptionState, maxProfitLoss, normCdf, optionDelta, optionInputFromFields,
+  outcomeLabels, parseOptionField, pnlAt, pnlColor, pnlGrid, probabilityOfProfit,
+  resolveOptionDraft, sanitizeOptionInput, saveOptionState, theoreticalPrice,
+  type OptionInput, type OptionStorageLike,
 } from '../src/panels/optionsPnlModel.ts';
 
 const base: OptionInput = {
@@ -188,5 +191,180 @@ describe('options P&L model (theoretical, manual inputs)', () => {
     // bigger magnitude -> stronger alpha
     const alpha = (c: string) => Number(c.match(/,([\d.]+)\)$/)![1]);
     assert.ok(alpha(pnlColor(100, 100)) > alpha(pnlColor(10, 100)));
+  });
+});
+
+describe('options P&L leftovers: premium > strike, field clear, storage guard', () => {
+  const fakeStorage = (seed: Record<string, string> = {}) => {
+    const map = new Map(Object.entries(seed));
+    const storage: OptionStorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => { map.set(k, v); },
+    };
+    return { map, storage };
+  };
+
+  it('premium > strike (put): honest outcome labels, break-even note, finite grid', () => {
+    const longPut = { ...base, strategy: 'long-put' as const, premium: 150 };
+    const shortPut = { ...base, strategy: 'short-put' as const, premium: 150 };
+    assert.equal(breakEven(longPut), -50);
+    assert.match(breakEvenNote(longPut)!, /even at 0 this put loses/);
+    assert.match(breakEvenNote(shortPut)!, /profits at every expiry price/);
+    assert.equal(breakEvenNote(base), null);
+    assert.match(breakEvenNote({ ...base, strategy: 'long-put', premium: 100 })!, /premium = strike/);
+    // Best outcome is still a loss / worst still a profit: labels must say so.
+    const lp = maxProfitLoss(longPut);
+    assert.deepEqual(lp, { maxProfit: -5000, maxLoss: -15000 });
+    assert.equal(outcomeLabels(lp.maxProfit, lp.maxLoss).profitLabel,
+      'Best outcome (still a loss)');
+    const sp = maxProfitLoss(shortPut);
+    assert.deepEqual(sp, { maxProfit: 15000, maxLoss: 5000 });
+    assert.equal(outcomeLabels(sp.maxProfit, sp.maxLoss).lossLabel,
+      'Worst outcome (still a profit)');
+    assert.deepEqual(outcomeLabels(null, -500),
+      { profitLabel: 'Max profit', lossLabel: 'Max loss' });
+    const g = pnlGrid(longPut);
+    assert.ok(g.prices[0]! >= 0 && g.values.flat().every(Number.isFinite));
+    assert.ok(g.max < 0, 'long put with premium > strike loses everywhere on the grid');
+    assert.ok(pnlGrid(shortPut).min > 0, 'short put mirror profits everywhere');
+  });
+
+  it('extreme premium (call): axis ticks stay compact, distinct, non-overlapping', () => {
+    const g = pnlGrid({ ...base, premium: 1e9 });
+    const lo = g.prices[0]!;
+    const hi = g.prices[g.prices.length - 1]!;
+    assert.ok(Number.isFinite(hi) && hi > 1e9);
+    const widthOf = (label: string) => label.length * 6;
+    const ticks = layoutPriceTicks(lo, hi, 46, 546, widthOf, 2, 554);
+    assert.ok(ticks.length >= 2);
+    assert.equal(new Set(ticks.map((t) => t.label)).size, ticks.length, 'distinct labels');
+    for (let k = 1; k < ticks.length; k++) {
+      assert.ok(ticks[k]!.labelX >= ticks[k - 1]!.labelX + ticks[k - 1]!.width + 6,
+        JSON.stringify(ticks));
+    }
+    for (const t of ticks) assert.ok(t.labelX >= 2 && t.labelX + t.width <= 554);
+    assert.ok(ticks.every((t) => t.label.length <= 8), JSON.stringify(ticks.map((t) => t.label)));
+    // Narrow plot: interior ticks dropped, endpoints kept, still no overlap.
+    const narrow = layoutPriceTicks(70, 135, 46, 106, widthOf, 2, 114);
+    assert.ok(narrow.length >= 2 && narrow.length < 5, JSON.stringify(narrow));
+    for (let k = 1; k < narrow.length; k++) {
+      assert.ok(narrow[k]!.labelX >= narrow[k - 1]!.labelX + narrow[k - 1]!.width + 6);
+    }
+  });
+
+  it('tiny prices: tick labels carry enough decimals to stay distinct', () => {
+    const g = pnlGrid({ ...base, spot: 0.0001, strike: 0.0001, premium: 0.00001 });
+    const ticks = layoutPriceTicks(g.prices[0]!, g.prices[g.prices.length - 1]!,
+      46, 546, (label) => label.length * 6, 2, 554);
+    assert.equal(new Set(ticks.map((t) => t.label)).size, ticks.length, JSON.stringify(ticks));
+    assert.ok(ticks.some((t) => t.label !== '0'));
+    assert.equal(formatAxisPrice(0, 100), '0');
+    assert.match(formatPrice(1.25e9), /B$/);
+    assert.equal(formatPrice(0.000123), '0.000123');
+    assert.equal(formatMoney(null), 'Unlimited');
+    assert.match(formatMoney(2.5e9), /^\+2\.5B$/);
+    assert.equal(formatMoney(-500), '-500');
+  });
+
+  it('marker labels fall back to short forms on a narrow plot', () => {
+    const widthOf = (label: string) => label.length * 6;
+    const labels = layoutMarkerLabels([
+      { x: 50, label: 'Spot', shortLabel: 'S' },
+      { x: 52, label: 'Strike', shortLabel: 'K' },
+      { x: 90, label: 'Break-even', shortLabel: 'BE' },
+    ], 46, 150, widthOf);
+    assert.deepEqual(labels.map((g) => g.label), ['S=K', 'BE']);
+    for (const g of labels) assert.ok(g.labelX >= 46 && g.labelX + g.width <= 150);
+    assert.ok(labels[0]!.labelX + labels[0]!.width + 6 <= labels[1]!.labelX);
+  });
+
+  it('clearing a field keeps the last valid value (no zero collapse)', () => {
+    for (const draft of ['', ' ', '-', '.', 'abc', '1e', '0x10', 'NaN', 'Infinity']) {
+      const r = resolveOptionDraft('spot', draft, '100');
+      assert.equal(r.valid, false, JSON.stringify(draft));
+      assert.equal(r.value, 100);
+      assert.equal(r.lastValid, '100');
+    }
+    // Zero/negative are invalid only where the domain forbids them.
+    assert.equal(parseOptionField('spot', '0'), null);
+    assert.equal(parseOptionField('strike', '-5'), null);
+    assert.equal(parseOptionField('premium', '0'), 0);
+    assert.equal(parseOptionField('days', '0'), 0);
+    assert.equal(parseOptionField('iv', '0'), 0);
+    assert.equal(parseOptionField('rate', '-1.5'), -1.5);
+    assert.equal(parseOptionField('premium', '-1'), null);
+    // A valid draft becomes the new last-valid; partial-typing '1.' is valid.
+    assert.deepEqual(resolveOptionDraft('spot', '2650.5', '100'),
+      { value: 2650.5, valid: true, lastValid: '2650.5' });
+    assert.equal(resolveOptionDraft('spot', '1.', '100').valid, true);
+    // Corrupt last-valid itself falls back to the field default.
+    assert.equal(resolveOptionDraft('spot', '', 'garbage').value, 100);
+    // Model input from last-valid fields is unaffected by an empty draft
+    // because the draft never reaches it.
+    const input = optionInputFromFields('long-call', { ...OPTION_FIELD_DEFAULTS, spot: '' });
+    assert.equal(input.spot, 100);
+  });
+
+  it('storage: roundtrip, corrupt/version/bogus data fall back, never throws', () => {
+    const { map, storage } = fakeStorage();
+    const state = {
+      strategy: 'short-put' as const,
+      fields: { ...OPTION_FIELD_DEFAULTS, spot: '2650', premium: '12.5' },
+    };
+    assert.equal(saveOptionState(storage, state), true);
+    assert.deepEqual(loadOptionState(storage), state);
+
+    // Corrupt JSON and wrong version -> full defaults.
+    map.set(OPTION_STORAGE_KEY, '{not json');
+    assert.deepEqual(loadOptionState(storage), defaultOptionPanelState());
+    map.set(OPTION_STORAGE_KEY, JSON.stringify({ v: 99, strategy: 'short-put', fields: state.fields }));
+    assert.deepEqual(loadOptionState(storage), defaultOptionPanelState());
+    map.set(OPTION_STORAGE_KEY, JSON.stringify('a string'));
+    assert.deepEqual(loadOptionState(storage), defaultOptionPanelState());
+
+    // Bogus strategy / corrupt fields default individually, valid ones kept.
+    map.set(OPTION_STORAGE_KEY, JSON.stringify({
+      v: 1, strategy: 'bogus',
+      fields: { spot: '2650', strike: '', premium: 'abc', days: -3, iv: '45' },
+    }));
+    const loaded = loadOptionState(storage);
+    assert.equal(loaded.strategy, 'long-call');
+    assert.equal(loaded.fields.spot, '2650');
+    assert.equal(loaded.fields.strike, OPTION_FIELD_DEFAULTS.strike);
+    assert.equal(loaded.fields.premium, OPTION_FIELD_DEFAULTS.premium);
+    assert.equal(loaded.fields.days, OPTION_FIELD_DEFAULTS.days);
+    assert.equal(loaded.fields.iv, '45');
+
+    // Throwing storage (privacy mode / quota) and missing storage.
+    const throwing: OptionStorageLike = {
+      getItem: () => { throw new Error('denied'); },
+      setItem: () => { throw new Error('quota'); },
+    };
+    assert.deepEqual(loadOptionState(throwing), defaultOptionPanelState());
+    assert.equal(saveOptionState(throwing, state), false);
+    assert.deepEqual(loadOptionState(null), defaultOptionPanelState());
+    assert.equal(saveOptionState(undefined, state), false);
+
+    // An empty field can never be persisted (would resurrect the collapse).
+    const clean = fakeStorage();
+    saveOptionState(clean.storage,
+      { strategy: 'long-call', fields: { ...OPTION_FIELD_DEFAULTS, spot: '' } });
+    assert.equal(loadOptionState(clean.storage).fields.spot, OPTION_FIELD_DEFAULTS.spot);
+  });
+
+  it('storage: legacy per-field keys migrate, invalid legacy values default', () => {
+    const { storage } = fakeStorage({
+      'tt.options.strategy': 'long-put',
+      'tt.options.spot': '180',
+      'tt.options.strike': '',
+      'tt.options.premium': '7',
+    });
+    const loaded = loadOptionState(storage);
+    assert.equal(loaded.strategy, 'long-put');
+    assert.equal(loaded.fields.spot, '180');
+    assert.equal(loaded.fields.strike, OPTION_FIELD_DEFAULTS.strike);
+    assert.equal(loaded.fields.premium, '7');
+    const bogus = fakeStorage({ 'tt.options.strategy': 'yolo' });
+    assert.equal(loadOptionState(bogus.storage).strategy, 'long-call');
   });
 });
