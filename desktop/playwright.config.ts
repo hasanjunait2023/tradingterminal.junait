@@ -47,7 +47,7 @@ export default defineConfig({
   webServer: {
     command: 'node scripts/e2e-stack.mjs',
     url: 'http://localhost:5173',
-    reuseExistingServer: !CI,
+    reuseExistingServer: false, // P1 review: never reuse a dev stack (could hold real accounts)
     timeout: 180_000,
     stdout: 'pipe',
     stderr: 'pipe',

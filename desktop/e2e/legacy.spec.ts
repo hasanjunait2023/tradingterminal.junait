@@ -40,6 +40,21 @@ function ensureTestsUiNodeModules() {
     process.platform === 'win32' ? 'junction' : 'dir');
 }
 
+
+// Fail-closed paper-only preflight (review P1): legacy scripts click send,
+// so every account on the engine must be simulator/demo before any runs.
+test.beforeAll(async () => {
+  const res = await fetch('http://127.0.0.1:8765/accounts', { headers: { 'X-TT-Token': 'dev' } });
+  expect(res.ok, 'accounts preflight failed').toBe(true);
+  const body: any = await res.json();
+  const accounts = Array.isArray(body) ? body : body.accounts ?? [];
+  expect(accounts.length, 'no accounts on e2e engine').toBeGreaterThan(0);
+  for (const a of accounts) {
+    const kind = String(a.platform ?? a.kind ?? a.type ?? '').toLowerCase();
+    expect(['sim','simulator','demo','paper'].some(k=>kind.includes(k)), `non-paper account in e2e: ${JSON.stringify(a).slice(0,200)}`).toBe(true);
+  }
+});
+
 for (const name of scripts) {
   test(`legacy ${name}`, async ({}, testInfo) => {
     test.setTimeout(240_000);
