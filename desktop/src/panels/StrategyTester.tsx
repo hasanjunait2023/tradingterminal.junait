@@ -7,7 +7,7 @@ import { useApp, toast } from '../lib/store';
 import { getWorkspace } from '../lib/chartBridge';
 import { PINE_TEMPLATES, RULE_TEMPLATES } from '../lib/pineLibrary';
 import { PineEditor } from './PineEditor';
-import { clearTiles, publishTiles, tilesFromPlots } from './pineTiles';
+import { clearTiles, publishTiles, tilesFromPlots } from './pineTilesModel';
 import { CostsView, DataSourceLine, ForwardTests, PineRepaintCheck, RulesResearch } from './ResearchTools';
 import { realismLine } from '../lib/repaintCheck';
 import './panels.css';

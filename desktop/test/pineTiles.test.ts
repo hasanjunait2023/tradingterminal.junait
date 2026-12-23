@@ -5,7 +5,7 @@ import {
   MAX_CHART_SERIES, MAX_SERIES_POINTS, MAX_TABLE_COLS, MAX_TABLE_ROWS, MAX_TILES,
   TileBus, cleanTileText, downsamplePoints, fmtTileCell, parseTileDirective,
   sanitizeTiles, tileChartScale, tilesFromPlots, type ChartTile,
-} from '../src/panels/pineTiles.ts';
+} from '../src/panels/pineTilesModel.ts';
 
 const pts = (n: number, f: (i: number) => number | null = (i) => i) =>
   Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60_000, value: f(i) }));

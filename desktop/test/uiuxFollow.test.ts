@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { wrapFocusIndex, insertDialogEntry, isTopmostDialog } from '../src/panels/dialogFocus.ts';
-import { loadError } from '../src/panels/panelState.ts';
+import { loadError } from '../src/panels/panelStateModel.ts';
 
 const src = join(import.meta.dirname, '..', 'src');
 const read = (rel: string) => readFileSync(join(src, rel), 'utf8');

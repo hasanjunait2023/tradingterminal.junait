@@ -11,8 +11,8 @@ import {
   OPTION_STRATEGIES, breakEven, isLong, layoutMarkerLabels, maxProfitLoss, optionDelta, pnlColor,
   pnlGrid, probabilityOfProfit, sanitizeOptionInput, theoreticalPrice,
   type OptionInput, type OptionStrategy,
-} from './optionsPnl';
-import './optionsPnl.css';
+} from './optionsPnlModel';
+import './options-pnl.css';
 
 const store = (k: string, d: string) => localStorage.getItem(`tt.options.${k}`) ?? d;
 const keep = (k: string, v: string) => localStorage.setItem(`tt.options.${k}`, v);

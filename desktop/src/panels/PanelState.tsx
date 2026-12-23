@@ -6,7 +6,7 @@
 // their last good data and only use this when there is nothing to show, or
 // as a one-line muted note under data that may be stale.
 import type { ReactNode } from 'react';
-export { loadError } from './panelState';
+export { loadError } from './panelStateModel';
 
 export function PanelState({ message, onRetry, children }: {
   message: string;

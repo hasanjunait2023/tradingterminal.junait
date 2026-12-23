@@ -4,7 +4,7 @@ import {
   OPTION_CAPS, breakEven, bsPrice, layoutMarkerLabels, maxProfitLoss, normCdf, optionDelta, pnlAt,
   pnlColor, pnlGrid, probabilityOfProfit, sanitizeOptionInput, theoreticalPrice,
   type OptionInput,
-} from '../src/panels/optionsPnl.ts';
+} from '../src/panels/optionsPnlModel.ts';
 
 const base: OptionInput = {
   strategy: 'long-call', spot: 100, strike: 100, premium: 5,

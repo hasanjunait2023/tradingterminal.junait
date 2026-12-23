@@ -6,7 +6,7 @@ import { memo, useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   fmtTileCell, getTilesSnapshot, subscribeTiles, tileChartScale,
   type ChartTile, type TableTile, type Tile,
-} from './pineTiles';
+} from './pineTilesModel';
 
 const SERIES_COLORS = ['#6e9fff', '#16a58c', '#e2a03a', '#f23645', '#9c7bff', '#00bcd4', '#f7b500', '#ff7ab6', '#8b9099', '#4caf7d'];
 
