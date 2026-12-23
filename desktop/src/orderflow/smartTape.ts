@@ -77,6 +77,7 @@ export interface TapeSpeed {
 const MAX_ENTRIES = 600;      // clustered entries kept (newest); painting shows ~60
 const MAX_SPEED_PTS = 20000;  // raw print timestamps for the speed windows (30s of a wild stream)
 const ABS_COOLDOWN_MS = 10_000;
+const MAX_ROW_MAP = 512;      // distinct rows tracked for absorption / cooldowns (hard cap, batch-evicted)
 
 interface RowFlow { t: number; qty: number; buy: boolean } // one aggressive print, for absorption
 interface RowAgg { list: RowFlow[]; head: number; buy: number; sell: number } // running sums + head index: O(1) per print, no array shifting
@@ -167,8 +168,15 @@ export class SmartTape {
       if (f.buy) ra.buy -= f.qty; else ra.sell -= f.qty;
     }
     if (ra.head > 1024 && ra.head * 2 > ra.list.length) { ra.list = ra.list.slice(ra.head); ra.head = 0; }
-    if (this.rowFlow.size > 512) { // bound memory on a runaway stream: drop the stalest rows
+    if (this.rowFlow.size > MAX_ROW_MAP) { // bound memory on a runaway stream: stale rows first,
       for (const [r, a] of this.rowFlow) if (a.head >= a.list.length || a.list[a.list.length - 1].t < cut) this.rowFlow.delete(r);
+      // then, if every row is still fresh (price sprinting through new rows), evict the
+      // least-recently-active down to 7/8 of the cap so this sort stays amortised.
+      if (this.rowFlow.size > MAX_ROW_MAP) {
+        const byAge = [...this.rowFlow.entries()]
+          .sort((a, b) => a[1].list[a[1].list.length - 1].t - b[1].list[b[1].list.length - 1].t);
+        for (let i = 0, drop = this.rowFlow.size - Math.floor(MAX_ROW_MAP * 7 / 8); i < drop; i++) this.rowFlow.delete(byAge[i][0]);
+      }
     }
     if (this.bigTrade <= 0) return false;
     const agg = buy ? ra.buy : ra.sell;
@@ -179,6 +187,13 @@ export class SmartTape {
     const lastFired = this.absFiredAt.get(row) ?? -Infinity;
     if (t - lastFired < ABS_COOLDOWN_MS) return false;
     this.absFiredAt.set(row, t);
+    if (this.absFiredAt.size > MAX_ROW_MAP) { // cooldown memory is capped like rowFlow:
+      for (const [r, fired] of this.absFiredAt) if (t - fired >= ABS_COOLDOWN_MS) this.absFiredAt.delete(r);
+      if (this.absFiredAt.size > MAX_ROW_MAP) { // all still cooling down: oldest firings go first
+        const byAge = [...this.absFiredAt.entries()].sort((a, b) => a[1] - b[1]);
+        for (let i = 0, drop = this.absFiredAt.size - Math.floor(MAX_ROW_MAP * 7 / 8); i < drop; i++) this.absFiredAt.delete(byAge[i][0]);
+      }
+    }
     return true;
   }
 
