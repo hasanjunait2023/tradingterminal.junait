@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, onEvent } from '../lib/api';
 import { setState, toast, warn } from '../lib/store';
+import { StaleNote, loadError } from './PanelState';
+import { useDialogFocus } from './dialogFocus';
 import { ageLabel, isStale, itemLabel, normalizeSignal, stripSummary, type Signal, type SignalItem, type SignalStatus } from './signals';
 
 /** Seating Time result in the top bar's empty space: session + GO/WAIT/SKIP counts.
@@ -94,6 +96,9 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
   onSignal: (s: Signal) => void;
 }) {
   const [history, setHistory] = useState<Signal[]>([]);
+  const [histErr, setHistErr] = useState('');
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(panelRef, onClose); // popover: focus in, Escape out, focus back to the strip
   const [showJson, setShowJson] = useState(false);
   const [running, setRunning] = useState(false);
   const [view, setView] = useState<Signal | null>(null);
@@ -101,12 +106,9 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
 
   useEffect(() => {
     api<{ signals: any[] }>('/signals/history?limit=20')
-      .then((r) => setHistory(r.signals.map(normalizeSignal).filter(Boolean) as Signal[]))
-      .catch(() => {});
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [onClose]);
+      .then((r) => { setHistory(r.signals.map(normalizeSignal).filter(Boolean) as Signal[]); setHistErr(''); })
+      .catch((e) => setHistErr(loadError('Signal history', e)));
+  }, []);
 
   async function runHi() {
     setRunning(true);
@@ -160,7 +162,7 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
   return (
     <>
       <div className="sig-backdrop" onClick={onClose} />
-      <div className="signals-panel" role="dialog" aria-label="Seating Time signals">
+      <div ref={panelRef} tabIndex={-1} className="signals-panel" role="dialog" aria-label="Seating Time signals">
         <div className="sig-head">
           <div>
             <b>🎯 {shown ? `${shown.session}${shown.clock ? ` · ${shown.clock}` : ''}` : 'Seating Time'}</b>
@@ -194,6 +196,7 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
           ))}
 
 
+        {histErr && <StaleNote message={`${histErr} The latest result above is unaffected.`} />}
         {history.length > 1 && (
           <div className="sig-history">
             <h4>History</h4>

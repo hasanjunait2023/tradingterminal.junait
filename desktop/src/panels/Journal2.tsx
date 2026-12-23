@@ -11,6 +11,8 @@ import {
   type MissedForm, type MissedOutcome, type Tilt,
 } from './journalMetrics';
 import './journal2.css';
+import { useDialogFocus } from './dialogFocus';
+import { StaleNote, loadError } from './PanelState';
 
 const tz = () => -new Date().getTimezoneOffset();
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -149,7 +151,11 @@ export function ShotStrip({ t }: { t: JTrade }) {
   const [auto, setAuto] = useState(autoShotsOn);
   const file = useRef<HTMLInputElement>(null);
   const path = `/journal/media/${encodeURIComponent(t.account_id)}/${t.position_id}`;
-  const load = () => api<Shot[]>(path).then((x) => setShots(Array.isArray(x) ? x : [])).catch(() => {});
+  const [loadErr, setLoadErr] = useState('');
+  const lightboxRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(lightboxRef, () => setBig(''), { active: !!big }); // focus in, Escape out, focus back to the thumbnail
+  const load = () => api<Shot[]>(path).then((x) => { setShots(Array.isArray(x) ? x : []); setLoadErr(''); })
+    .catch((e) => setLoadErr(loadError('Screenshots', e)));
   useEffect(() => {
     load();
     const off = onEvent((e) => { if (e.type === 'journal_media' && e.account_id === t.account_id && Number(e.position_id) === t.position_id) load(); });
@@ -197,6 +203,7 @@ export function ShotStrip({ t }: { t: JTrade }) {
           </div>
         ))}
       </div>
+      {loadErr && <StaleNote message={`${loadErr} "No picture" below may just mean they could not be fetched.`} onRetry={load} />}
       <div className="jx-shots-actions">
         <button onClick={fromChart} disabled={busy}>Add screenshot</button>
         <button onClick={() => file.current?.click()} disabled={busy}>Upload picture</button>
@@ -204,7 +211,7 @@ export function ShotStrip({ t }: { t: JTrade }) {
         <label className="jx-auto jx-small"><input type="checkbox" checked={auto} onChange={(e) => { setAutoShots(e.target.checked); setAuto(e.target.checked); }} /> Take entry and exit pictures automatically</label>
       </div>
       {big && createPortal(
-        <div className="jx-lightbox" role="dialog" aria-label="Screenshot" onMouseDown={() => setBig('')} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setBig(''); } }} tabIndex={-1}>
+        <div ref={lightboxRef} className="jx-lightbox" role="dialog" aria-modal="true" aria-label="Screenshot" onMouseDown={() => setBig('')} tabIndex={-1}>
           <img src={big} alt="Screenshot, full size" />
         </div>, document.body)}
     </section>

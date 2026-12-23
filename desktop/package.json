@@ -12,6 +12,7 @@
     "start": "electron .",
     "dist": "node scripts/dist.mjs",
     "test": "node --experimental-strip-types --no-warnings --test \"test/**/*.test.ts\"",
+    "test:coverage": "node -e \"require('fs').mkdirSync('coverage',{recursive:true})\" && node --experimental-strip-types --no-warnings --experimental-test-coverage --test-coverage-include='src/**/*.ts' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test \"test/**/*.test.ts\"",
     "pine-worker": "node scripts/extract-pine-worker.mjs",
     "predev": "npm run pine-worker",
     "prebuild": "npm run pine-worker",

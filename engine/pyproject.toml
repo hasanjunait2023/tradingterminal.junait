@@ -37,9 +37,11 @@ omit = ["*/tests/*"]
 [tool.coverage.report]
 show_missing = false
 skip_covered = false
-# No floor yet: CI publishes the per-module table first (A-4). Ratchet: after the first
-# baseline is recorded, set fail_under to (baseline - 2) and raise it as coverage grows;
-# a floor on risk.py specifically needs a separate per-file check, not this global one.
+# The floor lives in scripts/coverage-baseline.json, enforced by
+# scripts/coverage_budget.py (docs/COVERAGE.md, A-4 baseline 2026-12-23), not
+# here: fail_under would also fire on Windows CI, where win32-only paths make
+# the number legitimately different from the Linux baseline. A floor on
+# risk.py specifically needs a separate per-file check, not this global one.
 fail_under = 0
 exclude_lines = [
     "pragma: no cover",

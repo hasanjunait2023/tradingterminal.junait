@@ -9,7 +9,9 @@ Everything runs on your PC. Passwords and API keys stay in Windows Credential Ma
   evidence tiers in `PARITY.md`). Replay, multi-chart, seconds and tick charts from MT5 tick history.
 - Trader indicators from your TradingView chart: EMA stack, EMA 9/15 cross with 200 filter, UT Bot style ATR trail,
   MTF EMA200 trend panel (ADX, score, signal), MTF EMA alignment, FX strength ranking from 28 pairs.
-- Pine Editor (PineTS) with 28 templates (26 strategies, 2 indicators) and a strategy tester.
+- Pine Editor (PineTS) with 36 templates (34 strategies, 2 indicators), 9 engine rule templates and a strategy tester.
+- News panel: 13 free RSS feeds (FX wires, Fed/ECB/BoE, markets, crypto, oil) with dedupe, currency/symbol tags,
+  keyword importance and stale marking. Free RSS only — not a real-time pro wire.
 - Order form (Exness-style), one-click strip on the chart, positions with bulk close, SL/TP lines you drag.
 - Status bar (equity, free margin, balance, margin, margin level, leverage, total P/L), notification bell,
   light/dark theme, sounds, shortcuts sheet (Ctrl+/), export/import of your layouts.

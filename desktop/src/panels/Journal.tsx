@@ -7,6 +7,8 @@ import { toast, useApp } from '../lib/store';
 import './journal.css';
 import { EffCell, EffFacts, MissedTab, ReplayButtons, ReviewTab, ShotStrip, TiltCard } from './Journal2';
 import { tradesToCsv } from './journalMetrics';
+import { useDialogFocus } from './dialogFocus';
+import { StaleNote, loadError } from './PanelState';
 
 // ----- types ------------------------------------------------------------------------------------
 interface Trade {
@@ -109,8 +111,20 @@ export function Journal() {
   const [syncing, setSyncing] = useState(false);
   const reload = () => setRev((r) => r + 1);
 
-  useEffect(() => { api<Source[]>('/journal/sources').then((s) => setSources(Array.isArray(s) ? s : [])).catch(() => {}); }, [rev]);
-  useEffect(() => { api<Playbook[]>('/journal/playbooks').then((b) => setBooks(Array.isArray(b) ? b : [])).catch(() => {}); }, []);
+  // Sources and playbooks fail independently, so each keeps its own error:
+  // a shared one let a sources success clear a playbooks failure (and the
+  // playbooks load never re-ran on Retry). Retry bumps metaRev, which
+  // refetches both; rev alone (trade closed, sync) refetches sources only.
+  const [sourcesErr, setSourcesErr] = useState('');
+  const [booksErr, setBooksErr] = useState('');
+  const [metaRev, setMetaRev] = useState(0);
+  const retryMeta = () => setMetaRev((r) => r + 1);
+  useEffect(() => { api<Source[]>('/journal/sources')
+    .then((s) => { setSources(Array.isArray(s) ? s : []); setSourcesErr(''); })
+    .catch((e) => setSourcesErr(loadError('Journal sources', e))); }, [rev, metaRev]);
+  useEffect(() => { api<Playbook[]>('/journal/playbooks')
+    .then((b) => { setBooks(Array.isArray(b) ? b : []); setBooksErr(''); })
+    .catch((e) => setBooksErr(loadError('Journal playbooks', e))); }, [metaRev]);
   useEffect(() => onEvent((e) => { if (e.type === 'trade_closed') reload(); }), []);
 
   const options = useMemo(() => {
@@ -148,6 +162,8 @@ export function Journal() {
 
   return (
     <div className="journal">
+      {sourcesErr && <StaleNote message={`${sourcesErr} Imported statements may be missing from the Source list.`} onRetry={retryMeta} />}
+      {booksErr && <StaleNote message={`${booksErr} Playbooks may be missing from the Playbooks tab and the trade editor.`} onRetry={retryMeta} />}
       <div className="panel-bar wrap jr-head">
         <nav className="tabs" role="tablist" aria-label="Journal views">
           {TABS.map(([k, label]) => (
@@ -492,29 +508,14 @@ function PlaybooksTab({ books, onSaved }: { books: Playbook[]; onSaved: (b: Play
 let dlgSeq = 0;
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
   const [id] = useState(() => `jr-dlg-${++dlgSeq}`);
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    const el = ref.current;
-    (el?.querySelector('.jr-modal-body input, .jr-modal-body select, .jr-modal-body textarea, .jr-modal-body button') as HTMLElement | null)?.focus();
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); close.current(); }
-      if (e.key === 'Tab' && el) { // keep focus inside the dialog
-        const f = [...el.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select, textarea, [tabindex="0"]')];
-        if (!f.length) return;
-        const a = f[0]!, z = f[f.length - 1]!;
-        if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
-        else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
-      }
-    };
-    window.addEventListener('keydown', key, true);
-    return () => { window.removeEventListener('keydown', key, true); prev?.focus?.(); };
+  useDialogFocus(ref, onClose); // trap + Escape + return focus, same as every modal
+  useEffect(() => { // first field in the body, not the close button
+    (ref.current?.querySelector('.jr-modal-body input, .jr-modal-body select, .jr-modal-body textarea, .jr-modal-body button') as HTMLElement | null)?.focus();
   }, []);
   return createPortal(
     <div className="modal jr-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} className={`modal-card jr-modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={id}>
+      <div ref={ref} tabIndex={-1} className={`modal-card jr-modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={id}>
         <div className="jr-modal-head"><h3 id={id}>{title}</h3><button className="x" aria-label="Close" title="Close" onClick={onClose}>✕</button></div>
         <div className="jr-modal-body">{children}</div>
       </div>

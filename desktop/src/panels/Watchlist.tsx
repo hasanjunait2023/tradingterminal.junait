@@ -9,6 +9,7 @@ import {
 } from './watchlistRules';
 import { PAIR_TAB_EVENT, pairTabQueue } from './chartTabs';
 import './watchlist.css';
+import { StaleNote, loadError } from './PanelState';
 
 // Boss's watchlist (2026-12-22 screenshots): grouped pairs, colour flags, custom lists,
 // Symbol | Last | Chg | Chg%. No lag/blinking: each row subscribes ONLY to its own quote
@@ -32,12 +33,16 @@ export function Watchlist() {
   const [menu, setMenu] = useState(false);
   const [ctx, setCtx] = useState<{ sym: string; x: number; y: number } | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
+  const [statsErr, setStatsErr] = useState('');
+  const [symErr, setSymErr] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { localStorage.setItem('tt.watchlist.v1', JSON.stringify(st)); }, [st]);
   useEffect(() => {
     if (!acc) return;
-    api<string[]>(`/symbols/${encodeURIComponent(acc)}`).then(setAll).catch(() => setAll(null));
+    api<string[]>(`/symbols/${encodeURIComponent(acc)}`)
+      .then((s) => { setAll(s); setSymErr(''); })
+      .catch((e) => { setAll(null); setSymErr(loadError('The account symbol list', e)); });
   }, [acc]);
 
   const list = activeList(st);
@@ -64,7 +69,8 @@ export function Watchlist() {
     if (!acc || !watchKey) return;
     const syms = watchKey.split(',');
     const loadStats = () => api<any[]>('/screener', { json: { account_id: acc, symbols: syms, timeframe: '1D' } })
-      .then((rows) => setStats(Object.fromEntries(rows.map((r) => [r.symbol, r])))).catch(() => {});
+      .then((rows) => { setStats(Object.fromEntries(rows.map((r) => [r.symbol, r]))); setStatsErr(''); })
+      .catch((e) => setStatsErr(loadError('Day change and ratings', e)));
     loadStats();
     const t = setInterval(loadStats, 30_000);
     return () => clearInterval(t);
@@ -184,6 +190,8 @@ export function Watchlist() {
         </div>
       )}
 
+      {symErr && <StaleNote message={`${symErr} Symbols are shown unlocked; availability cannot be checked.`} />}
+      {statsErr && <StaleNote message={`${statsErr} Prices still update; change and rating may be missing or stale.`} />}
       <div className="wl-scroll">
         <table>
           <thead><tr>
@@ -210,7 +218,7 @@ export function Watchlist() {
                 ))}
               </Fragment>
             ))}
-            {!visible.length && <tr><td colSpan={5} className="muted">No symbols — use + to add.</td></tr>}
+            {!visible.length && <tr><td colSpan={5} className="placeholder">No symbols in this list. Use + to add one; its live price will appear here.</td></tr>}
           </tbody>
         </table>
       </div>

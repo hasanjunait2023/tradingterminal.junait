@@ -1,6 +1,6 @@
 // Strategy and indicator templates for the Pine editor, written for this app (open logic, not
 // copies of anyone's script). Each strategy risks a fixed % of equity per trade with a stop.
-import { CLASSIC_STRATEGIES } from './pineStrategies';
+import { CLASSIC_STRATEGIES } from './pineStrategies.ts';
 
 export interface PineTemplate { id: string; name: string; kind: 'strategy' | 'indicator'; source: string }
 
@@ -201,5 +201,37 @@ export const RULE_TEMPLATES: Record<string, unknown> = {
     long: { left: { src: 'close' }, op: 'crosses_above', right: { ind: 'supertrend', len: 10, mult: 3 } },
     short: { left: { src: 'close' }, op: 'crosses_below', right: { ind: 'supertrend', len: 10, mult: 3 } },
     stop: { atr: 2 }, target: { r: 3 }, risk_pct: 1,
+  },
+  'MACD cross below zero with EMA 100 filter': {
+    name: 'MACD cross',
+    long: { all: [{ left: { ind: 'macd', fast: 12, slow: 26, signal: 9, out: 'macd' }, op: 'crosses_above', right: { ind: 'macd', fast: 12, slow: 26, signal: 9, out: 'signal' } }, { left: { ind: 'macd', out: 'macd' }, op: '<', right: { value: 0 } }, { left: { src: 'close' }, op: '>', right: { ind: 'ema', len: 100 } }] },
+    short: { all: [{ left: { ind: 'macd', fast: 12, slow: 26, signal: 9, out: 'macd' }, op: 'crosses_below', right: { ind: 'macd', fast: 12, slow: 26, signal: 9, out: 'signal' } }, { left: { ind: 'macd', out: 'macd' }, op: '>', right: { value: 0 } }, { left: { src: 'close' }, op: '<', right: { ind: 'ema', len: 100 } }] },
+    stop: { atr: 1.5 }, target: { r: 2 }, risk_pct: 1,
+  },
+  'CCI 100 re-entry with EMA 200 filter': {
+    name: 'CCI reversion',
+    long: { all: [{ left: { ind: 'cci', len: 20 }, op: 'crosses_above', right: { value: -100 } }, { left: { src: 'close' }, op: '>', right: { ind: 'ema', len: 200 } }] },
+    short: { all: [{ left: { ind: 'cci', len: 20 }, op: 'crosses_below', right: { value: 100 } }, { left: { src: 'close' }, op: '<', right: { ind: 'ema', len: 200 } }] },
+    stop: { atr: 2 }, target: { r: 1.5 }, risk_pct: 1,
+  },
+  'RSI(2) mean reversion with SMA 200 filter': {
+    name: 'RSI(2) reversion',
+    long: { all: [{ left: { ind: 'rsi', len: 2 }, op: '<', right: { value: 10 } }, { left: { src: 'close' }, op: '>', right: { ind: 'sma', len: 200 } }] },
+    short: { all: [{ left: { ind: 'rsi', len: 2 }, op: '>', right: { value: 90 } }, { left: { src: 'close' }, op: '<', right: { ind: 'sma', len: 200 } }] },
+    exit_long: { left: { ind: 'rsi', len: 2 }, op: '>', right: { value: 65 } },
+    exit_short: { left: { ind: 'rsi', len: 2 }, op: '<', right: { value: 35 } },
+    stop: { atr: 2 }, risk_pct: 1,
+  },
+  'EMA 20 pullback continuation (EMA 50 trend)': {
+    name: 'EMA pullback',
+    long: { all: [{ left: { ind: 'ema', len: 20 }, op: '>', right: { ind: 'ema', len: 50 } }, { left: { src: 'close' }, op: 'crosses_above', right: { ind: 'ema', len: 20 } }] },
+    short: { all: [{ left: { ind: 'ema', len: 20 }, op: '<', right: { ind: 'ema', len: 50 } }, { left: { src: 'close' }, op: 'crosses_below', right: { ind: 'ema', len: 20 } }] },
+    stop: { swing: 5 }, target: { r: 2 }, risk_pct: 1,
+  },
+  'VWAP reclaim / reject (session VWAP cross)': {
+    name: 'VWAP reclaim',
+    long: { left: { src: 'close' }, op: 'crosses_above', right: { ind: 'vwap' } },
+    short: { left: { src: 'close' }, op: 'crosses_below', right: { ind: 'vwap' } },
+    stop: { atr: 1.5 }, target: { r: 1.5 }, risk_pct: 1, max_trades_per_day: 2,
   },
 };

@@ -372,4 +372,5 @@ export interface WatchBody {
   account_id: string;
   symbol: string;
   on?: boolean;
+  chart?: boolean;
 }

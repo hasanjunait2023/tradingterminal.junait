@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogFocus } from './dialogFocus';
 import {
   ONBOARDING_KEY, TOUR_STEPS, isLastStep, serializeDismissed, shouldShowTour, stepTo,
 } from './onboarding';
@@ -21,21 +22,15 @@ export function OnboardingTour() {
     setShow(false);
   };
 
-  useEffect(() => {
-    if (!show) return;
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') dismiss(); };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-    // dismiss is stable enough for this one-shot listener
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [show]);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(cardRef, dismiss, { active: show });
 
   if (!show) return null;
   const s = TOUR_STEPS[step];
   const last = isLastStep(step);
   return (
     <div className="modal onboarding" onClick={dismiss}>
-      <div className="modal-card onboarding-card" role="dialog" aria-modal="true"
+      <div ref={cardRef} tabIndex={-1} className="modal-card onboarding-card" role="dialog" aria-modal="true"
         aria-labelledby="onboarding-title" onClick={(e) => e.stopPropagation()}>
         <div className="panel-bar">
           <b id="onboarding-title">{s.title}</b>

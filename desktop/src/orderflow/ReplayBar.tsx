@@ -7,6 +7,7 @@ import { toast } from '../lib/store';
 import type { OrderFlowModel } from './model';
 import { REPLAY_SPEEDS, fmtBytes, fmtClock, fmtDuration, fromSlider, localMinute, nextSpeed, parseRange, sessionLabel, toSlider, type SessionMeta } from './replayUtil';
 import './orderflow-extra.css';
+import { loadError } from '../panels/PanelState';
 
 interface Props {
   source: string; symbol: string; streamKey: string; model: OrderFlowModel;
@@ -22,6 +23,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
   const [caps, setCaps] = useState<{ session_cap: number; total_cap: number; retention_days: number } | null>(null);
   const [active, setActive] = useState<RecInfo[]>([]);
   const [jobs, setJobs] = useState<BfJob[]>([]);
+  const [recErr, setRecErr] = useState('');
   const [menu, setMenu] = useState<'' | 'sessions' | 'backfill'>('');
   const [st, setSt] = useState<Status | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
@@ -31,7 +33,8 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
   const busy = useRef(false);
 
   const refresh = useCallback(() => {
-    api('/orderflow/recordings').then((r) => { setSessions(r.sessions); setActive(r.active); setJobs(r.backfills); setCaps(r.settings); }).catch(() => {});
+    api('/orderflow/recordings').then((r) => { setSessions(r.sessions); setActive(r.active); setJobs(r.backfills); setCaps(r.settings); setRecErr(''); })
+      .catch((e) => setRecErr(loadError('Recordings', e)));
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
@@ -138,7 +141,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
         {menu === 'sessions' ? (
           <div className="menu rp-menu">
             {caps ? <div className="muted rp-caps">Recordings: {fmtBytes(sessions.reduce((a, s) => a + (s.bytes || 0), 0))} used · cap {fmtBytes(caps.session_cap)} per session, {fmtBytes(caps.total_cap)} in all · kept {caps.retention_days} days</div> : null}
-            {!sessions.length ? <div className="muted rp-empty">No recordings yet. Press Record, or backfill a range of Binance trades.</div> : null}
+            {!sessions.length ? <div className="muted rp-empty">{recErr ? `${recErr} An empty list here does not mean there are none.` : 'No recordings yet. Press Record, or backfill a range of Binance trades.'}</div> : null}
             {sessions.map((s) => (
               <div key={s.id} className="rp-row">
                 <div className="rp-row-main">
@@ -168,7 +171,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
       {running ? (
         <span className="rp-job">
           backfill {running.symbol} <progress max={1} value={running.progress} /> {Math.round(running.progress * 100)}% · {running.trades.toLocaleString()}
-          <button onClick={() => api('/orderflow/backfill/cancel', { json: { id: running.id } }).catch(() => {})}>Cancel</button>
+          <button onClick={() => api('/orderflow/backfill/cancel', { json: { id: running.id } }).catch((e) => toast(`Cancel backfill: ${e.message}`, 'bad'))}>Cancel</button>
         </span>
       ) : null}
     </div>
