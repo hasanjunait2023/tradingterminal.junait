@@ -38,7 +38,7 @@ import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
 import { dismissToast, answerRemote, useApp } from './lib/store';
 import { BottomChevron, BottomPanelBar } from './panels/BottomPanelBar';
-import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
+import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, tilesMigrationRef, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
 
 // Fallback fills the panel so a first-open chunk load never shifts layout.
 const panelFallback = <div className="muted" style={{ padding: 12, height: '100%', boxSizing: 'border-box' }}>Loading…</div>;
@@ -89,6 +89,7 @@ function preset(api: DockviewApi, ws: string) {
   }
   if (ws === 'quant') {
     api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester' });
+    api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: 'backtest', direction: 'within' }, inactive: true });
     api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'backtest', direction: 'right' } });
     api.addPanel({ id: 'screener', component: 'screener', title: 'Screener', position: { referencePanel: 'backtest', direction: 'below' }, initialHeight: 260 });
     api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'screener', direction: 'within' } });
@@ -150,12 +151,22 @@ export function App() {
     const api = apiRef.current;
     if (!api) return;
     const saved = localStorage.getItem(`tt.layout.${ws}`);
+    let restored = false;
     try {
-      if (saved) api.fromJSON(JSON.parse(saved)); else preset(api, ws);
+      if (saved) { api.fromJSON(JSON.parse(saved)); restored = true; } else preset(api, ws);
     } catch { preset(api, ws); }
     // AI moved to its own left panel (2026-12-22): drop it from any saved dock layout
     const stray = api.getPanel('ai');
     if (stray) api.removePanel(stray);
+    // Tiles tab (2026-12-24): a layout saved before it existed never gains it from
+    // the preset, so add it once into the bottom group (positions, else the quant
+    // strategy tester), inactive so the restored tab stays front. Once only per
+    // workspace: closing the tab afterwards sticks instead of resurrecting.
+    if (restored && !localStorage.getItem(`tt.layout.tilesMigrated.${ws}`)) {
+      const ref = tilesMigrationRef(api.panels.map((p) => p.id));
+      if (ref) api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: ref, direction: 'within' }, inactive: true });
+      if (ref || api.getPanel('tiles')) localStorage.setItem(`tt.layout.tilesMigrated.${ws}`, '1');
+    }
   }, []);
 
   const bottomGroup = useCallback(() => {

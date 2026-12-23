@@ -343,7 +343,8 @@ function PineTab() {
     try {
       attached.current?.remove?.();
       const result = await chart.runScript(src);
-      if (!result.ok) { setErr(String(result.error?.message ?? result.error ?? 'script failed')); return; }
+      // failed re-run: the old script is already removed above, so its tiles must not linger
+      if (!result.ok) { attached.current = null; clearTiles(); setErr(String(result.error?.message ?? result.error ?? 'script failed')); return; }
       attached.current = result;
       const run = result.run;
       // Pine Tiles: tile:-titled plots land in the bottom-panel Tiles tab (snapshot of this run)
@@ -367,7 +368,7 @@ function PineTab() {
           expectancy: closed.length ? (gp - gl) / closed.length : 0, longest_losing_streak: worst,
         },
       });
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { attached.current = null; clearTiles(); setErr((e as Error).message); } finally { setBusy(false); }
   };
 
   return (

@@ -133,10 +133,12 @@ export function PineTiles() {
     );
   }
   return (
-    <div className="pine-tiles">
-      {snap.tiles.map((t: Tile, i) => (t.kind === 'chart'
-        ? <ChartTileView key={`${t.title}-${i}`} tile={t} />
-        : <TableTileView key={`${t.title}-${i}`} tile={t} />))}
+    <div className="pine-tiles-wrap">
+      <div className="pine-tiles">
+        {snap.tiles.map((t: Tile, i) => (t.kind === 'chart'
+          ? <ChartTileView key={`${t.title}-${i}`} tile={t} />
+          : <TableTileView key={`${t.title}-${i}`} tile={t} />))}
+      </div>
       {snap.source && <div className="pine-tiles-source muted">From {snap.source} · snapshot of last run</div>}
     </div>
   );

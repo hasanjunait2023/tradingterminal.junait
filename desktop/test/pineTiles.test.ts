@@ -149,3 +149,20 @@ test('bus: coalesces bursts, drops unchanged payloads, snapshot identity stable'
   unsub();
   bus.dispose();
 });
+
+test('failed Pine re-run clears tiles + attachment on both error paths (source guard)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/panels/StrategyTester.tsx', import.meta.url), 'utf8');
+  assert.match(src, /if \(!result\.ok\) \{ attached\.current = null; clearTiles\(\);/);
+  assert.match(src, /catch \(e\) \{ attached\.current = null; clearTiles\(\); setErr/);
+});
+
+test('source line is a footer under the tiles row, not a flex column (source guard)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const tsx = readFileSync(new URL('../src/panels/PineTiles.tsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.match(tsx, /className="pine-tiles-wrap">\s*<div className="pine-tiles">/);
+  assert.ok(tsx.indexOf('pine-tiles-source') > tsx.indexOf('</div>', tsx.indexOf('pine-tiles">')));
+  assert.match(css, /\.pine-tiles-wrap \{ display:flex; flex-direction:column;/);
+  assert.doesNotMatch(css, /\.pine-tiles-source \{[^}]*align-self/);
+});
