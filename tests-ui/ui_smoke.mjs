@@ -41,3 +41,4 @@ for (let i = 0; i < 30; i++) await page.mouse.move(box.x + box.width / 2 - i * 1
 await page.mouse.up();
 console.log(JSON.stringify({ tChart, bid, preview, disabled, toastText, tAck, rows, idleFps: Math.round(fps), errors: errors.slice(0, 10) }, null, 1));
 await browser.close();
+process.exit(errors.length ? 1 : 0); // CI gate: page errors must fail the run

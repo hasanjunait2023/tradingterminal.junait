@@ -36,3 +36,4 @@ console.log(JSON.stringify(res));
 await page.screenshot({ path: process.argv[2] || '/tmp/ui-draw.png' });
 console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'NO ERRORS');
 await browser.close();
+process.exit(errors.length ? 1 : 0); // CI gate: page errors must fail the run

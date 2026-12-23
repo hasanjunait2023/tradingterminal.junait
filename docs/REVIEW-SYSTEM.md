@@ -74,6 +74,35 @@ build output or symlinks). If rendering is impossible in the current environment
 **not** skipped: the change is labelled "rendered gate pending", merged only on Boss's waiver,
 and the pending gate is the first item of the next session on a machine that can render.
 
+### 2.5 Screenshot gate command (automated pack, 2026-12-23)
+
+```powershell
+node tests-ui/screenshot_gate.mjs            # default pack: docs/evidence/screenshots-<yyyymmdd>/
+node tests-ui/screenshot_gate.mjs --out docs/screens/review/<yyyymmdd>-<branch> --strict
+$env:CHROME_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"  # if discovery fails
+```
+
+- **What it does:** starts Vite + a deterministic in-process **mock engine** (seeded bars/ticks,
+  one demo "Paper (mock)" account, no secrets, no order can be placed), drives headless Chrome
+  over CDP (zero new dependencies; Chrome discovered via `CHROME_PATH`, Playwright's cache, or
+  the usual install paths), and captures: chart workspace + order ticket at 1920×1080 and
+  1366×768, watchlist, AI panel, warnings centre, settings (1366×768, dark), workspace light
+  theme (1366×768), and the phone chart (390×844). Mock numbers prove layout only (§2.2).
+- **Evidence dir:** `--out` holds the PNGs plus `REPORT.md` / `report.json` (commit, Chrome
+  path, per-screen size/colour count, findings, page/console errors, mock routes hit).
+  Commit the pack with the branch when it is the §2.2 evidence; keep PNGs small (the default
+  pack is ~1.2 MB total) and never commit the Chrome profile (it lives in the OS temp dir).
+- **Script pass criteria (exit 0):** every screen renders its expected surface (no blank or
+  near-uniform PNG, chart-sized canvas where a chart belongs), no page errors, no horizontal
+  page overflow, no dialog off-screen, no engine-unreachable copy. **Warnings** (exit 0,
+  `--strict` makes them fail): text under 3:1 contrast, top-bar overlaps, ticket/top-bar
+  controls clipped at the right viewport edge. A warning is a finding for the reviewer to
+  severity-rate (§4), never a silent pass.
+- **The script is not the verdict.** It produces the pack; E2 still requires a non-builder
+  reviewer to open every PNG full-size and run §2.3/§3. First pack:
+  `docs/evidence/screenshots-20261223/` (PASS WITH FINDINGS — order-ticket controls clipped
+  at the right edge of the 280px rail, incl. the BUY quote button at 1920×1080).
+
 ## 3. UX checklist (reviewer runs every line that applies)
 
 ### Hierarchy
@@ -266,3 +295,10 @@ The uiux stream will likely touch tokens (P2-1/P2-9/P3-2), dialogs (P1-4/P2-6), 
 (button elements, aria, Escape, reduced-motion) so they should survive that redesign; if the
 uiux branch lands first, re-check P1-2/P1-4 fixes against its components instead of re-applying
 them blindly. Nothing in this branch changes strategy, risk, sizing or order logic.
+
+## Skill/tool ledger gate (P1-3, Boss order 2026-12-23)
+Every stream adds an entry to docs/SKILL-TOOL-LEDGER.md (skills loaded,
+tools/connectors used, specialist agents, evidence) before merge.
+Reviewer checks the entry exists and is honest ("none"/"not recorded"
+is acceptable, invented usage is a FAIL). Screenshot-gate and E2E
+evidence paths belong in the entry.

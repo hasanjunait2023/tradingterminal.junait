@@ -1,0 +1,667 @@
+{
+ "generatedAt": "2026-12-23T10:13:47.267Z",
+ "commit": "51e8778",
+ "chrome": "/home/hatch/.cache/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell",
+ "dataSource": "MOCK engine (in-process, deterministic) — layout evidence only",
+ "viewports": [
+  "1920x1080",
+  "1366x768",
+  "390x844"
+ ],
+ "shots": [
+  {
+   "file": "workspace-dark-1920x1080.png",
+   "bytes": 173391,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 937,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": [
+    "control clipped at right edge: \"BUY2650.30\" ends 1978px > viewport 1920px"
+   ]
+  },
+  {
+   "file": "workspace-dark-1366x768.png",
+   "bytes": 162430,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 946,
+   "canvases": [
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    }
+   ],
+   "hard": [],
+   "warn": [
+    "control clipped at right edge: \"Hotkeys\" ends 1401px > viewport 1366px",
+    "control clipped at right edge: \"BUY2649.59\" ends 1506px > viewport 1366px",
+    "control clipped at right edge: \"Stop loss up\" ends 1380px > viewport 1366px",
+    "control clipped at right edge: \"Take profit up\" ends 1380px > viewport 1366px"
+   ]
+  },
+  {
+   "file": "watchlist-dark-1366x768.png",
+   "bytes": 151893,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 886,
+   "canvases": [
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "ai-panel-dark-1366x768.png",
+   "bytes": 192396,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 1100,
+   "canvases": [
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    },
+    {
+     "w": 784,
+     "h": 389
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "warnings-dark-1366x768.png",
+   "bytes": 163081,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 965,
+   "canvases": [
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "settings-dark-1366x768.png",
+   "bytes": 147299,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 823,
+   "canvases": [
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    },
+    {
+     "w": 1090,
+     "h": 389
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "workspace-light-1366x768.png",
+   "bytes": 170943,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 922,
+   "canvases": [
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    },
+    {
+     "w": 1008,
+     "h": 324
+    }
+   ],
+   "hard": [],
+   "warn": [
+    "control clipped at right edge: \"BUY2649.59\" ends 1424px > viewport 1366px"
+   ]
+  },
+  {
+   "file": "mobile-chart-dark-390x844.png",
+   "bytes": 16704,
+   "width": 390,
+   "height": 844,
+   "depth": 8,
+   "sampledColors": 83,
+   "canvases": [
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    },
+    {
+     "w": 390,
+     "h": 632
+    }
+   ],
+   "hard": [],
+   "warn": []
+  }
+ ],
+ "pageErrors": [],
+ "consoleErrors": [],
+ "stepErrors": [],
+ "mockRoutesHit": {
+  "/ai/instructions": 2,
+  "/alerts": 20,
+  "/alerts/log": 20,
+  "/backups": 2,
+  "/bars": 26,
+  "/copier": 40,
+  "/copier/links": 21,
+  "/copier/log": 21,
+  "/disk": 6,
+  "/health": 10,
+  "/instrument/mock-paper/XAUUSD": 12,
+  "/journal/playbooks": 12,
+  "/journal/sources": 6,
+  "/journal/tilt": 12,
+  "/journal/trades": 6,
+  "/manage": 6,
+  "/mcp-guard": 15,
+  "/orders/preview": 6,
+  "/orders/unknown": 12,
+  "/prop/mock-paper/tracker": 14,
+  "/reliability/startup_report": 6,
+  "/remote/status": 2,
+  "/screener": 12,
+  "/secrets/telegram:bot": 2,
+  "/settings": 6,
+  "/settings/notify": 2,
+  "/signals/latest": 9,
+  "/signals/status": 9,
+  "/symbols/mock-paper": 12
+ },
+ "hardTotal": 0,
+ "warnTotal": 6,
+ "verdict": "PASS WITH FINDINGS (warnings need reviewer eyes)"
+}
