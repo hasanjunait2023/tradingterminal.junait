@@ -88,13 +88,14 @@ export function Bell() {
     if (!open) return;
     setState({ unread: 0 });
     const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener('mousedown', off);
-    return () => window.removeEventListener('mousedown', off);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('mousedown', off); window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', off); window.removeEventListener('keydown', onKey); };
   }, [open]);
   const shown = list.filter((n) => filter === 'all' || n.kind === filter).slice(0, 100);
   return (
     <div className="bell" ref={ref}>
-      <button aria-label="Notifications" title="Notifications" onClick={() => setOpen(!open)}><Icon name="bell" />{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</button>
+      <button aria-label="Notifications" title="Notifications" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="bell" />{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</button>
       {open && (
         <div className="bell-panel">
           <div className="panel-bar">
@@ -162,12 +163,13 @@ export function AppMenu({ onShortcuts }: { onShortcuts: () => void }) {
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener('mousedown', off);
-    return () => window.removeEventListener('mousedown', off);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('mousedown', off); window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', off); window.removeEventListener('keydown', onKey); };
   }, [open]);
   return (
     <div className="appmenu" ref={ref}>
-      <button aria-label="Menu" title="Menu" onClick={() => setOpen(!open)}><Icon name="menu" /></button>
+      <button aria-label="Menu" title="Menu" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}><Icon name="menu" /></button>
       {open && (
         <div className="menu right">
           <button type="button" className="menu-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>Theme <span className="muted">{theme === 'dark' ? 'Dark' : 'Light'} <span className="kbd">Alt+T</span></span></button>

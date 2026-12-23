@@ -74,3 +74,10 @@ never invent usage after the fact.
 - Tools/connectors: headless Chromium + Vite (one each, sequential), in-process mock engine harness tests-ui/audit_trade.mjs
 - Specialist agents: builder (audit stream)
 - Evidence: docs/evidence/audit-20261223/trade/ (119/119 interactions, 14 PNG hard=0 warn=0), desktop/test/auditTrade.test.ts
+
+### 2026-12-23 tt/audit-ai
+- Skills loaded: none recorded
+- Tools/connectors: headless Chromium (Playwright cache) + one Vite server, sequential/load-controlled; in-process mock engine
+- Specialist agents: builder (fixes) + coordinator finished exhaustive click/screenshot pass
+- Evidence: docs/evidence/audit-20261223/ai/ (REPORT.md, report.json, report-ai-settings.json, 45 PNG);
+  full run 38 screens/254 elements/164 click-tested, targeted AI-settings PASS hard=0; desktop tests 365/365, typecheck clean

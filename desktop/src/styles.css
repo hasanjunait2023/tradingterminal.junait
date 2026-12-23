@@ -259,7 +259,7 @@ td.link { cursor:pointer; text-decoration:underline dotted; } tr.editing input {
 
 /* bell + app menu */
 .bell, .appmenu { position:relative; } .bell > button { position:relative; } .bell .badge { position:absolute; top:-5px; right:-5px; margin:0; }
-.bell-panel { position:absolute; right:0; top:calc(100% + 6px); width:420px; max-height:70vh; overflow:auto; z-index:60; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); }
+.bell-panel { position:absolute; right:0; top:calc(100% + 6px); width:min(420px, calc(100vw - 16px)); max-height:70vh; overflow:auto; z-index:60; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); }
 .notice { display:flex; flex-direction:column; gap:2px; padding:8px 12px; border-bottom:1px solid var(--line-soft); border-left:3px solid transparent; } .notice span { font-size:var(--fs-label); }
 .notice.good { border-left:3px solid var(--good); } .notice.bad { border-left:3px solid var(--bad); } .notice.info { border-left:3px solid var(--line-strong); }
 .kbd { font-family:var(--mono); font-size:var(--fs-label); padding:1px 6px; border:1px solid var(--line); border-bottom-width:2px; border-radius:var(--r-sm); background:var(--raised); color:var(--text-2); white-space:nowrap; }
@@ -725,3 +725,53 @@ button.heat-cell { min-height:0; border:none; font:inherit; cursor:pointer; }
   *, *::before, *::after { animation:none !important; transition:none !important; }
   :where(button:active:not(:disabled)) { transform:none; }
 }
+
+/* --- audit 2026-12-23 (tt/audit-ai): top bar never wraps/clips, settings fold --- */
+/* Root cause of the wrap: flex children shrink by default, so Equity/Broker
+   text folded inside its own box and the bar grew to 83px at 1366, pushing
+   Kill off-screen. Children keep natural width; lower-priority readouts
+   step aside at narrower widths instead (status bar keeps the figures). */
+.topbar > * { flex: none; }
+.topbar .spacer { flex: 1 1 8px; min-width: 8px; }
+.topbar .kv, .topbar .meter, .topbar .guard-meter { white-space: nowrap; }
+.topbar .kv b, .topbar .meter span, .topbar .g-room { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.acct-select { max-width: 200px; text-overflow: ellipsis; }
+.ws-switch button { white-space: nowrap; }
+@media (max-width: 1720px) { .topbar .kv-broker { display: none; } }
+@media (max-width: 1600px) { .topbar .meter, .topbar .guard-meter { width: 104px; } .signals-strip .sig-age { display: none; } .acct-select { max-width: 176px; } }
+.topbar .kv { line-height: 1.15; }
+.topbar .meter, .topbar .guard-meter { line-height: 1.15; }
+@media (max-width: 1420px) {
+  .topbar { gap: var(--s-2); }
+  .topbar .kv-today { display: none; }
+  .topbar .meter { width: 84px; }
+  .topbar .guard-meter { width: 84px; }
+  .signals-strip .sig-age { display: none; }
+  .ws-switch button { padding: 0 var(--s-2); }
+  .acct-select { max-width: 150px; }
+  .signals-strip { padding: 0 var(--s-2); gap: var(--s-1); }
+}
+@media (max-width: 1240px) {
+  .topbar .meter, .topbar .guard-bar, .topbar .kv-today { display: none; }
+  .signals-strip .sig-chip.wait, .signals-strip .sig-chip.skip { display: none; }
+}
+@media (max-width: 1080px) {
+  .signals-strip .sig-session-name { display: none; }
+  .topbar .kv-equity { display: none; }
+}
+/* Settings: .modal pads 12vh and the card capped at 88vh, so a tall card ran
+   past the bottom fold. Card now fits the viewport and its body scrolls;
+   the account Save bar sticks to the bottom of the scroll area. */
+.modal:has(> .settings-card) { padding-top: var(--s-4); }
+.modal-card.settings-card { max-height: calc(100dvh - 32px); }
+.settings-body { flex: 1; min-height: 0; }
+.settings-rail { overflow-y: auto; }
+.settings-scroll .settings-sec .modal-actions { position: sticky; bottom: 0; z-index: 2;
+  background: var(--panel); padding: var(--s-2) 0; margin-top: var(--s-2);
+  border-top: 1px solid var(--line-soft); }
+@media (max-width: 820px) { .settings-rail { overflow-y: visible; } }
+/* Bell: title + 6 filter tabs + Clear overflowed the 420px panel (System tab
+   and Clear clipped off-panel, audit 2026-12-23). Filters wrap to row 2. */
+.bell-panel .panel-bar { flex-wrap: wrap; }
+.bell-panel .tabs { order: 3; flex-basis: 100%; overflow-x: auto; }
+.bell-panel .tabs button { flex: none; white-space: nowrap; }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { clearWarnings, dismissWarning, markWarningsRead, useApp } from '../lib/store';
 import { unreadWarnings } from './warnings';
+import { Icon } from './Icon';
 import './warnings.css';
 
 export function WarningsCentre() {
@@ -14,21 +15,26 @@ export function WarningsCentre() {
     if (!open) return;
     markWarningsRead();
     const onDoc = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false);
+      ref.current?.querySelector<HTMLButtonElement>('.warn-badge-btn')?.focus(); } };
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey); };
   }, [open ]);
   return (
     <div className="warn-centre" ref={ref}>
       <button type="button" className="warn-badge-btn" title="Warnings" aria-label={`Warnings, ${unread} unread`}
+        aria-expanded={open} aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}>
-        ⚠{unread > 0 && <span className="warn-count">{unread > 99 ? '99+' : unread}</span>}
+        <Icon name="alert" />{unread > 0 && <span className="warn-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
       </button>
       {open && (
         <div className="warn-panel" role="dialog" aria-label="Warnings">
           <div className="warn-head"><b>Warnings</b>
             {warnings.length > 0 && <button type="button" onClick={clearWarnings}>Clear all</button>}
           </div>
-          {warnings.length === 0 && <div className="warn-empty">Nothing here.</div>}
+          {warnings.length === 0 && <div className="warn-empty">No warnings. Problems will collect here, behind this badge.</div>}
           {warnings.map((w) => (
             <div key={w.id} className={`warn-item sev-${w.severity}`}>
               <div className="warn-meta">
