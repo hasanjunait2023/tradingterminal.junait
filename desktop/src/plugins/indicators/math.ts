@@ -185,6 +185,7 @@ export function cci(src: readonly Num[], n: number): Num[] {
  *  drift from the slide can never accumulate across a long series. A null in the window = null out. */
 export function linreg(src: readonly Num[], n: number, offset = 0): Num[] {
   const out: Num[] = new Array(src.length).fill(null);
+  if (n === 1) return [...src]; // one point: the line is the point (indicator-on-indicator allows length 1)
   if (n < 2) return out;
   const sx = (n * (n - 1)) / 2;
   const den = n * ((n - 1) * n * (2 * n - 1)) / 6 - sx * sx || 1;

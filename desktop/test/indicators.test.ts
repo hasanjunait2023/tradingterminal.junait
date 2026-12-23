@@ -59,6 +59,7 @@ test('linreg reproduces a straight line exactly', () => {
   const x = Array.from({ length: 30 }, (_, i) => 3 + 2 * i);
   close(linreg(x, 10)[29], x[29]!);
   close(linreg(x, 10, 2)[29], x[27]!);
+  assert.deepEqual(linreg(x, 1), x); // length 1 is the identity, not a blank series
 });
 
 test('linreg sliding sums match the naive least-squares definition, nulls included', () => {
