@@ -198,3 +198,48 @@ def test_entry_capture_branches_still_match(tmp_path):
     assert (row["setup"], row["notes"]) == ("pullback", "pending plan")
     assert journal.apply_entry_capture(store, "acc1", 10) is False  # never overwrites
     store.close()
+
+
+def test_deal_sync_chunk_failure_retries_per_position(monkeypatch):
+    """Review repair: one bad rebuild must not roll back its whole 50-chunk for good --
+    the deals are already stored, so a later sync would never revisit those positions."""
+    import asyncio
+    import time
+
+    from tt_engine.brokers.sim import SimBroker
+    from tt_engine.brokers.worker import InProcessWorker
+    from tt_engine.config import Settings
+    from tt_engine.engine import Engine
+    from tt_engine.models import AccountConfig
+
+    t0 = int(time.time() * 1000)
+    sim = SimBroker(auto_walk=False, now_ms=t0, history_minutes=600, seed=1)
+    sim.set_price("EURUSD", 1.1000, 1.1002)
+    eng = Engine(Settings(accounts=[AccountConfig(id="a0", name="A0", platform="sim")]),
+                 Store(":memory:"), lambda cfg: InProcessWorker(sim))
+    deals = [_deal(1, 10, t=t0), _deal(2, 11, t=t0), _deal(3, 12, t=t0)]
+
+    async def fake_call(rt, method, *args):
+        assert method == "deals"
+        return deals
+
+    real_rebuild = journal.rebuild_trade
+
+    def flaky_rebuild(store, account_id, pid):
+        if pid == 11:
+            raise RuntimeError("boom")
+        return real_rebuild(store, account_id, pid)
+
+    monkeypatch.setattr(eng, "_call", fake_call)
+    monkeypatch.setattr(journal, "rebuild_trade", flaky_rebuild)
+
+    async def go():
+        await eng.start(poll=False)
+        try:
+            assert await eng.sync_deals("a0") == 3  # no raise: the bad position is logged, not fatal
+        finally:
+            await eng.stop()
+
+    asyncio.run(go())
+    pids = {r["position_id"] for r in eng.store.query("SELECT position_id FROM trades WHERE account_id='a0'")}
+    assert pids == {10, 12}  # neighbours of the failed rebuild still landed
