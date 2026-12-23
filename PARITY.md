@@ -367,13 +367,13 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Invite-only / protected scripts | ❌ not possible free | source is hidden by TradingView |
 | Strategy Tester (list of trades, metrics, equity) | ✅ present | Strategy tester panel: Pine strategies and engine rule backtests |
 | Deep backtesting / bar magnifier | ✅ present | engine backtester with a 1-minute bar magnifier |
-| Built-in strategies (TV's Pine strategy library) | 🟡 partial | 26 bundled strategy templates (8 originals + 18 classic: trend, breakout, reversal, candle), 28 Pine templates with the 2 indicators; any other open-source Pine strategy can be pasted |
+| Built-in strategies (TV's Pine strategy library) | 🟡 partial | 34 bundled strategy templates (8 originals + 26 classic: trend, breakout, reversal, candle; incl. Ichimoku cloud, EMA pullback, opening range, OBV breakout, BB/Keltner squeeze, VWAP reversion, CCI and RSI(2) reversion), 36 Pine templates with the 2 indicators, 9 engine rule templates backtest-checked in pytest; any other open-source Pine strategy can be pasted |
 | Alerts: price, indicator, drawing, multi-condition | ✅ present | engine alert service + Alerts panel |
 | Alert delivery: app, sound, Telegram, webhook | ✅ present | toast + sound, Telegram bot, https webhook |
 | Screener (forex/crypto) | ✅ present | Screener panel over your MT5 symbols |
 | Heatmaps (crypto/forex) | ✅ present | currency strength + pair heatmap |
 | Economic calendar | ✅ present | ForexFactory weekly feed; feeds the news lock |
-| News feed | 🟡 partial | free RSS only; no real-time pro wire |
+| News feed | 🟡 partial | 13 free RSS feeds (FX wires, Fed/ECB/BoE, broad markets, crypto, oil; each fetched and returning items 2026-12-23), dedupe across wires, currency/symbol tags, keyword importance, stale marking and filters in the News panel; still no real-time pro wire, and importance is a keyword heuristic, not a wire rating |
 | Trading panel: order ticket, positions, orders, history | ✅ present | this app (engine + UI) |
 | Trade from chart (drag SL/TP lines) | ✅ present | drag SL/TP lines; engine re-checks risk |
 | DOM / depth of market | ✅ present | Order flow panel DOM ladder (crypto, CME via Rithmic) |

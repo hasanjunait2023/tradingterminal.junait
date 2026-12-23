@@ -6,13 +6,17 @@ for the symbols whose currencies they move.
 """
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import html
 import logging
 import re
 import time
 import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from typing import Any, Optional, Sequence
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 import numpy as np
@@ -23,9 +27,26 @@ from .risk import NewsEvent
 log = logging.getLogger(__name__)
 
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+# Free public RSS only (no keys, no pro wire). Every URL below was fetched and returned RSS items
+# on 2026-12-23; a feed that dies later only drops out of the merge (see MarketData.news).
 DEFAULT_FEEDS = [
+    # FX wires
     "https://www.forexlive.com/feed/news",
     "https://www.fxstreet.com/rss/news",
+    "https://www.actionforex.com/feed/",
+    "https://www.investing.com/rss/news.rss",
+    # central banks (the primary source for rate decisions and speeches)
+    "https://www.federalreserve.gov/feeds/press_monetary.xml",
+    "https://www.ecb.europa.eu/rss/press.html",
+    "https://www.bankofengland.co.uk/rss/news",
+    # broad markets
+    "https://feeds.marketwatch.com/marketwatch/topstories/",
+    "https://www.cnbc.com/id/100003114/device/rss/rss.html",
+    "https://feeds.feedburner.com/zerohedge/feed",
+    # crypto and energy
+    "https://cointelegraph.com/rss",
+    "https://www.coindesk.com/arc/outboundfeeds/rss/",
+    "https://oilprice.com/rss/main",
 ]
 USER_AGENT = "TradingTerminal/1.0 (personal desktop app)"
 
@@ -76,26 +97,277 @@ def lock_events(calendar: Sequence[dict[str, Any]], symbols: Sequence[str] = ())
 
 
 _TAG = re.compile(r"<[^>]+>")
+_WS = re.compile(r"\s+")
+
+
+def _clean(text: str) -> str:
+    return _WS.sub(" ", html.unescape(_TAG.sub(" ", text or ""))).strip()
+
+
+def parse_feed_time(raw: str) -> int:
+    """Feed date -> epoch ms UTC, 0 when unreadable. Handles RFC 822 with a real offset
+    ("Mon, 21 Dec 2026 12:00:00 +0100" is 11:00 UTC, not 12:00), a trailing Z, no seconds,
+    and ISO dates; a date with no zone at all is read as UTC (that is how the feeds that
+    omit the zone publish, e.g. Investing.com)."""
+    s = (raw or "").strip()
+    if not s:
+        return 0
+    parsed: Optional[dt.datetime] = None
+    try:
+        parsed = parsedate_to_datetime(s)
+    except (ValueError, TypeError):
+        try:
+            parsed = dt.datetime.fromisoformat(s.replace("Z", "+00:00").replace("z", "+00:00"))
+        except ValueError:
+            return 0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return int(parsed.timestamp() * 1000)
+
+
+# ----- headline tagging and importance -----------------------------------------------------
+# Deterministic keyword rules over the headline text (the same spirit as ai/newsreader.py, but
+# here every match is kept, not just the first subject). This is a reading aid for the panel,
+# not a wire service's rating: "importance" says the headline mentions a market-moving topic.
+_TAG_CURRENCIES = ("USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "CNY")
+_CURRENCY_WORDS: dict[str, tuple[str, ...]] = {
+    "USD": ("dollar", "greenback", "fed", "federal reserve", "fomc", "powell", "treasury", "treasuries",
+            "u.s.", "united states", "america", "american", "nfp", "nonfarm", "non-farm"),
+    "EUR": ("euro", "eurozone", "ecb", "lagarde", "germany", "german", "france", "french", "italy", "italian"),
+    "GBP": ("pound", "sterling", "boe", "bank of england", "bailey", "britain", "british", "u.k.", "united kingdom"),
+    "JPY": ("yen", "boj", "bank of japan", "ueda", "japan", "japanese"),
+    "AUD": ("aussie", "rba", "australia", "australian"),
+    "NZD": ("kiwi", "rbnz", "new zealand"),
+    "CAD": ("loonie", "boc", "bank of canada", "canada", "canadian"),
+    "CHF": ("franc", "snb", "swiss", "switzerland"),
+    "CNY": ("yuan", "renminbi", "pboc", "china", "chinese", "beijing"),
+}
+_SYMBOL_WORDS: dict[str, tuple[str, ...]] = {
+    "XAUUSD": ("gold", "xau", "bullion"),
+    "XAGUSD": ("silver", "xag"),
+    "USOIL": ("oil", "crude", "wti", "brent", "opec"),
+    "BTCUSD": ("bitcoin", "btc"),
+    "ETHUSD": ("ethereum", "ether", "eth"),
+    "US30": ("dow jones", "dow"),
+    "NAS100": ("nasdaq",),
+    "SPX500": ("s&p 500", "s&p", "spx", "sp500"),
+    "GER40": ("dax",),
+    "DXY": ("dollar index", "dxy"),
+}
+_PAIR = re.compile(r"\b(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY|XAU|XAG|BTC|ETH)/?(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY)\b")
+
+
+def _word_hit(text: str, word: str) -> bool:
+    return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text) is not None
+
+
+def tag_headline(title: str, summary: str = "", categories: Sequence[str] = ()) -> dict[str, list[str]]:
+    """Currencies and symbols a headline is about: pair codes (EURUSD, EUR/USD), currency codes,
+    central-bank / country words and asset words (gold -> XAUUSD, bitcoin -> BTCUSD, ...)."""
+    text = f" {title} {summary} {' '.join(categories)} ".lower()
+    upper = f" {title} {summary} ".upper()
+    currencies: set[str] = set()
+    symbols: set[str] = set()
+    for base, quote in _PAIR.findall(upper):
+        if base == quote:
+            continue
+        symbols.add(f"{base}{quote}")
+        currencies.update(c for c in (base, quote) if c in _TAG_CURRENCIES)
+    for cur in _TAG_CURRENCIES:
+        if _word_hit(text, cur.lower()) or any(_word_hit(text, w) for w in _CURRENCY_WORDS[cur]):
+            currencies.add(cur)
+    for sym, words in _SYMBOL_WORDS.items():
+        if any(_word_hit(text, w) for w in words):
+            symbols.add(sym)
+    ordered_symbols = [s for s in _SYMBOL_WORDS if s in symbols] + sorted(symbols.difference(_SYMBOL_WORDS))
+    return {"currencies": [c for c in _TAG_CURRENCIES if c in currencies], "symbols": ordered_symbols}
+
+
+# weight per topic; a title hit counts in full, a summary-only hit half (rounded down per topic)
+_IMPORTANCE_WORDS: tuple[tuple[str, int], ...] = (
+    ("rate decision", 4), ("fomc", 4), ("holds rates", 4), ("raises rates", 4), ("cuts rates", 4),
+    ("rate hike", 4), ("rate cut", 4), ("emergency", 4), ("intervention", 4), ("default", 4), ("bailout", 4),
+    ("cpi", 3), ("nonfarm", 3), ("non-farm", 3), ("payrolls", 3), ("interest rate", 3), ("monetary policy", 3),
+    ("inflation", 2), ("unemployment", 2), ("gdp", 2), ("central bank", 2), ("tariff", 2), ("tariffs", 2),
+    ("sanction", 2), ("sanctions", 2), ("war", 2), ("recession", 2), ("powell", 2), ("lagarde", 2),
+    ("jobs report", 2), ("retail sales", 2), ("pmi", 2), ("opec", 2),
+    ("speech", 1), ("speaks", 1), ("minutes", 1), ("record high", 1), ("record low", 1), ("surges", 1),
+    ("plunges", 1), ("selloff", 1), ("sell-off", 1), ("rally", 1), ("election", 1), ("forecast", 1),
+)
+
+
+def headline_importance(title: str, summary: str = "", source_count: int = 1) -> tuple[str, int]:
+    """(label, score): high >= 4, medium >= 2, else low. A story carried by 3+ feeds gets +1:
+    several wires running the same headline is itself a signal. Keyword heuristic only."""
+    t, s = f" {title.lower()} ", f" {summary.lower()} "
+    score = 0
+    for word, weight in _IMPORTANCE_WORDS:
+        if _word_hit(t, word):
+            score += weight
+        elif _word_hit(s, word):
+            score += weight // 2
+    if source_count >= 3:
+        score += 1
+    return ("high" if score >= 4 else "medium" if score >= 2 else "low"), score
+
+
+NEWS_STALE_AFTER_MS = 24 * 3_600_000     # older than a day: shown, but marked stale
+NEWS_MAX_AGE_MS = 7 * 24 * 3_600_000     # older than a week: not news any more, dropped in the merge
+NEWS_LIMIT = 250
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower()
 
 
 def parse_rss(xml_text: str, source: str) -> list[dict[str, Any]]:
+    """RSS <item> and Atom <entry> alike, https links only. Each item carries its tags and
+    importance so every caller (panel, AI reader) sees the same fields."""
     items = []
     try:
-        root = ET.fromstring(xml_text)
+        root = ET.fromstring(xml_text.lstrip("﻿"))
     except ET.ParseError:
         return items
-    for it in root.iter("item"):
-        title = (it.findtext("title") or "").strip()
-        link = (it.findtext("link") or "").strip()
-        pub = it.findtext("pubDate") or ""
-        try:
-            t = int(dt.datetime.strptime(pub[:25].strip(), "%a, %d %b %Y %H:%M:%S").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
-        except ValueError:
-            t = 0
-        desc = html.unescape(_TAG.sub("", it.findtext("description") or "")).strip()[:300]
-        if title and link.startswith("https://"):
-            items.append({"title": html.unescape(title), "link": link, "time_ms": t, "summary": desc, "source": source})
+    for it in root.iter():
+        if _local(it.tag) not in ("item", "entry"):
+            continue
+        fields: dict[str, str] = {}
+        categories: list[str] = []
+        link = ""
+        for child in it:
+            name = _local(child.tag)
+            text = (child.text or "").strip()
+            if name == "link":
+                href = (child.get("href") or "").strip()
+                if href and child.get("rel") in (None, "alternate"):
+                    link = href
+                elif text and not link:
+                    link = text
+            elif name == "category":
+                if text:
+                    categories.append(text)
+                elif child.get("term"):
+                    categories.append(str(child.get("term")))
+            elif name not in fields and text:
+                fields[name] = text
+        title = _clean(fields.get("title", ""))
+        if not title or not link.startswith("https://"):
+            continue
+        summary = _clean(fields.get("description") or fields.get("summary") or fields.get("content") or "")[:300]
+        time_ms = 0
+        for key in ("pubdate", "published", "updated", "date"):
+            time_ms = parse_feed_time(fields.get(key, ""))
+            if time_ms:
+                break
+        tags = tag_headline(title, summary, categories)
+        importance, score = headline_importance(title, summary)
+        items.append({"title": title, "link": link, "time_ms": time_ms, "summary": summary, "source": source,
+                      "currencies": tags["currencies"], "symbols": tags["symbols"],
+                      "importance": importance, "importance_score": score, "sources": [source]})
     return items
+
+
+def _canonical_link(link: str) -> str:
+    """Link identity for dedupe: tracking parameters and a trailing slash do not make a new story."""
+    try:
+        parts = urlsplit(link)
+    except ValueError:
+        return link
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+             if not k.lower().startswith("utm_") and k.lower() not in ("fbclid", "gclid", "ref", "source")]
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/") or "/",
+                       urlencode(query), ""))
+
+
+@lru_cache(maxsize=1024)
+def _title_key(title: str) -> str:
+    t = re.sub(r"^(breaking|update|live|watch|video)\s*[:\-–]\s*", "", title.strip().lower())
+    return _WS.sub(" ", re.sub(r"[^a-z0-9 ]", " ", t)).strip()
+
+
+def _absorb(twin: dict[str, Any], item: dict[str, Any]) -> None:
+    """Fold a duplicate into the kept item: every source named, newest time, longest summary,
+    tags unioned."""
+    for src in item.get("sources") or []:
+        if src and src not in twin["sources"]:
+            twin["sources"].append(src)
+    twin["time_ms"] = max(int(twin.get("time_ms") or 0), int(item.get("time_ms") or 0))
+    if len(str(item.get("summary", ""))) > len(str(twin.get("summary", ""))):
+        twin["summary"] = item["summary"]
+    for field in ("currencies", "symbols"):
+        merged = list(twin.get(field) or [])
+        merged += [v for v in (item.get(field) or []) if v not in merged]
+        twin[field] = merged
+
+
+def _same_story(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Near-duplicate headlines from different wires: same numbers, >= 85% shared title words,
+    within 6 hours. The number guard stops a price-forecast series ("EUR/USD eyes 1.16" /
+    "EUR/USD eyes 1.17") collapsing into one story."""
+    ta, tb = int(a.get("time_ms") or 0), int(b.get("time_ms") or 0)
+    if not ta or not tb or abs(ta - tb) > 6 * 3_600_000:
+        return False
+    if a.get("source") == b.get("source"):
+        return False
+    wa, wb = set(_title_key(str(a.get("title", ""))).split()), set(_title_key(str(b.get("title", ""))).split())
+    if len(wa) < 4 or len(wb) < 4:
+        return False
+    if {w for w in wa if any(ch.isdigit() for ch in w)} != {w for w in wb if any(ch.isdigit() for ch in w)}:
+        return False
+    return len(wa & wb) / len(wa | wb) >= 0.85
+
+
+def merge_news(items: Sequence[dict[str, Any]], now_ms: Optional[int] = None,
+               limit: int = NEWS_LIMIT) -> list[dict[str, Any]]:
+    """One list from every feed: duplicates (same canonical link, same normalised title, or a
+    near-identical headline from another wire) collapse into one item that names every source,
+    newest first. Items older than a week drop out; items older than a day (or with no readable
+    date) are marked stale; a future-dated item keeps its date but sorts as now, so a bad feed
+    clock cannot pin it on top forever. Over the limit, the oldest low-importance items go
+    first, so a prolific wire cannot flood out a two-day-old central-bank release."""
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    kept: list[dict[str, Any]] = []
+    by_link: dict[str, dict[str, Any]] = {}
+    by_title: dict[str, dict[str, Any]] = {}
+    for raw in sorted(items, key=lambda x: -min(int(x.get("time_ms") or 0), now)):
+        t = int(raw.get("time_ms") or 0)
+        if t and now - t > NEWS_MAX_AGE_MS:
+            continue
+        item = dict(raw)
+        item.setdefault("sources", [item.get("source", "")])
+        link_key, title_key = _canonical_link(str(item.get("link", ""))), _title_key(str(item.get("title", "")))
+        twin = by_link.get(link_key) or (by_title.get(title_key) if title_key else None)
+        if twin is not None:
+            _absorb(twin, item)
+            by_link.setdefault(link_key, twin)
+            if title_key:
+                by_title.setdefault(title_key, twin)
+            continue
+        kept.append(item)
+        by_link[link_key] = item
+        if title_key:
+            by_title[title_key] = item
+    deduped: list[dict[str, Any]] = []
+    for item in kept:  # newest first, so the freshest wording of a story is the one kept
+        twin = next((k for k in deduped if _same_story(k, item)), None)
+        if twin is None:
+            deduped.append(item)
+        else:
+            _absorb(twin, item)
+    for item in deduped:
+        t = int(item.get("time_ms") or 0)
+        item["stale"] = not t or now - t > NEWS_STALE_AFTER_MS
+        item["currencies"] = [c for c in _TAG_CURRENCIES if c in (item.get("currencies") or [])]
+        syms = item.get("symbols") or []
+        item["symbols"] = [s for s in _SYMBOL_WORDS if s in syms] + sorted(set(syms).difference(_SYMBOL_WORDS))
+        item["importance"], item["importance_score"] = headline_importance(
+            str(item.get("title", "")), str(item.get("summary", "")), len(item.get("sources") or []))
+    if len(deduped) > limit:
+        rank = {"high": 2, "medium": 1, "low": 0}
+        deduped = sorted(deduped, key=lambda x: (-rank[x["importance"]],
+                                                 -min(int(x.get("time_ms") or 0), now)))[:limit]
+    deduped.sort(key=lambda x: -min(int(x.get("time_ms") or 0), now))
+    return deduped
 
 
 class MarketData:
@@ -104,6 +376,8 @@ class MarketData:
         self._cal: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self._cal_ok_at = 0.0  # time.time() of the last successful calendar fetch (0 = never)
         self._news: tuple[float, list[dict[str, Any]]] = (0.0, [])
+        self._news_ok_at = 0.0      # last fetch where at least one feed answered
+        self._news_next_try = 0.0   # after a total failure, wait this long before retrying
 
     async def calendar(self, force: bool = False) -> list[dict[str, Any]]:
         if not force and time.time() - self._cal[0] < 1800:
@@ -125,21 +399,49 @@ class MarketData:
         """True while the last good copy is recent enough to drive the news lock (it fails open otherwise)."""
         return bool(self._cal_ok_at) and ((now or time.time()) - self._cal_ok_at) < self.CALENDAR_MAX_AGE_S
 
+    NEWS_CACHE_S = 300          # a good copy is served for 5 minutes before refetching
+    NEWS_RETRY_S = 60           # after every feed failed, do not hammer them on each request
+    NEWS_STALE_CACHE_S = 1800   # last good copy older than this: everything in it reads stale
+
+    def _news_view(self, now: float) -> list[dict[str, Any]]:
+        """The cached items with staleness judged at serve time: an item is stale when it is
+        older than a day, has no readable date, or the copy itself is old because the feeds
+        have been unreachable since it was fetched."""
+        cache_old = not self._news_ok_at or now - self._news_ok_at > self.NEWS_STALE_CACHE_S
+        now_ms = int(now * 1000)
+        return [dict(it, stale=bool(cache_old or not it.get("time_ms")
+                                     or now_ms - int(it["time_ms"]) > NEWS_STALE_AFTER_MS))
+                for it in self._news[1]]
+
     async def news(self, force: bool = False) -> list[dict[str, Any]]:
-        if not force and time.time() - self._news[0] < 300:
-            return self._news[1]
-        items: list[dict[str, Any]] = []
-        async with httpx.AsyncClient(timeout=15, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as c:
-            for url in self.feeds:
-                try:
-                    r = await c.get(url)
-                    r.raise_for_status()
-                    items += parse_rss(r.text, url.split("/")[2])
-                except Exception as e:  # noqa: BLE001
-                    log.warning("news feed %s failed: %s", url, e)
+        now = time.time()
+        if not force and now - self._news[0] < self.NEWS_CACHE_S:
+            return self._news_view(now)
+        if not force and now < self._news_next_try:
+            return self._news_view(now)
+
+        async def one(client: httpx.AsyncClient, url: str) -> list[dict[str, Any]]:
+            try:
+                r = await client.get(url)
+                r.raise_for_status()
+                return parse_rss(r.text, urlsplit(url).netloc.removeprefix("www."))
+            except Exception as e:  # noqa: BLE001 - one dead feed never blocks the others
+                log.warning("news feed %s failed: %s", url, e)
+                return []
+
+        # all feeds at once: 13 sequential fetches would make the panel (and the AI news tool,
+        # which waits 20 s) wait on the slowest wire
+        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as c:
+            batches = await asyncio.gather(*(one(c, url) for url in self.feeds))
+        items = [it for batch in batches for it in batch]
+        fetched = time.time()
         if items:
-            self._news = (time.time(), sorted(items, key=lambda x: -x["time_ms"])[:150])
-        return self._news[1]
+            self._news = (fetched, merge_news(items, now_ms=int(fetched * 1000)))
+            self._news_ok_at = fetched
+            self._news_next_try = 0.0
+        else:  # keep the last good copy, marked stale by _news_view, and back off
+            self._news_next_try = fetched + self.NEWS_RETRY_S
+        return self._news_view(fetched)
 
 
 # ----- screener and strength ---------------------------------------------------------------
