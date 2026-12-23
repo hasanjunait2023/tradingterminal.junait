@@ -8,44 +8,63 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getState, useApp } from '../lib/store';
 import {
-  OPTION_STRATEGIES, breakEven, isLong, layoutMarkerLabels, maxProfitLoss, optionDelta, pnlColor,
-  pnlGrid, probabilityOfProfit, sanitizeOptionInput, theoreticalPrice,
-  type OptionInput, type OptionStrategy,
+  OPTION_FIELD_KEYS, OPTION_STRATEGIES, breakEven, breakEvenNote, formatMoney, formatPrice,
+  isLong, layoutMarkerLabels, layoutPriceTicks, loadOptionState, maxProfitLoss, optionDelta,
+  optionInputFromFields, outcomeLabels, parseOptionField, pnlColor, pnlGrid,
+  probabilityOfProfit, resolveOptionDraft, saveOptionState, theoreticalPrice,
+  type OptionFieldKey, type OptionInput, type OptionPanelState, type OptionStorageLike,
+  type OptionStrategy,
 } from './optionsPnlModel';
 import './options-pnl.css';
 
-const store = (k: string, d: string) => localStorage.getItem(`tt.options.${k}`) ?? d;
-const keep = (k: string, v: string) => localStorage.setItem(`tt.options.${k}`, v);
-const money = (v: number | null) => (v == null ? 'Unlimited' : `${v > 0 ? '+' : ''}${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
+// Accessing localStorage itself can throw (privacy mode / disabled storage);
+// every read/write goes through the model's guarded load/save.
+const safeStorage = (): OptionStorageLike | null => {
+  try { return window.localStorage; } catch { return null; }
+};
 
 export function OptionsPnl() {
   const symbol = useApp((s) => s.activeSymbol);
-  const [strategy, setStrategy] = useState<OptionStrategy>(() => store('strategy', 'long-call') as OptionStrategy);
-  const [spot, setSpot] = useState(() => store('spot', '100'));
-  const [strike, setStrike] = useState(() => store('strike', '100'));
-  const [premium, setPremium] = useState(() => store('premium', '5'));
-  const [days, setDays] = useState(() => store('days', '30'));
-  const [iv, setIv] = useState(() => store('iv', '20'));
-  const [contracts, setContracts] = useState(() => store('contracts', '1'));
-  const [multiplier, setMultiplier] = useState(() => store('multiplier', '100'));
-  const [rate, setRate] = useState(() => store('rate', '0'));
+  // Drafts are what the boxes show; lastValid is what the model (and storage)
+  // sees. Clearing a box edits only the draft — the panel keeps computing on
+  // the last valid value and the draft is restored on blur if left invalid.
+  const [state, setState] = useState(() => {
+    const loaded = loadOptionState(safeStorage());
+    return { strategy: loaded.strategy, drafts: { ...loaded.fields }, lastValid: loaded.fields };
+  });
+  const { strategy, drafts, lastValid } = state;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const readoutRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    keep('strategy', strategy); keep('spot', spot); keep('strike', strike); keep('premium', premium);
-    keep('days', days); keep('iv', iv); keep('contracts', contracts); keep('multiplier', multiplier); keep('rate', rate);
-  }, [strategy, spot, strike, premium, days, iv, contracts, multiplier, rate]);
+    const panelState: OptionPanelState = { strategy, fields: lastValid };
+    saveOptionState(safeStorage(), panelState);
+  }, [strategy, lastValid]);
 
-  const input: OptionInput = useMemo(() => sanitizeOptionInput({
-    strategy, spot: Number(spot), strike: Number(strike), premium: Number(premium),
-    daysToExpiry: Number(days), ivPct: Number(iv), contracts: Number(contracts),
-    multiplier: Number(multiplier), ratePct: Number(rate),
-  }), [strategy, spot, strike, premium, days, iv, contracts, multiplier, rate]);
+  const setStrategy = (next: OptionStrategy) =>
+    setState((s) => ({ ...s, strategy: next }));
+  const setField = (key: OptionFieldKey, text: string) =>
+    setState((s) => {
+      const resolved = resolveOptionDraft(key, text, s.lastValid[key]);
+      return {
+        ...s,
+        drafts: { ...s.drafts, [key]: text },
+        lastValid: { ...s.lastValid, [key]: resolved.lastValid },
+      };
+    });
+  const restoreField = (key: OptionFieldKey) =>
+    setState((s) => (parseOptionField(key, s.drafts[key]) != null ? s
+      : { ...s, drafts: { ...s.drafts, [key]: s.lastValid[key] } }));
+  const invalidKeys = OPTION_FIELD_KEYS.filter((k) => parseOptionField(k, drafts[k]) == null);
+
+  const input: OptionInput = useMemo(
+    () => optionInputFromFields(strategy, lastValid), [strategy, lastValid]);
 
   const grid = useMemo(() => pnlGrid(input), [input]);
   const be = breakEven(input);
+  const beNote = breakEvenNote(input);
   const { maxProfit, maxLoss } = maxProfitLoss(input);
+  const { profitLabel, lossLabel } = outcomeLabels(maxProfit, maxLoss);
   const pop = probabilityOfProfit(input);
   const theo = theoreticalPrice(input);
 
@@ -63,7 +82,7 @@ export function OptionsPnl() {
   const useChartPrice = () => {
     const st = getState();
     const q = st.quotes[`${st.activeAccount}|${st.activeSymbol}`];
-    if (q) { const mid = (q.bid + q.ask) / 2; setSpot(String(Number(mid.toFixed(5)))); }
+    if (q) { const mid = (q.bid + q.ask) / 2; setField('spot', String(Number(mid.toFixed(5)))); }
   };
 
   const hover = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -80,14 +99,17 @@ export function OptionsPnl() {
     const price = grid.prices[col]!;
     const left = grid.daysRemaining[row]!;
     const pnl = grid.values[row]![col]!;
-    el.textContent = `Underlying ${price.toLocaleString(undefined, { maximumFractionDigits: 2 })} · `
+    el.textContent = `Underlying ${formatPrice(price)} · `
       + `${left < 0.5 ? 'at expiry' : `${left.toFixed(left < 10 ? 1 : 0)} days left`} · `
-      + `theoretical P&L ${money(pnl)}`;
+      + `theoretical P&L ${formatMoney(pnl)}`;
   };
 
-  const row = (label: string, value: string, set: (v: string) => void, unit?: string) => (
+  const row = (label: string, key: OptionFieldKey, unit?: string) => (
     <label className="calc-row">{label}
-      <input inputMode="decimal" value={value} onChange={(e) => set(e.target.value)} />
+      <input inputMode="decimal" value={drafts[key]}
+        aria-invalid={parseOptionField(key, drafts[key]) == null}
+        onChange={(e) => setField(key, e.target.value)}
+        onBlur={() => restoreField(key)} />
       {unit && <span>{unit}</span>}
     </label>
   );
@@ -106,26 +128,34 @@ export function OptionsPnl() {
           ))}
         </div>
         <label className="calc-row">Underlying price
-          <input inputMode="decimal" value={spot} onChange={(e) => setSpot(e.target.value)} />
+          <input inputMode="decimal" value={drafts.spot}
+            aria-invalid={parseOptionField('spot', drafts.spot) == null}
+            onChange={(e) => setField('spot', e.target.value)}
+            onBlur={() => restoreField('spot')} />
           <button className="unit" onClick={useChartPrice} title="Fill once from the current chart price; it stays manual after that">Use chart price</button>
         </label>
-        {row('Strike', strike, setStrike)}
-        {row(isLong(strategy) ? 'Premium paid' : 'Premium received', premium, setPremium, 'per unit')}
-        {row('Days to expiry', days, setDays, 'days')}
-        {row('Implied volatility', iv, setIv, '% / yr')}
-        {row('Contracts', contracts, setContracts)}
+        {row('Strike', 'strike')}
+        {row(isLong(strategy) ? 'Premium paid' : 'Premium received', 'premium', 'per unit')}
+        {row('Days to expiry', 'days', 'days')}
+        {row('Implied volatility', 'iv', '% / yr')}
+        {row('Contracts', 'contracts')}
         <details className="calc-more">
           <summary>Multiplier and rate</summary>
-          {row('Units per contract', multiplier, setMultiplier)}
-          {row('Risk-free rate', rate, setRate, '% / yr')}
+          {row('Units per contract', 'multiplier')}
+          {row('Risk-free rate', 'rate', '% / yr')}
         </details>
+        {invalidKeys.length > 0 && (
+          <div className="optpnl-invalid" role="status">
+            Empty/invalid field — showing the last valid value until a number is typed.
+          </div>
+        )}
         <dl className="calc-facts">
-          <dt>Break-even at expiry</dt><dd>{be > 0 ? be.toLocaleString(undefined, { maximumFractionDigits: 4 }) : 'none (premium ≥ strike)'}</dd>
-          <dt>Max profit</dt><dd className="good">{money(maxProfit)}</dd>
-          <dt>Max loss</dt><dd className="bad">{money(maxLoss)}</dd>
+          <dt>Break-even at expiry</dt><dd>{beNote ?? formatPrice(be)}</dd>
+          <dt>{profitLabel}</dt><dd className={maxProfit != null && maxProfit < 0 ? 'bad' : 'good'}>{formatMoney(maxProfit)}</dd>
+          <dt>{lossLabel}</dt><dd className={maxLoss != null && maxLoss > 0 ? 'good' : 'bad'}>{formatMoney(maxLoss)}</dd>
           <dt>Entry probability of profit</dt><dd>{(pop * 100).toFixed(1)}% <span className="muted">(model)</span></dd>
           <dt>Entry IV</dt><dd>{input.ivPct}%</dd>
-          <dt>Theoretical price now</dt><dd>{theo.toLocaleString(undefined, { maximumFractionDigits: 4 })} <span className="muted">vs premium {input.premium}</span></dd>
+          <dt>Theoretical price now</dt><dd>{formatPrice(theo)} <span className="muted">vs premium {formatPrice(input.premium)}</span></dd>
           <dt>Delta</dt><dd>{optionDelta(input).toFixed(3)} <span className="muted">per unit</span></dd>
         </dl>
       </div>
@@ -136,8 +166,10 @@ export function OptionsPnl() {
         <div ref={readoutRef} className="optpnl-readout muted" />
         <div className="muted small-note">
           Green = theoretical profit, red = theoretical loss. White dashed line = strike
-          ({input.strike}), amber dashed line = break-even{be > 0 ? ` (${be.toLocaleString(undefined, { maximumFractionDigits: 2 })})` : ''},
-          solid line = entered underlying price ({input.spot}). Top row is today, bottom row is expiry.
+          ({formatPrice(input.strike)}), {be > 0
+            ? <>amber dashed line = break-even ({formatPrice(be)})</>
+            : <>no break-even line (premium ≥ strike)</>},
+          solid line = entered underlying price ({formatPrice(input.spot)}). Top row is today, bottom row is expiry.
           Hover a cell for its value. IV and rate are held constant across the grid.
         </div>
       </div>
@@ -179,11 +211,12 @@ function drawHeatmap(canvas: HTMLCanvasElement, grid: ReturnType<typeof pnlGrid>
   const muted = styles.getPropertyValue('--muted').trim() || '#888';
   const text = styles.getPropertyValue('--text').trim() || '#ddd';
   // Lines first, labels second: coincident lines (default spot = strike) get
-  // one merged label, nearby labels are shifted apart — never garbled.
+  // one merged label, nearby labels are shifted apart, and a narrow plot
+  // falls back to S / K / BE — never garbled, even at extreme inputs.
   const markers = [
-    { price: input.spot, color: '#4da3ff', dashed: false, label: 'Spot' },
-    { price: input.strike, color: text, dashed: true, label: 'Strike' },
-    ...(be > 0 ? [{ price: be, color: '#f5a623', dashed: true, label: 'Break-even' }] : []),
+    { price: input.spot, color: '#4da3ff', dashed: false, label: 'Spot', shortLabel: 'S' },
+    { price: input.strike, color: text, dashed: true, label: 'Strike', shortLabel: 'K' },
+    ...(be > 0 ? [{ price: be, color: '#f5a623', dashed: true, label: 'Break-even', shortLabel: 'BE' }] : []),
   ].filter((m) => m.price >= lo && m.price <= hi)
     .map((m) => ({ ...m, x: xFor(m.price) }));
   ctx.save();
@@ -200,17 +233,19 @@ function drawHeatmap(canvas: HTMLCanvasElement, grid: ReturnType<typeof pnlGrid>
     (label) => ctx.measureText(label).width);
   for (const g of labels) {
     ctx.fillStyle = g.markers.length > 1 ? text : g.markers[0]!.color;
-    ctx.fillText(g.label, g.labelX, plot.y - 4);
+    // maxWidth squeezes a label that still cannot fit instead of overflowing.
+    ctx.fillText(g.label, g.labelX, plot.y - 4, Math.max(10, plot.x + plot.w - g.labelX));
   }
   ctx.restore();
   ctx.fillStyle = muted;
   ctx.font = '10px system-ui, sans-serif';
-  // price axis: 5 ticks
-  ctx.textAlign = 'center';
-  for (let k = 0; k <= 4; k++) {
-    const price = lo + (hi - lo) * k / 4;
-    ctx.fillText(price.toLocaleString(undefined, { maximumFractionDigits: price >= 100 ? 0 : 2 }),
-      plot.x + plot.w * k / 4, plot.y + plot.h + 15);
+  // Price axis: compact/adaptive labels, interior ticks dropped rather than
+  // overlapped when the range is extreme (premium >> strike, tiny prices).
+  ctx.textAlign = 'left';
+  const ticks = layoutPriceTicks(lo, hi, plot.x, plot.x + plot.w,
+    (label) => ctx.measureText(label).width, 2, w - 2);
+  for (const tick of ticks) {
+    ctx.fillText(tick.label, tick.labelX, plot.y + plot.h + 15);
   }
   // days axis: today / middle / expiry
   ctx.textAlign = 'right';

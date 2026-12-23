@@ -228,7 +228,7 @@ export interface MarkerLabel<T> {
  * shifted right (then left at the plot edge) so none overlap. Pure layout —
  * the caller supplies text widths (canvas measureText in the panel).
  */
-export function layoutMarkerLabels<T extends { x: number; label: string }>(
+export function layoutMarkerLabels<T extends { x: number; label: string; shortLabel?: string }>(
   markers: T[], plotLeft: number, plotRight: number,
   widthOf: (label: string) => number, mergePx = 4, gapPx = 6,
 ): MarkerLabel<T>[] {
@@ -242,6 +242,17 @@ export function layoutMarkerLabels<T extends { x: number; label: string }>(
       last.width = widthOf(last.label);
     } else {
       groups.push({ markers: [m], x: m.x, label: m.label, labelX: m.x + 3, width: widthOf(m.label) });
+    }
+  }
+  // Narrow plot / extreme inputs (lines crushed to one edge): if the full
+  // labels cannot fit side by side, fall back to the short forms (S / K / BE)
+  // rather than letting them garble over each other.
+  const available = Math.max(0, plotRight - plotLeft);
+  const totalWidth = groups.reduce((sum, g) => sum + g.width, 0) + gapPx * Math.max(0, groups.length - 1);
+  if (totalWidth > available && groups.some((g) => g.markers.some((m) => m.shortLabel))) {
+    for (const g of groups) {
+      g.label = g.markers.map((m) => m.shortLabel ?? m.label).join('=');
+      g.width = widthOf(g.label);
     }
   }
   for (const g of groups) g.labelX = clamp(g.x + 3, plotLeft, Math.max(plotLeft, plotRight - g.width));
@@ -263,4 +274,276 @@ export function pnlColor(value: number, maxAbs: number): string {
   if (!Number.isFinite(value) || value === 0 || maxAbs <= 0) return 'rgba(128,128,128,0.12)';
   const alpha = 0.12 + 0.78 * Math.sqrt(Math.min(1, Math.abs(value) / maxAbs));
   return value > 0 ? `rgba(38,166,90,${alpha.toFixed(3)})` : `rgba(214,48,49,${alpha.toFixed(3)})`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Field drafts: clearing a box must not collapse the panel.           */
+/* The panel keeps the typed draft for display and a last-valid value  */
+/* for the model; an empty/partial/invalid draft never reaches the     */
+/* model (Number('') === 0 used to slam spot/strike to ~0).            */
+/* ------------------------------------------------------------------ */
+
+export type OptionFieldKey =
+  | 'spot' | 'strike' | 'premium' | 'days' | 'iv' | 'contracts' | 'multiplier' | 'rate';
+
+export const OPTION_FIELD_KEYS: OptionFieldKey[] = [
+  'spot', 'strike', 'premium', 'days', 'iv', 'contracts', 'multiplier', 'rate',
+];
+
+export const OPTION_FIELD_DEFAULTS: Record<OptionFieldKey, string> = {
+  spot: '100', strike: '100', premium: '5', days: '30',
+  iv: '20', contracts: '1', multiplier: '100', rate: '0',
+};
+
+// Fields that must stay strictly positive vs merely non-negative. The rate
+// may be negative (sanitize clamps it to -5..25).
+const POSITIVE_FIELDS: ReadonlySet<OptionFieldKey> = new Set(['spot', 'strike', 'contracts', 'multiplier']);
+
+/**
+ * Parse one typed field. Returns null for empty, partial ('-', '.', '1e'),
+ * non-numeric, non-finite, or out-of-domain text — the caller keeps the
+ * last valid value instead of feeding 0/NaN to the model.
+ */
+export function parseOptionField(key: OptionFieldKey, text: unknown): number | null {
+  if (typeof text !== 'string') return null;
+  const t = text.trim();
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return null;
+  const v = Number(t);
+  if (!Number.isFinite(v)) return null;
+  if (POSITIVE_FIELDS.has(key) ? v <= 0 : key !== 'rate' && v < 0) return null;
+  return v;
+}
+
+/**
+ * Resolve a draft against its last valid value: a valid draft becomes the
+ * new last-valid; an invalid one leaves the model on the previous value.
+ */
+export function resolveOptionDraft(
+  key: OptionFieldKey, draft: string, lastValid: string,
+): { value: number; valid: boolean; lastValid: string } {
+  const parsed = parseOptionField(key, draft);
+  if (parsed != null) return { value: parsed, valid: true, lastValid: String(parsed) };
+  const fallback = parseOptionField(key, lastValid) ?? Number(OPTION_FIELD_DEFAULTS[key]);
+  return { value: fallback, valid: false, lastValid: String(fallback) };
+}
+
+/** Build the model input from last-valid field strings (defaults fill gaps). */
+export function optionInputFromFields(
+  strategy: OptionStrategy, fields: Record<OptionFieldKey, string>,
+): OptionInput {
+  const num = (key: OptionFieldKey) =>
+    parseOptionField(key, fields[key]) ?? Number(OPTION_FIELD_DEFAULTS[key]);
+  return sanitizeOptionInput({
+    strategy, spot: num('spot'), strike: num('strike'), premium: num('premium'),
+    daysToExpiry: num('days'), ivPct: num('iv'), contracts: num('contracts'),
+    multiplier: num('multiplier'), ratePct: num('rate'),
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Guarded persistence: localStorage can throw (privacy mode, quota,   */
+/* disabled storage) and stored data can be corrupt or from an older   */
+/* shape. Loading/saving never throws; anything unusable falls back    */
+/* to defaults field by field.                                         */
+/* ------------------------------------------------------------------ */
+
+export interface OptionPanelState {
+  strategy: OptionStrategy;
+  fields: Record<OptionFieldKey, string>; // last-valid values only
+}
+
+export const OPTION_STORAGE_KEY = 'tt.options.v1';
+const OPTION_STORAGE_VERSION = 1;
+// Pre-versioning builds stored one key per field (tt.options.spot, ...).
+const LEGACY_PREFIX = 'tt.options.';
+
+export interface OptionStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function defaultOptionPanelState(): OptionPanelState {
+  return { strategy: 'long-call', fields: { ...OPTION_FIELD_DEFAULTS } };
+}
+
+function validStrategy(v: unknown): OptionStrategy {
+  return OPTION_STRATEGIES.some((s) => s.id === v) ? (v as OptionStrategy) : 'long-call';
+}
+
+function validFields(raw: unknown): Record<OptionFieldKey, string> {
+  const out = { ...OPTION_FIELD_DEFAULTS };
+  if (raw && typeof raw === 'object') {
+    for (const key of OPTION_FIELD_KEYS) {
+      const v = (raw as Record<string, unknown>)[key];
+      const parsed = parseOptionField(key, v);
+      if (parsed != null) out[key] = String(parsed);
+    }
+  }
+  return out;
+}
+
+export function loadOptionState(storage: OptionStorageLike | null | undefined): OptionPanelState {
+  if (!storage) return defaultOptionPanelState();
+  const safeGet = (key: string): string | null => {
+    try { return storage.getItem(key); } catch { return null; }
+  };
+  const raw = safeGet(OPTION_STORAGE_KEY);
+  if (raw != null) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object'
+        && (parsed as { v?: unknown }).v === OPTION_STORAGE_VERSION) {
+        const p = parsed as { strategy?: unknown; fields?: unknown };
+        return { strategy: validStrategy(p.strategy), fields: validFields(p.fields) };
+      }
+    } catch { /* corrupt blob: defaults below */ }
+    return defaultOptionPanelState();
+  }
+  // No versioned blob yet: migrate the legacy per-field keys if present.
+  const legacyStrategy = safeGet(`${LEGACY_PREFIX}strategy`);
+  const legacyFields: Record<string, unknown> = {};
+  for (const key of OPTION_FIELD_KEYS) legacyFields[key] = safeGet(`${LEGACY_PREFIX}${key}`);
+  return { strategy: validStrategy(legacyStrategy), fields: validFields(legacyFields) };
+}
+
+/** Persist last-valid state. Returns false (never throws) if storage fails. */
+export function saveOptionState(
+  storage: OptionStorageLike | null | undefined, state: OptionPanelState,
+): boolean {
+  if (!storage) return false;
+  try {
+    // Re-validate on the way out so an empty/corrupt draft can never be
+    // persisted and resurrect a collapsed panel on the next load.
+    const clean: OptionPanelState = {
+      strategy: validStrategy(state.strategy), fields: validFields(state.fields),
+    };
+    storage.setItem(OPTION_STORAGE_KEY,
+      JSON.stringify({ v: OPTION_STORAGE_VERSION, ...clean }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Axis / value formatting for extreme inputs (premium > strike, huge  */
+/* or tiny prices): labels stay distinct, compact and non-overlapping. */
+/* ------------------------------------------------------------------ */
+
+/** Compact price for facts/footnotes: 1.25B, 0.000123, 105 — never a wall of digits. */
+export function formatPrice(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  if (value === 0) return '0';
+  if (Math.abs(value) >= 1e6) {
+    return new Intl.NumberFormat(undefined,
+      { notation: 'compact', maximumFractionDigits: 3 }).format(value);
+  }
+  return new Intl.NumberFormat(undefined,
+    { maximumSignificantDigits: 6 }).format(value);
+}
+
+/**
+ * Axis tick label: decimal places follow the tick spacing so neighbouring
+ * ticks never print identically (tiny prices), and huge prices go compact
+ * so five ticks cannot overlap (premium >> strike stretches the axis).
+ */
+export function formatAxisPrice(value: number, span: number): string {
+  if (!Number.isFinite(value)) return '—';
+  if (value === 0) return '0';
+  if (Math.abs(value) >= 1e6) {
+    return new Intl.NumberFormat(undefined,
+      { notation: 'compact', maximumFractionDigits: 2 }).format(value);
+  }
+  const step = Math.abs(span) / 4;
+  const decimals = step > 0
+    ? Math.min(8, Math.max(0, Math.ceil(-Math.log10(step)) + 1))
+    : 2;
+  return value.toLocaleString(undefined,
+    { minimumFractionDigits: 0, maximumFractionDigits: decimals });
+}
+
+export interface PriceTick { price: number; x: number; label: string; labelX: number; width: number }
+
+/**
+ * Lay out price-axis ticks: labels are centred on their tick, clamped inside
+ * [boundsLeft, boundsRight], de-duplicated, and interior ticks are dropped
+ * (endpoints kept where possible) rather than allowed to overlap.
+ */
+export function layoutPriceTicks(
+  lo: number, hi: number, plotLeft: number, plotRight: number,
+  widthOf: (label: string) => number,
+  boundsLeft = plotLeft, boundsRight = plotRight, count = 5, gapPx = 6,
+): PriceTick[] {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo || count < 2) return [];
+  const candidates: PriceTick[] = [];
+  for (let k = 0; k < count; k++) {
+    const price = lo + (hi - lo) * k / (count - 1);
+    const x = plotLeft + (plotRight - plotLeft) * k / (count - 1);
+    const label = formatAxisPrice(price, hi - lo);
+    const width = widthOf(label);
+    const labelX = clamp(x - width / 2, boundsLeft, Math.max(boundsLeft, boundsRight - width));
+    if (!candidates.some((c) => c.label === label)) {
+      candidates.push({ price, x, label, labelX, width });
+    }
+  }
+  if (candidates.length <= 2) return candidates;
+  const first = candidates[0]!;
+  const last = candidates[candidates.length - 1]!;
+  const kept: PriceTick[] = [first];
+  for (const tick of candidates.slice(1, -1)) {
+    const prev = kept[kept.length - 1]!;
+    // Keep an interior tick only if it clears the previous label and still
+    // leaves room for the final (hi) label.
+    if (tick.labelX >= prev.labelX + prev.width + gapPx
+      && tick.labelX + tick.width + gapPx <= last.labelX) kept.push(tick);
+  }
+  if (last.labelX >= kept[kept.length - 1]!.labelX + kept[kept.length - 1]!.width + gapPx) {
+    kept.push(last);
+  } else if (last.labelX >= first.labelX + first.width + gapPx) {
+    while (kept.length > 1
+      && last.labelX < kept[kept.length - 1]!.labelX + kept[kept.length - 1]!.width + gapPx) kept.pop();
+    kept.push(last);
+  }
+  return kept;
+}
+
+/** Signed money for facts/hover; compact at extremes, 'Unlimited' for null. */
+export function formatMoney(value: number | null): string {
+  if (value == null) return 'Unlimited';
+  if (!Number.isFinite(value)) return '—';
+  const sign = value > 0 ? '+' : '';
+  if (Math.abs(value) >= 1e7) {
+    return sign + new Intl.NumberFormat(undefined,
+      { notation: 'compact', maximumFractionDigits: 2 }).format(value);
+  }
+  return sign + value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+/**
+ * Honest fact labels when premium > strike flips the usual signs: a long
+ * put's best outcome can still be a loss, a short put's worst still a profit.
+ */
+export function outcomeLabels(
+  maxProfit: number | null, maxLoss: number | null,
+): { profitLabel: string; lossLabel: string } {
+  return {
+    profitLabel: maxProfit != null && maxProfit < 0
+      ? 'Best outcome (still a loss)' : 'Max profit',
+    lossLabel: maxLoss != null && maxLoss > 0
+      ? 'Worst outcome (still a profit)' : 'Max loss',
+  };
+}
+
+/**
+ * Break-even explanation when there is no positive break-even price
+ * (put with premium >= strike); null when a normal break-even exists.
+ */
+export function breakEvenNote(input: OptionInput): string | null {
+  const i = sanitizeOptionInput(input);
+  const be = breakEven(i);
+  if (be > 0) return null;
+  if (be === 0) return '0 (premium = strike)';
+  return isLong(i.strategy)
+    ? 'none (premium ≥ strike — even at 0 this put loses)'
+    : 'none needed (premium ≥ strike — this put profits at every expiry price)';
 }
