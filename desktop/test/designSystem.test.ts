@@ -69,6 +69,7 @@ test('nothing blinks: no CSS animation anywhere in the renderer', () => {
     }
   }
   for (const file of files) {
-    assert.ok(!/animation\s*:/.test(readFileSync(file, 'utf8')), `${file} animates`);
+    // animation:none (reduced-motion kill switch, review-system) is anti-blink, allowed
+    assert.ok(!/animation\s*:\s*(?!none\b)/.test(readFileSync(file, 'utf8')), `${file} animates`);
   }
 });
