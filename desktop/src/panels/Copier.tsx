@@ -29,6 +29,7 @@ export function Copier() {
   const [liveErr, setLiveErr] = useState('');
   const [logErr, setLogErr] = useState('');
   const [statusErr, setStatusErr] = useState('');
+  const [warnErr, setWarnErr] = useState('');
   const [maps, setMaps] = useState<Record<string, string>>({});
   const remote = isRemote();
 
@@ -36,7 +37,14 @@ export function Copier() {
     const followers = asArray<Follower>(d?.config?.followers);
     if (!asRecord(d?.config) || !followers) { setCfgErr(unreadable('Copier settings')); return; }
     const config = { ...d.config, followers };
-    setCfg(config); setSaved(config); setStatus(asRecord(d.status)); setWarn(asArray<string>(d.warnings) ?? []); setDirty(false); setCfgErr('');
+    setCfg(config); setSaved(config); setDirty(false); setCfgErr('');
+    // Same honesty as loadLive: an unreadable status/warnings field is not
+    // "off"/"no warnings" — keep the last known value and say it may be stale
+    // (with no status known yet the pill reads UNKNOWN, never OFF).
+    const st = asRecord(d.status);
+    if (st) { setStatus(st); setStatusErr(''); } else setStatusErr(unreadable('Copier status'));
+    const warnings = asArray<string>(d.warnings);
+    if (warnings) { setWarn(warnings); setWarnErr(''); } else setWarnErr(unreadable('Copier warnings'));
     setMaps(Object.fromEntries(followers.map((f) => [f.account_id, mapText(asRecord(f.symbol_map) ?? {})])));
   }).catch((e) => setCfgErr(loadError('Copier settings', e)));
   const loadLive = () => {
@@ -74,7 +82,10 @@ export function Copier() {
     // or a follower added or un-paused while it runs asks first, naming the live and prop accounts
     const ask = copierConfirmText(saved ?? { enabled: false, master: '', followers: [] }, body, accounts);
     if (ask && !confirm(ask)) return;
-    try { const r = await api('/copier', { method: 'PUT', json: body }); setWarn(r.warnings || []); toast(body.enabled ? 'Copier saved and on' : 'Copier saved (off)', 'good'); loadCfg(); loadLive(); }
+    try { const r = await api('/copier', { method: 'PUT', json: body });
+      const warnings = asArray<string>(r?.warnings);
+      if (warnings) { setWarn(warnings); setWarnErr(''); } else setWarnErr(unreadable('Copier warnings'));
+      toast(body.enabled ? 'Copier saved and on' : 'Copier saved (off)', 'good'); loadCfg(); loadLive(); }
     catch (e: any) { toast(e.message, 'bad'); }
   };
 
@@ -115,6 +126,7 @@ export function Copier() {
             <option value="">+ add follower…</option>{free.map((a) => <option key={a.id} value={a.id}>{a.name}{a.kind === 'prop' ? ' (prop: needs "allow copy trading")' : ''}</option>)}</select></div>
         )}
         {warn.map((w) => <div key={w} className="warn small">{w}</div>)}
+        {warnErr && <StaleNote message={`${warnErr} No warnings shown above does not mean there are none.`} onRetry={loadCfg} />}
         <div className="muted small">Only trades opened after the copier is turned on are copied. Each copy is checked by the follower's own risk rules, exposure caps,
           prop rules, kill switch and lock; a refused copy is not retried. Closes and tighter stops follow the master; a wider stop only if the follower's rules allow it.
           The copier runs on this PC: when it is off or the PC sleeps, copies keep their broker stop loss but are no longer managed.</div>

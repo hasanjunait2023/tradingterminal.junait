@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, onEvent } from '../lib/api';
 import type { OrderFlowModel } from './model';
-import { analyticsQuery, anyOverlay, parseFx, type FxSettings } from './analytics';
+import { analyticsQuery, analyticsVerdict, anyOverlay, parseFx, type FxSettings } from './analytics';
 import { TradeSounder } from './sounds';
 import './orderflow-extra.css';
 
@@ -42,8 +42,12 @@ export function FlowTools({ fx, setFx, streamKey, model, markDirty }: {
       inFlight = true;
       api(analyticsQuery(streamKey, fx))
         .then((a) => { if (stop) return;
-          if (a?.key === streamKey) { model.analytics = a; setAnalyticsErr(''); markDirty(); }
-          else setAnalyticsErr('Analytics answer was unreadable — overlays may be stale.'); })
+          // A key mismatch is the normal symbol-switch race: ignore it
+          // silently. Only a malformed answer for the current stream (or a
+          // failed load, below) earns the stale label.
+          const verdict = analyticsVerdict(a, streamKey);
+          if (verdict === 'apply') { model.analytics = a; setAnalyticsErr(''); markDirty(); }
+          else if (verdict === 'unreadable') setAnalyticsErr('Analytics answer was unreadable — overlays may be stale.'); })
         .catch((e) => { if (!stop) setAnalyticsErr(`Analytics could not be loaded (${e.message}) — overlays may be stale, not live.`); })
         .finally(() => { inFlight = false; });
     };

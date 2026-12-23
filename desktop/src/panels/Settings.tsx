@@ -58,9 +58,13 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
   });
   const [keyFor, setKeyFor] = useState('');
   const [keyVal, setKeyVal] = useState('');
+  const [providersErr, setProvidersErr] = useState('');
 
   const load = () => api('/settings').then((r) => {
       if (!asRecord(r) || !asArray(r.accounts)) { toast(unreadable('Settings'), 'bad'); return; }
+      // Accounts can still be shown, but an unreadable provider list must not
+      // masquerade as "no providers" in the AI-keys dropdown below.
+      setProvidersErr(asArray(r.ai?.providers) ? '' : unreadable('AI providers'));
       setS(r);
     }).catch((e) => toast(e.message, 'bad'));
   useEffect(() => { load(); }, []);
@@ -122,7 +126,9 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
   }
 
   async function saveKey() {
-    const p = (asArray<any>(s?.ai?.providers) ?? []).find((x: any) => x.id === keyFor);
+    const providers = asArray<any>(s?.ai?.providers);
+    if (!providers) { toast(unreadable('AI providers'), 'bad'); return; }
+    const p = providers.find((x: any) => x.id === keyFor);
     if (!p?.key_ref || !keyVal) return;
     const confirm = confirmReplace(p.key_ref, !!p.has_key);
     if (!confirm) { toast('Key not replaced: confirmation did not match', 'bad'); return; }
@@ -207,11 +213,12 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
           {' '}<button onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'ai', title: 'AI' } })); }}>Open AI panel</button></div>
         <div className="form-grid">
           <label>Provider<select value={keyFor} onChange={(e) => setKeyFor(e.target.value)}>
-            <option value="">choose…</option>
+            <option value="">{providersErr ? 'providers could not be read' : 'choose…'}</option>
             {(asArray<any>(s?.ai?.providers) ?? []).filter((p: any) => p.key_ref).map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.has_key ? ' (key saved)' : ''}</option>)}
           </select></label>
           <label>API key<input type="password" autoComplete="off" value={keyVal} onChange={(e) => setKeyVal(e.target.value)} /></label>
         </div>
+        {providersErr && <StaleNote message={`${providersErr} An empty provider list above does not mean no providers are configured.`} onRetry={load} />}
         <div className="muted">Base URL and model of each provider (OpenAI, OpenRouter, Ollama, your proxy, Claude CLI) are in settings.json in the data folder.</div>
         <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button></div>
         </section>
