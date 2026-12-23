@@ -96,6 +96,7 @@ export const PANEL_COMMANDS: Command[] = [
   ['technicals', 'Technicals', 'ratings pivots indicators summary'], ['calculator', 'Calculator', 'position size pip value risk'],
   ['prop', 'Prop firm tracker', 'prop firm challenge drawdown'], ['copier', 'Trade copier', 'copy trades accounts'],
   ['data', 'Data manager', 'local market data download history'],
+  ['tiles', 'Tiles', 'pine tiles table chart script output bottom panel'],
 ].map(([panelId, title, keywords]) => ({
   id: `panel:${panelId}`, kind: 'panel' as const, panelId, title, label: `Open ${title}`, keywords,
 }));

@@ -10,7 +10,7 @@ export interface BottomPanelState {
   tab: string;
 }
 
-export const BOTTOM_PANEL_IDS = ['positions', 'journal', 'backtest', 'prop', 'copier'] as const;
+export const BOTTOM_PANEL_IDS = ['positions', 'journal', 'backtest', 'prop', 'copier', 'tiles'] as const;
 export const BOTTOM_DEFAULT: BottomPanelState = { collapsed: false, height: 220, tab: 'positions' };
 /** group height while collapsed: just the dockview tab bar */
 export const BOTTOM_COLLAPSED_HEIGHT = 38;

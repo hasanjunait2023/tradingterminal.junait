@@ -9,7 +9,7 @@ import { tags as t } from '@lezer/highlight';
 
 const KEYWORDS = new Set(['if', 'else', 'for', 'to', 'by', 'while', 'switch', 'var', 'varip', 'and', 'or', 'not', 'true', 'false', 'na', 'import', 'export', 'method', 'type', 'in', 'continue', 'break', 'return']);
 const TYPES = new Set(['int', 'float', 'bool', 'string', 'color', 'line', 'label', 'box', 'table', 'array', 'matrix', 'map', 'series', 'simple', 'const']);
-const NAMESPACES = new Set(['ta', 'math', 'strategy', 'request', 'input', 'color', 'str', 'array', 'syminfo', 'timeframe', 'barstate', 'plot', 'line', 'label', 'box', 'table', 'location', 'shape', 'size', 'hline', 'display', 'barmerge', 'session', 'currency', 'extend', 'xloc', 'yloc', 'position', 'order', 'alert', 'dayofweek', 'format', 'scale', 'text', 'font', 'matrix', 'map', 'ticker', 'chart', 'runtime', 'log']);
+const NAMESPACES = new Set(['ta', 'math', 'strategy', 'request', 'input', 'color', 'str', 'array', 'syminfo', 'timeframe', 'barstate', 'plot', 'line', 'label', 'box', 'table', 'location', 'shape', 'size', 'hline', 'display', 'barmerge', 'session', 'currency', 'extend', 'xloc', 'yloc', 'position', 'order', 'alert', 'dayofweek', 'format', 'scale', 'text', 'font', 'matrix', 'map', 'ticker', 'chart', 'runtime', 'log', 'tile']);
 
 const pine = StreamLanguage.define({
   name: 'pine',

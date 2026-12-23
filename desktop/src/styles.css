@@ -441,6 +441,22 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .bottom-slim:hover { background:var(--hover); }
 .bottom-chev { background:none; border:0; color:var(--muted); cursor:pointer; font-size:var(--fs-strong); padding:2px 8px; line-height:1; }
 .bottom-chev:hover { color:var(--text); }
+/* Pine Tiles (bottom panel): up to 3 script-output tiles, snapshot of last run */
+.pine-tiles { display:flex; gap:var(--s-3); height:100%; padding:var(--s-3); box-sizing:border-box; overflow-x:auto; }
+.pine-tile { flex:1 1 0; min-width:220px; display:flex; flex-direction:column; border:1px solid var(--line); border-radius:var(--r); background:var(--panel); overflow:hidden; }
+.pine-tile-head { display:flex; align-items:center; gap:var(--s-3); padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--line-soft); font-size:var(--fs-small); color:var(--text); white-space:nowrap; overflow:hidden; }
+.pine-tile-legend { display:flex; gap:var(--s-3); color:var(--muted); overflow:hidden; }
+.pine-tile-legend span { display:inline-flex; align-items:center; gap:var(--s-1); }
+.pine-tile-legend i { width:10px; height:3px; border-radius:2px; display:inline-block; }
+.pine-tile-canvas { flex:1; min-height:0; }
+.pine-tile-scroll { flex:1; min-height:0; overflow:auto; }
+.pine-tile-table { width:100%; border-collapse:collapse; font-size:var(--fs-small); font-variant-numeric:tabular-nums; }
+.pine-tile-table th { text-align:left; color:var(--muted); font-weight:var(--fw-medium); padding:var(--s-1) var(--s-3); border-bottom:1px solid var(--line-soft); position:sticky; top:0; background:var(--panel); }
+.pine-tile-table td { padding:var(--s-1) var(--s-3); color:var(--text-2); border-bottom:1px solid var(--line-soft); }
+.pine-tile-table td.num { text-align:right; color:var(--text); }
+.pine-tiles-source { align-self:flex-end; font-size:var(--fs-label); white-space:nowrap; }
+.pine-tiles-empty { padding:var(--s-4); font-size:var(--fs-body); color:var(--text-2); max-width:640px; }
+.pine-tiles-empty code { color:var(--accent-text); }
 /* Exness-style preparation (Boss 2026-12-22) */
 .prep-defaults { display:flex; align-items:center; gap:8px; font-size:var(--fs-small); flex-wrap:wrap; } .prep-defaults > span { white-space:nowrap; }
 .prep-defaults label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }

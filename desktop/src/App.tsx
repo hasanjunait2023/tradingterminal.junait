@@ -30,6 +30,7 @@ const MultiVenuePanel = lazyPanel(() => import('./orderflow/MultiVenue'), 'Multi
 const PropTracker = lazyPanel(() => import('./panels/PropTracker'), 'PropTracker');
 const Copier = lazyPanel(() => import('./panels/Copier'), 'Copier');
 const DataManager = lazyPanel(() => import('./panels/DataManager'), 'DataManager');
+const PineTiles = lazyPanel(() => import('./panels/PineTiles'), 'PineTiles');
 import { Watchlist } from './panels/Watchlist';
 import { OnboardingTour } from './panels/OnboardingTour';
 import { CommandBar } from './panels/CommandBar';
@@ -67,6 +68,7 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   prop: split(PropTracker),
   copier: split(Copier),
   data: split(DataManager),
+  tiles: split(PineTiles),
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -126,6 +128,7 @@ function preset(api: DockviewApi, ws: string) {
   api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'prop', component: 'prop', title: 'Prop firm', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'copier', component: 'copier', title: 'Copier', position: { referencePanel: 'positions', direction: 'within' } });
+  api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: 'positions', direction: 'within' } });
   api.getPanel('ticket')?.api.setActive();
   api.getPanel('positions')?.api.setActive();
 }
@@ -238,7 +241,7 @@ export function App() {
     });
     e.api.onDidActivePanelChange((ev: any) => {
       const id = ev?.panel?.id;
-      if (id && ['positions', 'journal', 'backtest', 'prop', 'copier'].includes(id) && id !== bottomRef.current.tab) {
+      if (id && ['positions', 'journal', 'backtest', 'prop', 'copier', 'tiles'].includes(id) && id !== bottomRef.current.tab) {
         saveBottom({ ...bottomRef.current, tab: id });
       }
     });

@@ -1,0 +1,151 @@
+// Pine Tiles: caps, sanitisation, tile: plot directives, throttled bus.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MAX_CHART_SERIES, MAX_SERIES_POINTS, MAX_TABLE_COLS, MAX_TABLE_ROWS, MAX_TILES,
+  TileBus, cleanTileText, downsamplePoints, fmtTileCell, parseTileDirective,
+  sanitizeTiles, tileChartScale, tilesFromPlots, type ChartTile,
+} from '../src/panels/pineTiles.ts';
+
+const pts = (n: number, f: (i: number) => number | null = (i) => i) =>
+  Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60_000, value: f(i) }));
+
+test('caps: at most 3 tiles, junk kinds dropped', () => {
+  const many = Array.from({ length: 6 }, (_, i) => ({ kind: 'table', title: `T${i}`, header: [], rows: [['a', 1]] }));
+  assert.equal(sanitizeTiles(many).length, MAX_TILES);
+  assert.deepEqual(sanitizeTiles([{ kind: 'nope' }, null, 42, 'x']), []);
+  assert.deepEqual(sanitizeTiles('nope'), []);
+  assert.deepEqual(sanitizeTiles(undefined), []);
+});
+
+test('table caps: rows/cols bounded, cells sanitised, control chars stripped', () => {
+  const rows = Array.from({ length: MAX_TABLE_ROWS + 20 }, () => Array.from({ length: MAX_TABLE_COLS + 5 }, () => 'x'));
+  const [t] = sanitizeTiles([{ kind: 'table', title: '  A\u0000B  ', header: ['h'.repeat(200)], rows }]) as any[];
+  assert.equal(t.title, 'A B');
+  assert.equal(t.rows.length, MAX_TABLE_ROWS);
+  assert.equal(t.rows[0].length, MAX_TABLE_COLS);
+  assert.equal(t.header[0].length, 80);
+  const [u] = sanitizeTiles([{ kind: 'table', title: '', rows: [[NaN, Infinity, null, undefined, { evil: 1 }, '<script>']] }]) as any[];
+  assert.equal(u.title, 'Table');
+  assert.deepEqual(u.rows[0], [null, null, null, null, null, '<script>']); // text stays text; React escapes it
+});
+
+test('chart caps: 10 series, 500 points, colour whitelist, sorted by time', () => {
+  const series = Array.from({ length: MAX_CHART_SERIES + 4 }, (_, i) => ({
+    name: `S${i}`, color: i === 0 ? '#ff0000' : 'red; background:url(x)',
+    points: pts(MAX_SERIES_POINTS + 300).reverse(),
+  }));
+  const [t] = sanitizeTiles([{ kind: 'chart', title: 'C', series }]) as ChartTile[];
+  assert.equal(t!.series.length, MAX_CHART_SERIES);
+  assert.equal(t!.series[0]!.points.length, MAX_SERIES_POINTS);
+  assert.equal(t!.series[0]!.color, '#ff0000');
+  assert.equal(t!.series[1]!.color, undefined);
+  const times = t!.series[0]!.points.map((p) => p.time);
+  assert.deepEqual(times, [...times].sort((a, b) => a - b));
+  assert.equal(times[0], 1000); // first + last kept through downsampling
+});
+
+test('downsample keeps first/last and bounds length', () => {
+  assert.deepEqual(downsamplePoints([1, 2, 3], 5), [1, 2, 3]);
+  const d = downsamplePoints(Array.from({ length: 1001 }, (_, i) => i), 500);
+  assert.equal(d.length, 500);
+  assert.equal(d[0], 0);
+  assert.equal(d[d.length - 1], 1000);
+});
+
+test('directives: chart/table, grouped and script-titled forms; ordinary plots ignored', () => {
+  assert.deepEqual(parseTileDirective('tile:chart:RSI', 'My Script'), { kind: 'chart', tile: 'My Script', name: 'RSI' });
+  assert.deepEqual(parseTileDirective('tile:table:Levels:Support'), { kind: 'table', tile: 'Levels', name: 'Support' });
+  assert.deepEqual(parseTileDirective(' TILE:Chart:Momentum:MACD '), { kind: 'chart', tile: 'Momentum', name: 'MACD' });
+  assert.equal(parseTileDirective('EMA 9'), null);
+  assert.equal(parseTileDirective('tile:chart:'), null);
+  assert.equal(parseTileDirective('tile:pie:X'), null);
+});
+
+test('tilesFromPlots: only tile: plots, table row = latest finite value, caps hold', () => {
+  const tiles = tilesFromPlots({
+    'EMA 9': pts(10),
+    'tile:chart:RSI': pts(10, (i) => 50 + i),
+    'tile:chart:Momentum:MACD': pts(10, (i) => i - 5),
+    'tile:table:Levels:ATR': [...pts(5, () => 1.25), { time: 999_999, value: NaN }],
+    'tile:table:Levels:Support': pts(3, () => 1900),
+    'tile:chart:Fourth:Nope': pts(3), // 4th tile: dropped by the 3-tile cap
+  }, 'My Script');
+  assert.equal(tiles.length, 3);
+  const chart = tiles.find((t) => t.title === 'My Script') as ChartTile;
+  assert.equal(chart.series[0]!.name, 'RSI');
+  assert.equal(chart.series[0]!.points.length, 10);
+  const mom = tiles.find((t) => t.title === 'Momentum') as ChartTile;
+  assert.equal(mom.series[0]!.name, 'MACD');
+  const table = tiles.find((t) => t.kind === 'table') as any;
+  assert.deepEqual(table.header, ['Name', 'Value']);
+  assert.deepEqual(table.rows, [['ATR', 1.25], ['Support', 1900]]);
+  assert.deepEqual(tilesFromPlots(null), []);
+  assert.deepEqual(tilesFromPlots({ 'EMA 9': pts(3) }), []);
+});
+
+test('tilesFromPlots: series cap per chart tile', () => {
+  const plots: Record<string, ReturnType<typeof pts>> = {};
+  for (let i = 0; i < MAX_CHART_SERIES + 3; i++) plots[`tile:chart:G:S${i}`] = pts(2);
+  const [t] = tilesFromPlots(plots) as ChartTile[];
+  assert.equal(t!.series.length, MAX_CHART_SERIES);
+});
+
+test('chart scale: padded, flat series, all-na', () => {
+  const mk = (vals: (number | null)[]): ChartTile => ({
+    kind: 'chart', title: 'C',
+    series: [{ name: 's', points: vals.map((v, i) => ({ time: i, value: v })) }],
+  });
+  const s = tileChartScale(mk([0, 100, null]))!;
+  assert.ok(s.min < 0 && s.max > 100);
+  const flat = tileChartScale(mk([50, 50]))!;
+  assert.ok(flat.min < 50 && flat.max > 50);
+  assert.equal(tileChartScale(mk([null, null])), null);
+});
+
+test('cell formatting + text cleaning', () => {
+  assert.equal(fmtTileCell(null), 'na');
+  assert.equal(fmtTileCell('abc'), 'abc');
+  assert.equal(fmtTileCell(1234), '1,234');
+  assert.equal(fmtTileCell(1.23456789), '1.23457');
+  assert.equal(cleanTileText('  a\t b\n c '), 'a b c');
+  assert.equal(cleanTileText({ x: 1 }), '');
+});
+
+test('bus: coalesces bursts, drops unchanged payloads, snapshot identity stable', () => {
+  let now = 0;
+  const timers: { fn: () => void; ms: number }[] = [];
+  const bus = new TileBus(() => now, (fn, ms) => { timers.push({ fn, ms }); return timers.length as any; }, () => {});
+  let notifies = 0;
+  const unsub = bus.subscribe(() => { notifies++; });
+  const table = (v: number) => [{ kind: 'table', title: 'T', header: [], rows: [['a', v]] }];
+
+  bus.publish(table(1), 'Script'); // first publish flushes immediately
+  assert.equal(notifies, 1);
+  const snap1 = bus.getSnapshot();
+  assert.equal(snap1.source, 'Script');
+
+  now = 10;
+  bus.publish(table(2), 'Script'); // inside the window: coalesced, not notified
+  bus.publish(table(3), 'Script'); // latest wins
+  assert.equal(notifies, 1);
+  assert.equal(timers.length, 1);
+  now = 300;
+  timers[0]!.fn();
+  assert.equal(notifies, 2);
+  assert.deepEqual((bus.getSnapshot().tiles[0] as any).rows, [['a', 3]]);
+  assert.notEqual(bus.getSnapshot(), snap1);
+
+  bus.publish(table(3), 'Script'); // unchanged payload: no notify, same snapshot
+  assert.equal(notifies, 2);
+  const snap2 = bus.getSnapshot();
+  bus.publish(table(3), 'Script');
+  assert.equal(bus.getSnapshot(), snap2);
+
+  now = 1000;
+  bus.clear('Script');
+  assert.equal(notifies, 3);
+  assert.deepEqual(bus.getSnapshot().tiles, []);
+  unsub();
+  bus.dispose();
+});
