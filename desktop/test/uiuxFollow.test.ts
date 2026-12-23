@@ -62,15 +62,16 @@ test('top panels render an honest in-panel state instead of silent empty', () =>
 });
 
 test('silent catches ratchet: only background/secondary ones remain', () => {
-  // 50 at audit (2026-12-23, pc-fixes 6feda25) -> 22 after this pass. The rest
-  // are keepalives, fullscreen, service worker, chart-ready, reconnect
-  // reopens whose status line already speaks, and secondary loads covered by
-  // a sibling error note in the same panel. Lower this number, never raise it.
+  // 50 at audit (2026-12-23, pc-fixes 6feda25) -> 22 (uiux-follow) -> 4
+  // (robustness audit, tt/audit-robust): service-worker registration and
+  // fullscreen toggles only, each commented — no UI state depends on them,
+  // and their failure is visible on screen. Everything user-facing now
+  // shows an honest in-panel state. Lower this number, never raise it.
   let count = 0;
   for (const f of [...files, 'main.tsx']) {
     count += (read(f).match(/\.catch\(\(\) => \{\}\)/g) ?? []).length;
   }
-  assert.ok(count <= 22, `silent .catch(() => {}) count is ${count}, ceiling 22`);
+  assert.ok(count <= 4, `silent .catch(() => {}) count is ${count}, ceiling 4`);
 });
 
 // ----- P2 repairs (nested dialogs, Journal meta errors, Telegram token check) -----

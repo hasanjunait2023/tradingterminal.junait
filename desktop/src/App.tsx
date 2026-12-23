@@ -37,6 +37,7 @@ import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
 import { dismissToast, answerRemote, useApp } from './lib/store';
 import { BottomChevron, BottomPanelBar } from './panels/BottomPanelBar';
+import { ErrorBoundary } from './panels/ErrorBoundary';
 import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
 
 // Fallback fills the panel so a first-open chunk load never shifts layout.
@@ -44,29 +45,43 @@ const panelFallback = <div className="muted" style={{ padding: 12, height: '100%
 const split = (C: React.ComponentType<any>): React.FC<IDockviewPanelProps> =>
   () => <Suspense fallback={panelFallback}><C /></Suspense>;
 
+// Every dock panel sits behind an error boundary (robustness audit
+// 2026-12-23): a malformed engine payload stops that panel with a calm
+// Retry card instead of blanking the whole terminal.
+const PANEL_NAMES: Record<string, string> = {
+  chart: 'Chart', grid4: 'Charts', ticket: 'Order', positions: 'Positions',
+  journal: 'Journal', ai: 'AI', watchlist: 'Watchlist', calendar: 'Calendar',
+  news: 'News', backtest: 'Strategy tester', alerts: 'Alerts', screener: 'Screener',
+  strength: 'Strength', orderflow: 'Order flow', venues: 'Multi-venue',
+  derivs: 'Crypto derivatives', technicals: 'Technicals', calculator: 'Calculator',
+  prop: 'Prop firm', copier: 'Copier', data: 'Data manager',
+};
+const guarded = (id: string, C: React.FC<IDockviewPanelProps>): React.FC<IDockviewPanelProps> =>
+  (props) => <ErrorBoundary name={PANEL_NAMES[id] ?? id}><C {...props} /></ErrorBoundary>;
+
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
-  chart: () => <ChartPanel />,
-  grid4: () => <ChartPanel layout="4" />,
-  ticket: () => <OrderTicket />,
-  positions: () => <Positions />,
-  journal: split(Journal),
+  chart: guarded('chart', () => <ChartPanel />),
+  grid4: guarded('grid4', () => <ChartPanel layout="4" />),
+  ticket: guarded('ticket', () => <OrderTicket />),
+  positions: guarded('positions', () => <Positions />),
+  journal: guarded('journal', split(Journal)),
   // kept registered only so a pre-2026-12-22 saved layout still parses; load() removes it (AI lives left now)
-  ai: () => <Suspense fallback={null}><AIChat /></Suspense>,
-  watchlist: () => <Watchlist />,
-  calendar: split(Calendar),
-  news: split(News),
-  backtest: split(StrategyTester),
-  alerts: split(Alerts),
-  screener: split(Screener),
-  strength: split(Strength),
-  orderflow: split(OrderFlowPanel),
-  venues: split(MultiVenuePanel),
-  derivs: split(CryptoDerivs),
-  technicals: split(Technicals),
-  calculator: split(Calculator),
-  prop: split(PropTracker),
-  copier: split(Copier),
-  data: split(DataManager),
+  ai: guarded('ai', () => <Suspense fallback={null}><AIChat /></Suspense>),
+  watchlist: guarded('watchlist', () => <Watchlist />),
+  calendar: guarded('calendar', split(Calendar)),
+  news: guarded('news', split(News)),
+  backtest: guarded('backtest', split(StrategyTester)),
+  alerts: guarded('alerts', split(Alerts)),
+  screener: guarded('screener', split(Screener)),
+  strength: guarded('strength', split(Strength)),
+  orderflow: guarded('orderflow', split(OrderFlowPanel)),
+  venues: guarded('venues', split(MultiVenuePanel)),
+  derivs: guarded('derivs', split(CryptoDerivs)),
+  technicals: guarded('technicals', split(Technicals)),
+  calculator: guarded('calculator', split(Calculator)),
+  prop: guarded('prop', split(PropTracker)),
+  copier: guarded('copier', split(Copier)),
+  data: guarded('data', split(DataManager)),
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -319,9 +334,11 @@ function LeftAiPanel({ state, mounted, onToggle, onResize }: {
       </nav>
       {mounted && (
         <aside ref={ref} className="ai-left" style={{ width: state.width, display: state.open ? undefined : 'none' }} aria-label="AI">
-          <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}>
-            <AIChat />
-          </Suspense>
+          <ErrorBoundary name="AI">
+            <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}>
+              <AIChat />
+            </Suspense>
+          </ErrorBoundary>
           <div className="ai-left-grip" role="separator" aria-orientation="vertical" title="Drag to resize"
             onPointerDown={drag} onDoubleClick={() => onResize(360)} />
         </aside>
@@ -340,7 +357,7 @@ function MobileView() {
   ];
   return (
     <div className="mobile">
-      <div className="mobile-body"><Suspense fallback={panelFallback}>{tabs.find((t) => t[0] === tab)![2]}</Suspense></div>
+      <div className="mobile-body"><ErrorBoundary key={tab} name={tabs.find((t) => t[0] === tab)![1]}><Suspense fallback={panelFallback}>{tabs.find((t) => t[0] === tab)![2]}</Suspense></ErrorBoundary></div>
       <nav className="mobile-tabs">{tabs.map(([id, label]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>)}</nav>
     </div>
   );

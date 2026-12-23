@@ -6,6 +6,7 @@ import { toast, useApp } from '../lib/store';
 import { copierConfirmText } from './copierRules';
 import './tradeside.css';
 import { PanelState, StaleNote, loadError } from './PanelState';
+import { asArray, asRecord, unreadable } from '../lib/payload';
 
 type Follower = { account_id: string; mode: 'risk_pct' | 'multiplier'; risk_pct: number; multiplier: number; symbol_map: Record<string, string>;
   symbols: string[]; paused: boolean; copy_tp: boolean };
@@ -26,18 +27,28 @@ export function Copier() {
   const [dirty, setDirty] = useState(false);
   const [cfgErr, setCfgErr] = useState('');
   const [liveErr, setLiveErr] = useState('');
+  const [logErr, setLogErr] = useState('');
+  const [statusErr, setStatusErr] = useState('');
   const [maps, setMaps] = useState<Record<string, string>>({});
   const remote = isRemote();
 
   const loadCfg = () => api('/copier').then((d) => {
-    setCfg(d.config); setSaved(d.config); setStatus(d.status); setWarn(d.warnings || []); setDirty(false); setCfgErr('');
-    setMaps(Object.fromEntries(d.config.followers.map((f: Follower) => [f.account_id, mapText(f.symbol_map)])));
+    const followers = asArray<Follower>(d?.config?.followers);
+    if (!asRecord(d?.config) || !followers) { setCfgErr(unreadable('Copier settings')); return; }
+    const config = { ...d.config, followers };
+    setCfg(config); setSaved(config); setStatus(asRecord(d.status)); setWarn(asArray<string>(d.warnings) ?? []); setDirty(false); setCfgErr('');
+    setMaps(Object.fromEntries(followers.map((f) => [f.account_id, mapText(asRecord(f.symbol_map) ?? {})])));
   }).catch((e) => setCfgErr(loadError('Copier settings', e)));
   const loadLive = () => {
-    api('/copier/links?status=active').then((d) => { setLinks(d.links); setLiveErr(''); })
+    api('/copier/links?status=active').then((d) => { const links = asArray(d?.links);
+        if (links) { setLinks(links); setLiveErr(''); } else setLiveErr(unreadable('Active copies')); })
       .catch((e) => setLiveErr(loadError('Active copies', e)));
-    api('/copier/log?limit=30').then((d) => setLog(d.log)).catch(() => {}); // covered by the copies error above
-    api('/copier').then((d) => setStatus(d.status)).catch(() => {}); // ditto: one quiet note, not three
+    api('/copier/log?limit=30').then((d) => { const log = asArray(d?.log);
+        if (log) { setLog(log); setLogErr(''); } else setLogErr(unreadable('Copier log')); })
+      .catch((e) => setLogErr(loadError('Copier log', e)));
+    api('/copier').then((d) => { const st = asRecord(d?.status);
+        if (st) { setStatus(st); setStatusErr(''); } else setStatusErr(unreadable('Copier status')); })
+      .catch((e) => setStatusErr(loadError('Copier status', e)));
   };
   useEffect(() => {
     loadCfg(); loadLive();
@@ -71,7 +82,7 @@ export function Copier() {
     <div className="table-panel copier-panel">
       <div className="panel-bar wrap">
         <b>Trade copier</b>
-        <span className={`pill ${status?.enabled ? 'on' : ''}`}>{status?.enabled ? 'ON' : 'OFF'}</span>
+        <span className={`pill ${status?.enabled ? 'on' : ''}`}>{statusErr && !status ? 'UNKNOWN' : status?.enabled ? 'ON' : 'OFF'}</span>
         {status?.last_error && <span className="bad small">{status.last_error}</span>}
         <span className="muted small">{status?.active_links ?? 0} active copies{status?.last_pass_ms ? ` · last pass ${new Date(status.last_pass_ms).toLocaleTimeString()}` : ''}</span>
       </div>
@@ -109,7 +120,8 @@ export function Copier() {
           The copier runs on this PC: when it is off or the PC sleeps, copies keep their broker stop loss but are no longer managed.</div>
         {!remote && <div className="modal-actions"><button className="primary" disabled={!dirty} onClick={() => save()}>Save copier</button></div>}
 
-        {liveErr && <StaleNote message={`${liveErr} The copies and log below may be out of date.`} onRetry={loadLive} />}
+        {statusErr && <StaleNote message={`${statusErr} Whether the copier is on may be out of date above.`} onRetry={loadLive} />}
+        {liveErr && <StaleNote message={`${liveErr} The copies below may be out of date.`} onRetry={loadLive} />}
         <h4>Active copies</h4>
         <table className="copier-links"><thead><tr><th>Master</th><th>Follower</th><th>Symbol</th><th>Side</th><th>Lots</th><th>Status</th></tr></thead><tbody>
           {links.length === 0 && <tr><td colSpan={6} className="placeholder">{liveErr ? 'Unknown while copies cannot be loaded.' : 'No active copies. Copies appear here while a copied trade is open.'}</td></tr>}
@@ -117,6 +129,7 @@ export function Copier() {
             <td>{l.follower_symbol || l.symbol}</td><td>{l.side}</td><td>{l.follower_volume0 ?? '–'}</td><td>{l.status}</td></tr>)}
         </tbody></table>
         <h4>Log</h4>
+        {logErr && <StaleNote message={`${logErr} An empty log below does not mean nothing was copied.`} onRetry={loadLive} />}
         <table className="copier-log"><tbody>
           {log.map((r) => <tr key={r.id}><td className="muted">{new Date(r.time_ms).toLocaleTimeString()}</td><td>{r.follower_account}</td><td>{r.action}</td>
             <td className={r.ok ? '' : 'warn'} style={{ textAlign: 'left' }}>{r.detail}</td></tr>)}

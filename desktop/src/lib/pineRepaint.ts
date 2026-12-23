@@ -48,7 +48,12 @@ export async function pineRepaintCheck(source: string, opts: { account: string; 
     const key = `${sym}|${stf}`;
     if (!secondary.has(key)) {
       const p = new URLSearchParams({ account_id: opts.account, symbol: sym.split(':').pop() || sym, timeframe: engineTf(stf), limit: String(range?.limit ?? 1500) });
-      secondary.set(key, api<Bar[]>(`/bars?${p}`).then((r) => r.sort((a, b) => a.time - b.time)).catch(() => []));
+      // A failed secondary series must fail the check, never read as
+      // "no repaint": empty data would make both runs agree vacuously.
+      secondary.set(key, api<Bar[]>(`/bars?${p}`).then((r) => {
+        if (!Array.isArray(r)) throw new Error(`secondary series ${sym} ${stf} was unreadable — repaint check stopped, no verdict`);
+        return r.sort((a, b) => a.time - b.time);
+      }).catch((e) => { throw new Error(`secondary series ${sym} ${stf} could not be loaded (${e.message}) — repaint check stopped, no verdict`); }));
     }
     return secondary.get(key)!;
   };

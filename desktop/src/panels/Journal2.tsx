@@ -13,6 +13,7 @@ import {
 import './journal2.css';
 import { useDialogFocus } from './dialogFocus';
 import { PanelState, StaleNote, loadError } from './PanelState';
+import { asArray, asNumber, unreadable } from '../lib/payload';
 
 const tz = () => -new Date().getTimezoneOffset();
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -31,11 +32,16 @@ export interface JTrade {
 // ----- tilt -------------------------------------------------------------------------------------
 function useTilt(account: string, live = true) {
   const [t, setT] = useState<Tilt | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [err, setErr] = useState('');
   useEffect(() => {
-    if (!account) { setT(null); return; }
+    if (!account) { setT(null); setErr(''); return; }
     let on = true;
-    const load = () => api<Tilt>(`/journal/tilt?account_id=${encodeURIComponent(account)}&tz_min=${tz()}`).then((x) => { if (on) { setT(x); setFailed(false); } }).catch(() => { if (on) setFailed(true); });
+    const load = () => api<Tilt>(`/journal/tilt?account_id=${encodeURIComponent(account)}&tz_min=${tz()}`)
+      .then((x) => { if (!on) return;
+        // unreadable tilt (missing drivers/score) must not crash the card or read as calm
+        if (asNumber(x?.score) === null || !asArray(x?.drivers)) { setErr(unreadable('Tilt')); return; }
+        setT(x); setErr(''); })
+      .catch((e) => { if (on) setErr(loadError('Tilt', e)); });
     load();
     const off = onEvent((e) => { if (e.type === 'trade_closed' || e.type === 'risk_event' || (e.type === 'order' && e.status === 'filled')) setTimeout(load, 400); });
     const onSaved = () => load();
@@ -43,7 +49,7 @@ function useTilt(account: string, live = true) {
     const iv = live ? setInterval(load, 60_000) : undefined;
     return () => { on = false; off(); window.removeEventListener('tt-journal-saved', onSaved); if (iv) clearInterval(iv); };
   }, [account, live]);
-  return { t, failed };
+  return { t, err };
 }
 
 function Meter({ score, level }: { score: number; level: Tilt['level'] }) {
@@ -57,8 +63,10 @@ function Meter({ score, level }: { score: number; level: Tilt['level'] }) {
 /** Status bar: a small, quiet meter for the active account. */
 export function TiltMeter() {
   const account = useApp((s) => s.activeAccount);
-  const { t } = useTilt(account);
-  if (!t) return null;
+  const { t, err } = useTilt(account);
+  if (!t) return err
+    ? <span className="jx-tilt-sb muted" title={err}>Tilt —</span> // unknown, never a calm-looking absence
+    : null;
   return (
     <span className="jx-tilt-sb" title={tiltText(t)} data-level={t.level}>
       Tilt <Meter score={t.score} level={t.level} /> <b className={tiltTone(t.level)}>{Math.round(t.score)}</b>
@@ -68,10 +76,10 @@ export function TiltMeter() {
 
 /** Journal trades tab: the meter with what drives it. Never blocks anything. */
 export function TiltCard({ source }: { source: string }) {
-  const { t, failed } = useTilt(source, !source.startsWith('import:'));
+  const { t, err } = useTilt(source, !source.startsWith('import:'));
   const [open, setOpen] = useState(false);
-  if (!t) return failed && !source.startsWith('import:')
-    ? <div className="muted jx-small" role="status">Tilt meter unavailable — the journal could not be read. It only informs; risk rules still apply.</div>
+  if (!t) return err && !source.startsWith('import:')
+    ? <PanelState message={`${err} The meter is unknown right now, not calm. It only informs; risk rules still apply.`} />
     : null;
   return (
     <div className={`jx-tilt ${tiltTone(t.level)}`} aria-live="polite">

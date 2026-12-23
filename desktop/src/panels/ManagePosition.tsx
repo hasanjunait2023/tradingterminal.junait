@@ -31,6 +31,7 @@ export function ManagePosition({ accountId, ticket, symbol, onClose, onChanged }
   const [errors, setErrors] = useState<ManageErrors>({});
   const [busy, setBusy] = useState(false);
   const [defaults, setDefaults] = useState<any>(null);
+  const [defaultsErr, setDefaultsErr] = useState('');
   const [fromDefault, setFromDefault] = useState(false);
   const loaded = useRef(false);
   const position = useApp((s) => (s.positions[accountId] || EMPTY).find((p) => p.ticket === ticket));
@@ -41,7 +42,9 @@ export function ManagePosition({ accountId, ticket, symbol, onClose, onChanged }
     try {
       const d = await api<any>(path);
       setData(d);
-      const def = await api<any>(`/manage/defaults/${a}`).catch(() => null);
+      const def = await api<any>(`/manage/defaults/${a}`)
+        .then((d) => { setDefaultsErr(''); return d; })
+        .catch((e) => { setDefaultsErr(e.message); return null; });
       setDefaults(def);
       if (!fillForm) return;
       if (d?.active && d.rules) { setForm(rulesToForm(d.rules)); setFromDefault(false); loaded.current = true; }
@@ -185,7 +188,9 @@ export function ManagePosition({ accountId, ticket, symbol, onClose, onChanged }
           <tr key={i} className={l.ok ? '' : 'pending'}><td>{new Date(l.time_ms).toLocaleTimeString()}</td><td>{l.action}</td><td className="wrap-cell">{l.detail}</td></tr>
         ))}</tbody></table></details>}
         <div className="modal-actions">
-          <span className="muted defaults-note">{defaults?.rules ? 'Default rules are on for new positions.' : ''}</span>
+          <span className="muted defaults-note">{defaultsErr
+            ? `Default rules could not be loaded (${defaultsErr}) — whether defaults are on is unknown.`
+            : defaults?.rules ? 'Default rules are on for new positions.' : ''}</span>
           {defaults?.rules ? <button onClick={clearDefault} title="New positions on this account get no rules">Clear default</button> : null}
           <button onClick={saveDefault} title="Attach these rules to every new position on this account">Save as default</button>
           {data?.active && <button className="danger" disabled={busy} onClick={stop}>Stop managing</button>}

@@ -31,7 +31,7 @@ function checkPineWorker() {
   workerChecked = true;
   fetch(new URL('pine-worker.js', document.baseURI).href, { method: 'HEAD' }).then((r) => {
     if (!r.ok || (r.headers.get('content-type') || '').includes('html')) toast('Pine engine file is missing: run "npm run pine-worker" in desktop/, then reload. Pine scripts and strategies will not run until then.', 'bad');
-  }).catch(() => {});
+  }).catch((e) => toast(`Pine engine file could not be checked (${e.message}) — Pine scripts may not run. Run "npm run pine-worker" in desktop/, then reload.`, 'bad'));
 }
 const pineEngine = () => new PineWorkerEngine({ workerUrl: new URL('pine-worker.js', document.baseURI).href } as any);
 
@@ -316,7 +316,8 @@ export function ChartPanel({ layout = false as false | string }) {
       }
       reflectActive(activeTab(seeded).symbol, activeTab(seeded).timeframe);
     }
-    (ws as any).chart?.ready?.().then(() => syncOrderLines()).catch(() => {});
+    (ws as any).chart?.ready?.().then(() => syncOrderLines())
+      .catch((e: unknown) => toast(`Position lines could not be drawn on the chart (${e instanceof Error ? e.message : 'chart not ready'}) — entry/SL/TP lines may be missing; positions themselves are in the Positions panel.`, 'bad'));
     const ro = new ResizeObserver(() => (ws as any).chart?.resize?.());
     ro.observe(host.current);
     const onTheme = (e: Event) => { try { (ws as any).setTheme((e as CustomEvent).detail); } catch { /* older Vela */ } };
@@ -369,7 +370,8 @@ export function ChartPanel({ layout = false as false | string }) {
         }));
       } catch { /* older Vela: initial read only */ }
     }
-    (ws as any).chart?.ready?.().then(readGrid).catch(() => {});
+    (ws as any).chart?.ready?.().then(readGrid)
+      .catch(() => { /* grid controls stay hidden until readGrid succeeds on resize/click; no wrong-cell controls */ readGrid(); });
     window.addEventListener('resize', readGrid);
     wrap.current?.addEventListener('pointerup', readGrid);
     return () => {

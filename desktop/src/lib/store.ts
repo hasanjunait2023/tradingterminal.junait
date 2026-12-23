@@ -4,6 +4,7 @@ import { api, isRemote, onEvent, type EngineEvent } from './api';
 import { noticeDedupeKey, notifyTone, riskEventPairsWith, riskEventText, riskEventTone, type GuardLevel } from '../panels/manageRules';
 import type { NewsLockView } from '../panels/newsLock';
 import type { LatencyView } from './latency';
+import { accountEventProblem, asArray, asNumber, asRecord } from './payload';
 import { dismissToast as dropToast, isCriticalRiskAction, pushToast, type ToastItem } from '../panels/toastRules';
 import { clearWarnings as clearWarnList, dismissWarning as dropWarning, markAllRead, pushWarning, severityFor, type WarningItem, type WarningSeverity } from '../panels/warnings';
 export type { WarningItem, WarningSeverity };
@@ -69,7 +70,7 @@ let state: AppState = {
   startupReport: null, startupSeen: Number(localStorage.getItem('tt.startupSeen') || 0),
 };
 function loadNotices(): Notice[] {
-  try { return JSON.parse(localStorage.getItem('tt.notices') || '[]').slice(0, 200); } catch { return []; }
+  try { return (asArray<Notice>(JSON.parse(localStorage.getItem('tt.notices') || '[]')) ?? []).slice(0, 200); } catch { return []; }
 }
 let noticeSeq = Date.now();
 /** Add an entry to the notification centre (and the unread count on the bell). */
@@ -209,6 +210,15 @@ onEvent((e: EngineEvent) => {
       if (state.connected) toast('Engine disconnected — prices and guards are not updating', 'bad', true);
       setState({ connected: false }); break;
     case 'account': {
+      // Malformed account payload: keep last-good state and say so in the
+      // warnings centre (never frontline). A non-list positions field used
+      // to reach render and blank the app.
+      const problem = accountEventProblem(e);
+      if (problem) {
+        if (!seenRecently(`malformed-account:${problem}`, 60_000))
+          warn(`Unreadable engine update kept out: ${problem}. Showing the last good account state.`, 'warn', { source: 'robustness' });
+        break;
+      }
       const a: AccountView = e.account;
       const patch: Partial<AppState> = {
         accounts: { ...state.accounts, [a.id]: a },
@@ -230,9 +240,12 @@ onEvent((e: EngineEvent) => {
       if (a) setState({ accounts: { ...state.accounts, [a.id]: { ...a, status: e.status, error: e.error } } });
       break;
     }
-    case 'tick':
-      setState({ quotes: { ...state.quotes, [`${e.account_id}|${e.symbol}`]: { bid: e.bid, ask: e.ask, time_ms: e.time_ms } } });
+    case 'tick': {
+      const bid = asNumber(e.bid), ask = asNumber(e.ask);
+      if (bid === null || ask === null || typeof e.symbol !== 'string') break; // unreadable tick: keep last good quote
+      setState({ quotes: { ...state.quotes, [`${e.account_id}|${e.symbol}`]: { bid, ask, time_ms: asNumber(e.time_ms) ?? Date.now() } } });
       break;
+    }
     case 'proposal':
       setState({ proposals: [e.proposal, ...state.proposals].slice(0, 20) });
       break;
@@ -265,7 +278,9 @@ onEvent((e: EngineEvent) => {
       }
       break;
     case 'trade_closed': {
-      const t = e.trade;
+      const t = asRecord(e.trade);
+      if (!t || typeof t.symbol !== 'string' || asNumber(t.net) === null) break; // unreadable close notice: journal still has the trade
+      t.net = asNumber(t.net);
       toast(`${t.symbol} closed ${t.net >= 0 ? '+' : ''}${t.net} (${t.r_multiple ?? '–'}R), journal updated`, t.net >= 0 ? 'good' : 'bad');
       notify('close', `${accName(t.account_id)}: ${t.symbol} ${t.side} ${t.volume} closed ${t.net >= 0 ? '+' : ''}${t.net} (${t.r_multiple ?? '–'}R)`, t.net >= 0 ? 'good' : 'bad');
       if (sounds.closes) beep();

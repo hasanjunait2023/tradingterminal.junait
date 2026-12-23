@@ -8,6 +8,7 @@ import './panels.css';
 import { getWorkspace } from '../lib/chartBridge';
 import { useDialogFocus } from './dialogFocus';
 import { PanelState, StaleNote, loadError } from './PanelState';
+import { asArray, unreadable } from '../lib/payload';
 import { OPS, SESSIONS, buildCondition as buildRows, parseCondition, emptyRow, expiryMs, expiryInput, shortcutCondition, validateDelivery, type AlertKind, type CondRow, type LeftKind, type RightKind } from './alertBuilder';
 
 type Kind = AlertKind;
@@ -41,11 +42,16 @@ export function Alerts() {
   const setCond = (i: number, patch: Partial<CondRow>) => setConds((cs) => cs.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const [loadErr, setLoadErr] = useState('');
   const [formErr, setFormErr] = useState(''); // inline: a toast renders under the modal backdrop (z 50 < 60), invisible here
+  const [logErr, setLogErr] = useState('');
   const [loaded, setLoaded] = useState(false);
   const load = () => {
-    api<any[]>('/alerts').then((r) => { setRows(r); setLoaded(true); setLoadErr(''); })
+    api<any[]>('/alerts').then((r) => { const rows = asArray(r);
+        if (rows) { setRows(rows); setLoaded(true); setLoadErr(''); }
+        else setLoadErr(unreadable('Alerts')); })
       .catch((e) => setLoadErr(loadError('Alerts', e)));
-    api<any[]>('/alerts/log?limit=50').then(setLog).catch(() => {}); // log is secondary; the rows error above speaks for the panel
+    api<any[]>('/alerts/log?limit=50').then((r) => { const log = asArray(r);
+        if (log) { setLog(log); setLogErr(''); } else setLogErr(unreadable('Alert log')); })
+      .catch((e) => setLogErr(loadError('Alert log', e)));
   };
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -111,6 +117,7 @@ export function Alerts() {
       {loadErr && !rows.length && <PanelState message={`${loadErr} An empty list here does not mean you have no alerts.`} onRetry={load} />}
       {loadErr && rows.length > 0 && <StaleNote message={`${loadErr} Showing the last loaded alerts.`} onRetry={load} />}
       {loaded && !loadErr && !rows.length && <PanelState message="No alerts yet. Create one and it will be checked by the engine; alerts only notify, they never trade." />}
+      {logErr && <StaleNote message={`${logErr} An empty log does not mean no alert fired.`} onRetry={load} />}
       {log.length > 0 && <><div className="panel-bar"><b>Log</b></div>
         <table className="alerts-log"><tbody>{log.map((l) => <tr key={l.id}><td>{new Date(l.time_ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td style={{ textAlign: 'left' }}>{l.message}</td><td className="muted">{l.delivered}</td></tr>)}</tbody></table></>}
       {open && (

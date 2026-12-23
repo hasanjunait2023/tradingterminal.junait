@@ -160,8 +160,12 @@ export function OrderFlowPanel() {
         ui.current.dirty = true;
         if (e.status) setStatus(e.status);
       } else if (e.type === 'engine_connected' && key) {
-        // engine restarted: the stream is gone there, reopen it
-        api('/orderflow/open', { json: { source: effSource, symbol: effSymbol, bar_ms: tf, step: stepNum } }).then((st) => { model.current.load(st); }).catch(() => {});
+        // engine restarted: the stream is gone there, reopen it; a failed
+        // reopen must not leave a frozen heatmap reading as live
+        setStatus('reconnecting');
+        api('/orderflow/open', { json: { source: effSource, symbol: effSymbol, bar_ms: tf, step: stepNum } })
+          .then((st) => { model.current.load(st); setStatus(st.status || 'live'); })
+          .catch((e) => { setStatus('error'); toast(`Order flow stream could not be reopened after the engine restart: ${(e as Error).message}. The heatmap is frozen, not live.`, 'bad'); });
       }
     });
     return () => { cancelled = true; off(); if (key) watchOrderFlow(key, false); setStreamKey(''); };

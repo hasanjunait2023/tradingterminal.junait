@@ -16,12 +16,22 @@ import { useDialogFocus } from './dialogFocus';
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
 export function DiskGuard() {
   const [disk, setDisk] = useState<{ free_bytes: number; level: string } | null>(null);
+  const [diskErr, setDiskErr] = useState('');
   useEffect(() => {
     let alive = true;
-    const load = () => api('/disk').then((d) => { if (alive) setDisk(d); }).catch(() => {});
+    const load = () => api('/disk').then((d) => { if (!alive) return;
+        if (typeof d?.level === 'string') { setDisk(d); setDiskErr(''); }
+        else setDiskErr('the engine answer was unreadable');
+      }).catch((e) => { if (alive) setDiskErr(e.message); });
     load(); const t = setInterval(load, 60_000);
     return () => { alive = false; clearInterval(t); };
   }, []);
+  useEffect(() => {
+    // A failed disk check is not "disk fine": one warnings-centre entry
+    // (never frontline), replaced in place by key on the next failure.
+    if (diskErr) warn(`Disk check could not be loaded (${diskErr}) — free space is unknown, not confirmed fine.`,
+      'warn', { source: 'Disk', key: 'disk-unknown' });
+  }, [diskErr]);
   useEffect(() => {
     if (!disk || disk.level === 'ok' || disk.level === 'unknown') return;
     const gib = (disk.free_bytes / 1073741824).toFixed(1);
@@ -37,14 +47,18 @@ export function StatusBar() {
   const connected = useApp((s) => s.connected);
   // which commit is running (engine /health build stamp); warns if not repo HEAD
   const [build, setBuild] = useState<BuildInfo | null>(null);
+  const [buildErr, setBuildErr] = useState('');
   useEffect(() => {
     if (!connected) return;
     let live = true;
-    api('/health').then((h) => { if (live) setBuild(h?.build ?? null); }).catch(() => {});
+    api('/health').then((h) => { if (live) { setBuild(h?.build ?? null); setBuildErr(''); } })
+      .catch((e) => { if (live) setBuildErr(e.message); });
     return () => { live = false; };
   }, [connected]);
   const stale = staleWarning(build);
-  const buildSpan = <span className={stale ? 'warn' : 'muted'} title={stale ?? 'Commit this build is running (docs/PACKAGING.md)'}>{buildLabel(build)}{stale ? ' ⚠ stale' : ''}</span>;
+  const buildSpan = <span className={stale ? 'warn' : 'muted'} title={stale ?? (buildErr
+    ? `Build check could not be loaded (${buildErr}) — which commit is running is unknown.`
+    : 'Commit this build is running (docs/PACKAGING.md)')}>{buildErr && !build ? 'build check failed' : buildLabel(build)}{stale ? ' ⚠ stale' : ''}</span>;
   if (!a) return <footer className="statusbar"><span className="muted">{connected ? 'No account yet' : 'Engine not connected'}</span>{buildSpan}<span className="spacer" /><a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a></footer>;
   const cur = a.currency ?? '';
   const f = (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));

@@ -98,7 +98,7 @@ export function Watchlist() {
   // and open the Chart panel, which drains the queue on mount. Either way the
   // Chart panel is brought forward so the new tab is what Boss sees.
   const rowOpenTab = useCallback((sym: string) => {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); // show the new tab
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); // background: tab still opens; fullscreen state is visible on screen
     const ev = new CustomEvent(PAIR_TAB_EVENT, { detail: { symbol: sym }, cancelable: true });
     if (window.dispatchEvent(ev)) pairTabQueue.push(sym); // unhandled: no chart panel yet
     window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'chart', title: 'Chart' } }));
@@ -139,6 +139,7 @@ export function Watchlist() {
         <button className="wl-icon-btn" title="Add symbol" onClick={(e) => { e.stopPropagation(); setAdding(!adding); }}>+</button>
         <button className="wl-icon-btn" title="Expand" onClick={(e) => {
           e.stopPropagation();
+          // background: fullscreen is a view nicety; failure leaves the panel as-is, visibly not fullscreen
           if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
           else rootRef.current?.requestFullscreen?.().catch(() => {});
         }}>⛶</button>

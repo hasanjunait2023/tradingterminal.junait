@@ -26,6 +26,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
   const [recErr, setRecErr] = useState('');
   const [menu, setMenu] = useState<'' | 'sessions' | 'backfill'>('');
   const [st, setSt] = useState<Status | null>(null);
+  const [clockErr, setClockErr] = useState('');
   const [drag, setDrag] = useState<number | null>(null);
   const [bfFrom, setBfFrom] = useState(() => localMinute(Date.now() - 3_600_000));
   const [bfTo, setBfTo] = useState(() => localMinute(Date.now()));
@@ -69,9 +70,10 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
     let stop = false;
     const poll = () => api(`/orderflow/replay?key=${encodeURIComponent(streamKey)}`).then((s: Status) => {
       if (stop) return;
+      if (typeof s?.now_ms !== 'number') { setClockErr('Replay clock answer was unreadable — the time shown may be stale.'); return; }
       model.clock = { now: s.now_ms, at: Date.now(), speed: s.speed, paused: s.paused || s.ended };
-      setSt(s); markDirty();
-    }).catch(() => {});
+      setSt(s); setClockErr(''); markDirty();
+    }).catch((e) => { if (!stop) setClockErr(`Replay clock could not be loaded (${e.message}) — the time shown may be stale.`); });
     poll();
     const id = setInterval(poll, 500);
     return () => { stop = true; clearInterval(id); model.clock = null; };
@@ -131,6 +133,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
           title="Seek" />
         <span className="rp-time">{s ? `${fmtClock(drag != null ? fromSlider(drag, s.start_ms, s.end_ms) : model.nowMs(), true)} / ${fmtDuration(s.end_ms - s.start_ms)}` : '…'}</span>
         {s?.ended ? <span className="warn">ended</span> : null}
+        {clockErr ? <span className="muted" role="status" title={clockErr}>clock stale</span> : null}
         <span className="muted rp-name" title={s?.session_id}>{s ? `${s.symbol} · ${s.session_id}` : ''}</span>
         <button onClick={onExit} title="Back to live data">Exit replay</button>
       </div>

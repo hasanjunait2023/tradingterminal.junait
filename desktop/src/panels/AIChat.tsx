@@ -3,6 +3,7 @@ import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
 import { StaleNote, loadError } from './PanelState';
+import { asArray, asRecord, unreadable } from '../lib/payload';
 import { McpConnect } from './McpConnect';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import { servedByNote } from './aiProviderPresets.ts';
@@ -249,13 +250,18 @@ export function AIChat() {
 
   const [provErr, setProvErr] = useState('');
   function loadProviders() {
-    return Promise.all([api('/settings'), api('/ai/instructions').catch(() => ({}))]).then(([s, r]) => {
-      setProviders(s.ai.providers);
-      setFallback(s.ai.default_provider);
-      setRouting(r || {});
+    return Promise.all([api('/settings'),
+      api('/ai/instructions').then((r) => ({ r, err: '' })).catch((e) => ({ r: {}, err: loadError('AI model routing', e) })),
+    ]).then(([s, { r, err: routingErr }]) => {
+      const providers = asArray(s?.ai?.providers);
+      if (!providers) { setProvErr(unreadable('AI providers')); return; }
+      setProviders(providers);
+      setFallback(typeof s.ai.default_provider === 'string' ? s.ai.default_provider : '');
+      setRouting(asRecord(r) ?? {});
       // no choice saved yet: the chat route (AI settings > Model routing), or Auto when an analysis provider is set
       if (!localStorage.getItem('tt.ai')) setProvider(r?.analysis_provider ? 'auto' : '');
-      setProvErr('');
+      // routing failure is shown, not silently treated as "no routing saved"
+      setProvErr(routingErr ? `${routingErr} Model routing below may be missing; providers themselves loaded.` : '');
     }).catch((e) => setProvErr(loadError('AI providers', e)));
   }
   useEffect(() => { loadProviders(); }, []);
@@ -267,7 +273,9 @@ export function AIChat() {
   }), []);
   async function openBriefs() {
     setBriefNew(0);
-    try { setBriefs((await api('/ai/brief?limit=10')).history); } catch (err: any) { toast(err.message, 'bad'); }
+    try { const h = asArray((await api('/ai/brief?limit=10'))?.history);
+      if (h) setBriefs(h); else toast(unreadable('Morning briefs'), 'bad');
+    } catch (err: any) { toast(err.message, 'bad'); }
   }
   async function showBrief(id: number) {
     try { setBriefOpen(await api(`/ai/briefs/${id}`)); } catch (err: any) { toast(err.message, 'bad'); }

@@ -20,6 +20,7 @@ export function FlowTools({ fx, setFx, streamKey, model, markDirty }: {
   fx: FxSettings; setFx: (f: FxSettings) => void; streamKey: string; model: OrderFlowModel; markDirty: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [analyticsErr, setAnalyticsErr] = useState('');
   const fxRef = useRef(fx);
   fxRef.current = fx;
   const wrap = useRef<HTMLDivElement>(null);
@@ -40,8 +41,10 @@ export function FlowTools({ fx, setFx, streamKey, model, markDirty }: {
       if (inFlight || document.hidden) return;
       inFlight = true;
       api(analyticsQuery(streamKey, fx))
-        .then((a) => { if (!stop && a.key === streamKey) { model.analytics = a; markDirty(); } })
-        .catch(() => {})
+        .then((a) => { if (stop) return;
+          if (a?.key === streamKey) { model.analytics = a; setAnalyticsErr(''); markDirty(); }
+          else setAnalyticsErr('Analytics answer was unreadable — overlays may be stale.'); })
+        .catch((e) => { if (!stop) setAnalyticsErr(`Analytics could not be loaded (${e.message}) — overlays may be stale, not live.`); })
         .finally(() => { inFlight = false; });
     };
     poll();
@@ -64,9 +67,10 @@ export function FlowTools({ fx, setFx, streamKey, model, markDirty }: {
   const on = anyOverlay(fx);
   return (
     <div className="rp-menu-wrap" ref={wrap}>
-      <button className={on ? 'on' : ''} onClick={() => setOpen(!open)} title="Footprint analytics: stacked imbalances, naked POCs, walls, absorption hints, sounds">Analytics ▾</button>
+      <button className={on ? 'on' : ''} onClick={() => setOpen(!open)} title={analyticsErr || 'Footprint analytics: stacked imbalances, naked POCs, walls, absorption hints, sounds'}>Analytics{analyticsErr ? ' (stale)' : ''} ▾</button>
       {open ? (
         <div className="menu fx-menu">
+          {analyticsErr && <div className="muted small" role="status">{analyticsErr}</div>}
           <label className="inline"><input type="checkbox" checked={fx.stacked} onChange={(e) => up({ stacked: e.target.checked })} /> Stacked imbalances</label>
           <div className="fx-sub">
             <label className="inline">ratio <input type="number" min={1.5} max={20} step={0.5} value={fx.ratio} onChange={(e) => up({ ratio: Number(e.target.value) || 3 })} /></label>

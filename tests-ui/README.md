@@ -90,3 +90,67 @@ the current `ui_ai*` scripts start their own mocks in-process.
   on Windows set `CHROME_PATH` and expect screenshot paths to need adjusting.
 - Paper/simulator only. Never point these at a live or prop account
   (root `AGENTS.md` hard rules).
+
+## Screenshot gate helper (shared, use this for rendered evidence)
+
+`screenshot_helper.mjs` is the shared session behind `screenshot_gate.mjs`:
+headless Chrome + Vite + a deterministic in-process **mock engine** (Paper
+account, seeded bars/ticks; no secrets, no order can be placed). Any stream
+can capture any surface with it — do not write a new CDP/mock harness.
+
+```js
+import { startGate } from './screenshot_helper.mjs';
+
+const gate = await startGate({ out: 'docs/evidence/my-pack' }); // PNGs + report land here
+await gate.goto('dark');                    // theme 'dark'|'light', workspace id optional
+await gate.openPanel('journal', 'Journal'); // any dock panel id (chart, ticket, positions,
+                                            // journal, watchlist, calendar, news, backtest,
+                                            // alerts, screener, strength, orderflow, venues,
+                                            // derivs, technicals, calculator, prop, copier, data)
+await gate.shoot('journal-dark', { w: 1366, h: 768,
+  expect: { text: ['Journal'], selector: ['.jr-trades'], canvas: false } });
+await gate.inventory('journal');            // click-test safe controls (see below)
+const report = await gate.finish();         // writes report.json + REPORT.md, cleans up
+process.exit(report.hardTotal ? 1 : 0);
+```
+
+API (all async unless noted):
+
+| Call | What it does |
+|---|---|
+| `startGate({ out, vitePort, enginePort, title })` | Start mock engine + Vite + Chrome. Ports default 5199/18765 (`TT_SHOT_PORT`/`TT_SHOT_ENGINE_PORT`); set distinct ports when running gates in parallel. `CHROME_PATH` overrides Chrome discovery; no Chrome = throw, never a silent skip. |
+| `gate.goto(theme, workspace)` | Fresh load, onboarding/startup seeded away, waits for top bar + mock account. `TT_SHOT_TIMEOUT_MS` raises the wait on a loaded machine. |
+| `gate.openPanel(id, title)` | Open/activate any dock panel via the app's own `tt:open-panel` route. |
+| `gate.click(expr, label, waitExpr?)` | Click the element a JS expression returns; missing target = step error. |
+| `gate.press(key, {ctrl, alt, shift, meta})` | Real key events (global shortcuts). |
+| `gate.tap(x, y)` | Touch tap at CSS-pixel coordinates (phone surfaces). |
+| `gate.shoot(name, {w, h, expect})` | Capture + probe. `expect`: `canvas`, `text[]`, `selector[]`, `mobile:true` (phone layout must be engaged: tab bar visible, dock gone, `.narrow`, viewport meta, touch on, PNG at deviceScaleFactor 2), `boundary:'Journal'` (error-boundary card naming it). |
+| `gate.inventory(surface, {maxClicks})` | Enumerate every visible interactive element; click-test the safe ones; a click that page-errors, blanks the body or trips a boundary is a hard finding. |
+| `gate.shortcut(name, keys, outcome)` | Record a shortcut test in the report. |
+| `gate.mockOverride(path, bodyOrFn)` / `gate.clearMockOverrides()` | Replace a mock route — e.g. a malformed payload (`{}` with fields missing) to prove honest in-panel states. |
+| `gate.sendWs(frame)` | Push a WS frame (object, or a malformed string) to the app. |
+| `gate.blockRequests(pattern)` / `gate.unblockRequests()` | Fail matching requests (lazy-chunk failure → error-boundary proof). |
+| `gate.evalJs(expr)` / `gate.waitFor(expr, label)` | Escape hatches; prefer the calls above. |
+| `gate.finish({strict, notes})` | Write `report.json` + `REPORT.md`, kill children, return the report. |
+
+**Hard defects** (counted in `hardTotal`): page error, step error, blank/
+near-uniform surface, horizontal overflow, dialog off-screen,
+engine-unreachable copy, expected text/selector/boundary missing, mobile
+layout not engaged, inventory click failure. **Warnings** (reviewer eyes,
+fail only with `--strict`/`{strict:true}`): contrast below the design
+checklist — **4.5:1** normal text, **3:1** WCAG large text (≥24px, or
+≥18.66px bold); disabled/faded controls exempt — top-bar overlap, controls
+clipped at the right edge.
+
+**Click-inventory safety:** `classifyInteractive` (pure, tested by
+`node --test tests-ui/screenshot_helper.test.mjs`) never clicks trading or
+state-changing controls (Buy/Sell/Kill/Close all/save/delete/restore/
+confirm/record/…), form controls, external links, panel-close buttons or
+top-bar workspace switches. Those are inventoried and reported as skipped
+**with reasons** in `report.json` — untested is stated, never silent.
+
+`screenshot_gate.mjs` is the exhaustive pack built on the helper: every
+workspace, dock panel, menu/dialog, global shortcut, phone surface,
+malformed-payload and error-boundary recovery, with inventory on each
+surface. `--quick` is the original 8-surface pack. E2 still requires a
+non-builder reviewer to open every PNG full-size (REVIEW-SYSTEM §2.3).

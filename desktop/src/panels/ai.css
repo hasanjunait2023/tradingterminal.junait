@@ -47,7 +47,7 @@ label.ais-inline { flex-direction:row; align-items:center; gap:8px; }
 .ais-box code { font-size:var(--fs-small); }
 .ais-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .ais-small { padding:2px 8px; font-size:var(--fs-small); }
-button.danger.armed { background:var(--bad); border-color:var(--bad); color:var(--on-accent); }
+button.danger.armed { background:var(--sell-fill); border-color:var(--sell-fill); color:var(--on-accent); }
 .ais-filter button { padding:3px 10px; text-transform:capitalize; color:var(--text-2); }
 :root .ais-card .ais-filter button.on { background:var(--ais-hover); border-color:var(--accent); }
 .ais-scroll { flex:1; min-height:0; overflow:auto; }
