@@ -7,6 +7,7 @@ import { useApp, toast } from '../lib/store';
 import { getWorkspace } from '../lib/chartBridge';
 import { PINE_TEMPLATES, RULE_TEMPLATES } from '../lib/pineLibrary';
 import { PineEditor } from './PineEditor';
+import { clearTiles, publishTiles, tilesFromPlots } from './pineTiles';
 import { CostsView, DataSourceLine, ForwardTests, PineRepaintCheck, RulesResearch } from './ResearchTools';
 import { realismLine } from '../lib/repaintCheck';
 import './panels.css';
@@ -342,9 +343,12 @@ function PineTab() {
     try {
       attached.current?.remove?.();
       const result = await chart.runScript(src);
-      if (!result.ok) { setErr(String(result.error?.message ?? result.error ?? 'script failed')); return; }
+      // failed re-run: the old script is already removed above, so its tiles must not linger
+      if (!result.ok) { attached.current = null; clearTiles(); setErr(String(result.error?.message ?? result.error ?? 'script failed')); return; }
       attached.current = result;
       const run = result.run;
+      // Pine Tiles: tile:-titled plots land in the bottom-panel Tiles tab (snapshot of this run)
+      publishTiles(tilesFromPlots(run?.plots ?? {}, run?.title ?? ''), run?.title ?? '');
       if (!run?.strategy) { setRes(null); toast('Indicator added to the chart', 'good'); return; }
       const trades: any[] = (await run.trades?.()) ?? [];
       const rows: TradeRow[] = trades.map((t) => ({ side: t.side, entry_time: t.entry.time, entry: t.entry.price, exit_time: t.exit?.time, exit: t.exit?.price, pnl: t.pnl ?? 0, volume: t.qty }));
@@ -364,7 +368,7 @@ function PineTab() {
           expectancy: closed.length ? (gp - gl) / closed.length : 0, longest_losing_streak: worst,
         },
       });
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { attached.current = null; clearTiles(); setErr((e as Error).message); } finally { setBusy(false); }
   };
 
   return (
@@ -376,7 +380,7 @@ function PineTab() {
           <optgroup label="Indicators">{PINE_TEMPLATES.filter((t) => t.kind === 'indicator').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>
         </select>
         <span className="muted">Ctrl+Enter runs on the active chart</span>
-        <button onClick={() => { attached.current?.remove?.(); attached.current = null; setRes(null); }}>Remove from chart</button>
+        <button onClick={() => { attached.current?.remove?.(); attached.current = null; setRes(null); clearTiles(); }}>Remove from chart</button>
         <button className="primary" disabled={busy} onClick={run}>{busy ? 'Running…' : 'Add to chart'}</button>
       </div>
       <div className="pine-wrap"><PineEditor value={src} onChange={setSrc} onRun={run} /></div>

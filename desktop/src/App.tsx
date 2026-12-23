@@ -30,6 +30,7 @@ const MultiVenuePanel = lazyPanel(() => import('./orderflow/MultiVenue'), 'Multi
 const PropTracker = lazyPanel(() => import('./panels/PropTracker'), 'PropTracker');
 const Copier = lazyPanel(() => import('./panels/Copier'), 'Copier');
 const DataManager = lazyPanel(() => import('./panels/DataManager'), 'DataManager');
+const PineTiles = lazyPanel(() => import('./panels/PineTiles'), 'PineTiles');
 import { Watchlist } from './panels/Watchlist';
 import { OnboardingTour } from './panels/OnboardingTour';
 import { CommandBar } from './panels/CommandBar';
@@ -38,7 +39,7 @@ import { TradeHotkeysHost } from './panels/TradeHotkeys';
 import { dismissToast, answerRemote, useApp } from './lib/store';
 import { BottomChevron, BottomPanelBar } from './panels/BottomPanelBar';
 import { ErrorBoundary } from './panels/ErrorBoundary';
-import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
+import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, tilesMigrationRef, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
 
 // Fallback fills the panel so a first-open chunk load never shifts layout.
 const panelFallback = <div className="muted" style={{ padding: 12, height: '100%', boxSizing: 'border-box' }}>Loading…</div>;
@@ -54,7 +55,7 @@ const PANEL_NAMES: Record<string, string> = {
   news: 'News', backtest: 'Strategy tester', alerts: 'Alerts', screener: 'Screener',
   strength: 'Strength', orderflow: 'Order flow', venues: 'Multi-venue',
   derivs: 'Crypto derivatives', technicals: 'Technicals', calculator: 'Calculator',
-  prop: 'Prop firm', copier: 'Copier', data: 'Data manager',
+  prop: 'Prop firm', copier: 'Copier', data: 'Data manager', tiles: 'Tiles',
 };
 const guarded = (id: string, C: React.FC<IDockviewPanelProps>): React.FC<IDockviewPanelProps> =>
   (props) => <ErrorBoundary name={PANEL_NAMES[id] ?? id}><C {...props} /></ErrorBoundary>;
@@ -82,6 +83,7 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   prop: guarded('prop', split(PropTracker)),
   copier: guarded('copier', split(Copier)),
   data: guarded('data', split(DataManager)),
+  tiles: guarded('tiles', split(PineTiles)),
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -102,6 +104,7 @@ function preset(api: DockviewApi, ws: string) {
   }
   if (ws === 'quant') {
     api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester' });
+    api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: 'backtest', direction: 'within' }, inactive: true });
     api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'backtest', direction: 'right' } });
     api.addPanel({ id: 'screener', component: 'screener', title: 'Screener', position: { referencePanel: 'backtest', direction: 'below' }, initialHeight: 260 });
     api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'screener', direction: 'within' } });
@@ -141,6 +144,7 @@ function preset(api: DockviewApi, ws: string) {
   api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'prop', component: 'prop', title: 'Prop firm', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'copier', component: 'copier', title: 'Copier', position: { referencePanel: 'positions', direction: 'within' } });
+  api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: 'positions', direction: 'within' } });
   api.getPanel('ticket')?.api.setActive();
   api.getPanel('positions')?.api.setActive();
 }
@@ -162,12 +166,22 @@ export function App() {
     const api = apiRef.current;
     if (!api) return;
     const saved = localStorage.getItem(`tt.layout.${ws}`);
+    let restored = false;
     try {
-      if (saved) api.fromJSON(JSON.parse(saved)); else preset(api, ws);
+      if (saved) { api.fromJSON(JSON.parse(saved)); restored = true; } else preset(api, ws);
     } catch { preset(api, ws); }
     // AI moved to its own left panel (2026-12-22): drop it from any saved dock layout
     const stray = api.getPanel('ai');
     if (stray) api.removePanel(stray);
+    // Tiles tab (2026-12-24): a layout saved before it existed never gains it from
+    // the preset, so add it once into the bottom group (positions, else the quant
+    // strategy tester), inactive so the restored tab stays front. Once only per
+    // workspace: closing the tab afterwards sticks instead of resurrecting.
+    if (restored && !localStorage.getItem(`tt.layout.tilesMigrated.${ws}`)) {
+      const ref = tilesMigrationRef(api.panels.map((p) => p.id));
+      if (ref) api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: ref, direction: 'within' }, inactive: true });
+      if (ref || api.getPanel('tiles')) localStorage.setItem(`tt.layout.tilesMigrated.${ws}`, '1');
+    }
   }, []);
 
   const bottomGroup = useCallback(() => {
@@ -253,7 +267,7 @@ export function App() {
     });
     e.api.onDidActivePanelChange((ev: any) => {
       const id = ev?.panel?.id;
-      if (id && ['positions', 'journal', 'backtest', 'prop', 'copier'].includes(id) && id !== bottomRef.current.tab) {
+      if (id && ['positions', 'journal', 'backtest', 'prop', 'copier', 'tiles'].includes(id) && id !== bottomRef.current.tab) {
         saveBottom({ ...bottomRef.current, tab: id });
       }
     });

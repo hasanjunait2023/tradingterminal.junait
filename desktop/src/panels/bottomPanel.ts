@@ -10,7 +10,7 @@ export interface BottomPanelState {
   tab: string;
 }
 
-export const BOTTOM_PANEL_IDS = ['positions', 'journal', 'backtest', 'prop', 'copier'] as const;
+export const BOTTOM_PANEL_IDS = ['positions', 'journal', 'backtest', 'prop', 'copier', 'tiles'] as const;
 export const BOTTOM_DEFAULT: BottomPanelState = { collapsed: false, height: 220, tab: 'positions' };
 /** group height while collapsed: just the dockview tab bar */
 export const BOTTOM_COLLAPSED_HEIGHT = 38;
@@ -47,6 +47,19 @@ export function toggleBottomPanel(s: BottomPanelState, liveHeight?: number): Bot
     return { ...s, collapsed: true, height: clampBottomHeight(liveHeight) };
   }
   return { ...s, collapsed: !s.collapsed };
+}
+
+/**
+ * Tiles tab migration for layouts saved before the tab existed (2026-12-24):
+ * returns the panel id whose group the Tiles tab should join — the bottom
+ * group (positions), else the quant workspace's strategy tester — or null
+ * when tiles is already present (never duplicate) or neither anchor exists.
+ */
+export function tilesMigrationRef(panelIds: readonly string[]): string | null {
+  if (panelIds.includes('tiles')) return null;
+  if (panelIds.includes('positions')) return 'positions';
+  if (panelIds.includes('backtest')) return 'backtest';
+  return null;
 }
 
 /** Target group height for a state. */

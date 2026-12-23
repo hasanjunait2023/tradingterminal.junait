@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, fmtMoney, fmtSignedMoney,
-  parseBottomPanel, serializeBottomPanel, summarizeBottom, toggleBottomPanel,
+  parseBottomPanel, serializeBottomPanel, summarizeBottom, tilesMigrationRef, toggleBottomPanel,
 } from '../src/panels/bottomPanel.ts';
 
 test('defaults: expanded, 220px, positions tab', () => {
@@ -52,4 +52,13 @@ test('money formatting stable', () => {
   assert.match(fmtSignedMoney(12.3), /^\+12\.30$/);
   assert.match(fmtSignedMoney(-12.3), /^−12\.30$/);
   assert.equal(fmtMoney(null), '—');
+});
+
+test('tiles migration: saved layout gains Tiles in the bottom group, never twice', () => {
+  assert.equal(tilesMigrationRef(['chart', 'positions', 'journal', 'backtest']), 'positions');
+  assert.equal(tilesMigrationRef(['backtest', 'chart', 'screener']), 'backtest'); // quant: no positions
+  assert.equal(tilesMigrationRef(['positions', 'tiles']), null); // already there: no duplicate
+  assert.equal(tilesMigrationRef(['backtest', 'tiles']), null);
+  assert.equal(tilesMigrationRef(['chart', 'watchlist']), null); // no anchor group
+  assert.equal(tilesMigrationRef([]), null);
 });
