@@ -104,8 +104,14 @@ export function optionDelta(input: OptionInput): number {
   const sigma = i.ivPct / 100;
   let d: number;
   if (years <= 0 || sigma <= 0) {
-    const itm = isCall(i.strategy) ? i.spot > i.strike : i.spot < i.strike;
-    d = itm ? (isCall(i.strategy) ? 1 : -1) : 0;
+    // Degenerate delta must match bsPrice: at expiry the kink is at the strike;
+    // with zero vol before expiry the price is the discounted forward intrinsic,
+    // so the kink sits at K*e^(-rT), not K. Exactly at the kink use the
+    // symmetric 0.5 / -0.5 convention.
+    const kink = years <= 0 ? i.strike : i.strike * Math.exp(-(i.ratePct / 100) * years);
+    if (i.spot === kink) d = isCall(i.strategy) ? 0.5 : -0.5;
+    else if (isCall(i.strategy)) d = i.spot > kink ? 1 : 0;
+    else d = i.spot < kink ? -1 : 0;
   } else {
     const d1 = (Math.log(i.spot / i.strike) + (i.ratePct / 100 + sigma * sigma / 2) * years) / (sigma * Math.sqrt(years));
     d = isCall(i.strategy) ? normCdf(d1) : normCdf(d1) - 1;
@@ -116,7 +122,12 @@ export function optionDelta(input: OptionInput): number {
 /** Total P&L of the hypothetical position if the underlying is at `spotAt`
  *  with `daysRemaining` left (0 = expiry payoff). Model estimate. */
 export function pnlAt(input: OptionInput, spotAt: number, daysRemaining: number): number {
-  const i = sanitizeOptionInput(input);
+  return pnlAtSanitized(sanitizeOptionInput(input), spotAt, daysRemaining);
+}
+
+/** pnlAt for an already-sanitized input (the grid calls this per cell, so it
+ *  must not re-sanitize; sanitize is idempotent, results are identical). */
+function pnlAtSanitized(i: OptionInput, spotAt: number, daysRemaining: number): number {
   const spot = clamp(finite(spotAt, i.spot), 0, 1e12);
   const days = clamp(finite(daysRemaining, 0), 0, OPTION_CAPS.maxDays);
   const value = bsPrice(i.strategy, spot, i.strike, days / 365, i.ratePct / 100, i.ivPct / 100);
@@ -193,12 +204,58 @@ export function pnlGrid(input: OptionInput, opts: { priceSteps?: number; timeSte
   let min = Infinity;
   let max = -Infinity;
   const values = daysRemaining.map((days) => prices.map((price) => {
-    const v = pnlAt(i, price, days);
+    const v = pnlAtSanitized(i, price, days);
     if (v < min) min = v;
     if (v > max) max = v;
     return v;
   }));
   return { prices, daysRemaining, values, min, max };
+}
+
+export interface MarkerLabel<T> {
+  /** The marker(s) sharing this label (more than one when lines coincide). */
+  markers: T[];
+  x: number; // line position, px
+  label: string;
+  labelX: number; // left edge of the label text, px
+  width: number;
+}
+
+/**
+ * Place vertical-marker labels (Spot / Strike / Break-even) without garbling:
+ * markers whose lines fall within `mergePx` share one merged label
+ * ("Spot = Strike" at the default spot = strike), and remaining labels are
+ * shifted right (then left at the plot edge) so none overlap. Pure layout —
+ * the caller supplies text widths (canvas measureText in the panel).
+ */
+export function layoutMarkerLabels<T extends { x: number; label: string }>(
+  markers: T[], plotLeft: number, plotRight: number,
+  widthOf: (label: string) => number, mergePx = 4, gapPx = 6,
+): MarkerLabel<T>[] {
+  const sorted = [...markers].sort((a, b) => a.x - b.x);
+  const groups: MarkerLabel<T>[] = [];
+  for (const m of sorted) {
+    const last = groups[groups.length - 1];
+    if (last && m.x - last.x <= mergePx) {
+      last.markers.push(m);
+      last.label = last.markers.map((g) => g.label).join(' = ');
+      last.width = widthOf(last.label);
+    } else {
+      groups.push({ markers: [m], x: m.x, label: m.label, labelX: m.x + 3, width: widthOf(m.label) });
+    }
+  }
+  for (const g of groups) g.labelX = clamp(g.x + 3, plotLeft, Math.max(plotLeft, plotRight - g.width));
+  for (let k = 1; k < groups.length; k++) {
+    const prev = groups[k - 1]!;
+    const g = groups[k]!;
+    if (g.labelX < prev.labelX + prev.width + gapPx) g.labelX = prev.labelX + prev.width + gapPx;
+  }
+  for (let k = groups.length - 1; k >= 0; k--) {
+    const g = groups[k]!;
+    const limit = k === groups.length - 1 ? plotRight : groups[k + 1]!.labelX - gapPx;
+    if (g.labelX + g.width > limit) g.labelX = Math.max(plotLeft, limit - g.width);
+  }
+  return groups;
 }
 
 /** Heatmap cell colour: green profit / red loss, alpha by sqrt of share of max. */

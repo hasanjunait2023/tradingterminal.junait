@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  OPTION_CAPS, breakEven, bsPrice, maxProfitLoss, normCdf, optionDelta, pnlAt,
+  OPTION_CAPS, breakEven, bsPrice, layoutMarkerLabels, maxProfitLoss, normCdf, optionDelta, pnlAt,
   pnlColor, pnlGrid, probabilityOfProfit, sanitizeOptionInput, theoreticalPrice,
   type OptionInput,
 } from '../src/panels/optionsPnl.ts';
@@ -98,6 +98,54 @@ describe('options P&L model (theoretical, manual inputs)', () => {
     near(optionDelta(base) - optionDelta({ ...base, strategy: 'long-put' }), 1, 1e-9);
   });
 
+  it('zero-vol / expiry delta follows the price kink (discounted strike), ATM = 0.5', () => {
+    // Review case: spot 99 < K 100, but K*e^(-25%*5y) ~= 28.65, so the zero-vol
+    // call price is spot - 28.65 and its delta is 1, not 0; the put is worth 0.
+    const zv = { ...base, spot: 99, strike: 100, ratePct: 25, daysToExpiry: 1825, ivPct: 0 };
+    near(optionDelta(zv), 1, 1e-9);
+    near(optionDelta({ ...zv, strategy: 'long-put' }), 0, 1e-9);
+    near(optionDelta({ ...zv, strategy: 'short-call' }), -1, 1e-9);
+    // Consistent with bsPrice slope around spot 99.
+    const slope = (bsPrice('long-call', 99.01, 100, 5, 0.25, 0)
+      - bsPrice('long-call', 98.99, 100, 5, 0.25, 0)) / 0.02;
+    near(slope, 1, 1e-9);
+    // Exactly at the discounted kink: symmetric convention.
+    const kink = 100 * Math.exp(-0.25 * 5);
+    near(optionDelta({ ...zv, spot: kink }), 0.5, 1e-9);
+    near(optionDelta({ ...zv, spot: kink, strategy: 'long-put' }), -0.5, 1e-9);
+    // At expiry the kink is the strike itself: ATM call 0.5, ATM put -0.5.
+    near(optionDelta({ ...base, daysToExpiry: 0 }), 0.5, 1e-9);
+    near(optionDelta({ ...base, daysToExpiry: 0, strategy: 'long-put' }), -0.5, 1e-9);
+    near(optionDelta({ ...base, daysToExpiry: 0, strategy: 'short-call' }), -0.5, 1e-9);
+    near(optionDelta({ ...base, daysToExpiry: 0, spot: 110 }), 1, 1e-9);
+    near(optionDelta({ ...base, daysToExpiry: 0, spot: 90 }), 0, 1e-9);
+    near(optionDelta({ ...base, daysToExpiry: 0, spot: 90, strategy: 'long-put' }), -1, 1e-9);
+  });
+
+  it('marker labels merge when lines coincide and never overlap', () => {
+    const widthOf = (label: string) => label.length * 6;
+    // Default spot = strike = 100: one merged label, break-even shifted clear.
+    const merged = layoutMarkerLabels([
+      { x: 200, label: 'Spot' }, { x: 200, label: 'Strike' }, { x: 260, label: 'Break-even' },
+    ], 46, 600, widthOf);
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0]!.label, 'Spot = Strike');
+    assert.ok(merged[0]!.labelX + merged[0]!.width + 6 <= merged[1]!.labelX,
+      JSON.stringify(merged));
+    // Near but not coincident: separate labels, pushed apart.
+    const nearLabels = layoutMarkerLabels([
+      { x: 200, label: 'Spot' }, { x: 215, label: 'Strike' },
+    ], 46, 600, widthOf);
+    assert.equal(nearLabels.length, 2);
+    assert.ok(nearLabels[0]!.labelX + nearLabels[0]!.width + 6 <= nearLabels[1]!.labelX);
+    // At the right edge labels stay inside the plot.
+    const edge = layoutMarkerLabels([
+      { x: 590, label: 'Strike' }, { x: 598, label: 'Break-even' },
+    ], 46, 600, widthOf);
+    for (const g of edge) assert.ok(g.labelX >= 46 && g.labelX + g.width <= 600, JSON.stringify(g));
+    assert.ok(edge[0]!.labelX + edge[0]!.width + 6 <= edge[1]!.labelX);
+  });
+
   it('grid is bounded, spans spot/strike/BE, expiry row is the payoff', () => {
     const g = pnlGrid(base, { priceSteps: 9999, timeSteps: 9999 });
     assert.equal(g.prices.length, OPTION_CAPS.maxPriceSteps);
@@ -114,6 +162,9 @@ describe('options P&L model (theoretical, manual inputs)', () => {
     const small = pnlGrid(base);
     assert.equal(small.prices.length, 61);
     assert.equal(small.daysRemaining.length, 25);
+    // Hoisted sanitize: every cell identical to the per-call pnlAt path.
+    small.daysRemaining.forEach((days, r) => small.prices.forEach((p, c) =>
+      near(small.values[r]![c]!, pnlAt(base, p, days), 1e-9)));
   });
 
   it('sanitize clamps typed garbage into the safe domain', () => {

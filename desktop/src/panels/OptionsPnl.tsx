@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getState, useApp } from '../lib/store';
 import {
-  OPTION_STRATEGIES, breakEven, isLong, maxProfitLoss, optionDelta, pnlColor,
+  OPTION_STRATEGIES, breakEven, isLong, layoutMarkerLabels, maxProfitLoss, optionDelta, pnlColor,
   pnlGrid, probabilityOfProfit, sanitizeOptionInput, theoreticalPrice,
   type OptionInput, type OptionStrategy,
 } from './optionsPnl';
@@ -175,27 +175,34 @@ function drawHeatmap(canvas: HTMLCanvasElement, grid: ReturnType<typeof pnlGrid>
   const lo = grid.prices[0]!;
   const hi = grid.prices[grid.prices.length - 1]!;
   const xFor = (price: number) => plot.x + (price - lo) / (hi - lo) * plot.w;
-  const line = (price: number, color: string, dashed: boolean, label: string) => {
-    if (price < lo || price > hi) return;
-    const x = xFor(price);
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    if (dashed) ctx.setLineDash([5, 4]);
-    ctx.beginPath(); ctx.moveTo(x, plot.y); ctx.lineTo(x, plot.y + plot.h); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = color;
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.textAlign = x > plot.x + plot.w - 44 ? 'right' : 'left';
-    ctx.fillText(label, x + (ctx.textAlign === 'right' ? -3 : 3), plot.y - 4);
-    ctx.restore();
-  };
   const styles = getComputedStyle(canvas);
   const muted = styles.getPropertyValue('--muted').trim() || '#888';
   const text = styles.getPropertyValue('--text').trim() || '#ddd';
-  line(input.spot, '#4da3ff', false, 'Spot');
-  line(input.strike, text, true, 'Strike');
-  if (be > 0) line(be, '#f5a623', true, 'Break-even');
+  // Lines first, labels second: coincident lines (default spot = strike) get
+  // one merged label, nearby labels are shifted apart — never garbled.
+  const markers = [
+    { price: input.spot, color: '#4da3ff', dashed: false, label: 'Spot' },
+    { price: input.strike, color: text, dashed: true, label: 'Strike' },
+    ...(be > 0 ? [{ price: be, color: '#f5a623', dashed: true, label: 'Break-even' }] : []),
+  ].filter((m) => m.price >= lo && m.price <= hi)
+    .map((m) => ({ ...m, x: xFor(m.price) }));
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  for (const m of markers) {
+    ctx.strokeStyle = m.color;
+    ctx.setLineDash(m.dashed ? [5, 4] : []);
+    ctx.beginPath(); ctx.moveTo(m.x, plot.y); ctx.lineTo(m.x, plot.y + plot.h); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  const labels = layoutMarkerLabels(markers, plot.x, plot.x + plot.w,
+    (label) => ctx.measureText(label).width);
+  for (const g of labels) {
+    ctx.fillStyle = g.markers.length > 1 ? text : g.markers[0]!.color;
+    ctx.fillText(g.label, g.labelX, plot.y - 4);
+  }
+  ctx.restore();
   ctx.fillStyle = muted;
   ctx.font = '10px system-ui, sans-serif';
   // price axis: 5 ticks
