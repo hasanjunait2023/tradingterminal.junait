@@ -428,9 +428,9 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .tt-link-row { display:flex; align-items:center; justify-content:space-between; padding:6px 2px; font-size:var(--fs-body); color:var(--text); cursor:pointer; }
 .tt-link-row.disabled { opacity:.45; cursor:not-allowed; }
 .tt-switch { width:38px; height:22px; border-radius:var(--r-xl); border:1px solid var(--line); background:var(--bg); cursor:pointer; position:relative; padding:0; flex:0 0 auto; }
-.tt-switch-dot { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--muted); transition:left .15s; }
-.tt-switch.on { background:#26a69a; border-color:#26a69a; }
-.tt-switch.on .tt-switch-dot { left:18px; background:#fff; }
+.tt-switch-dot { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--muted); transition:transform var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.tt-switch.on { background:var(--good); border-color:var(--good); }
+.tt-switch.on .tt-switch-dot { transform:translateX(16px); background:var(--on-accent); }
 .tt-switch:disabled { cursor:not-allowed; }
 /* bottom panel minimize (2026-12-22): slim bar keeps open risk visible */
 .bottom-slim { display:flex; gap:20px; align-items:center; width:100%; padding:4px 12px; min-height:28px; border:0; border-top:1px solid var(--line); background:var(--bg); color:var(--muted); font-size:var(--fs-small); font-variant-numeric:tabular-nums; cursor:pointer; text-align:left; }

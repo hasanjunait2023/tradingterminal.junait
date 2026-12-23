@@ -149,19 +149,23 @@ export const moonPhasesSpec: Spec = {
 const BASKET = 'EURUSD,GBPUSD,USDJPY,AUDUSD,USDCAD,USDCHF,NZDUSD,XAUUSD';
 const basketOf = (v: unknown) => String(v || BASKET).split(',').map((s) => s.trim().toUpperCase()).filter(Boolean).slice(0, 20);
 
-/** Align basket series to the chart's bar times: per chart bar, each symbol's bar change sign and volume. */
+/** Align basket series to the chart's bar times: per chart bar, each symbol's bar change sign and volume.
+ *  One time->index map per series (built once), so alignment is O(bars * symbols) map hits instead of a
+ *  binary search per bar per symbol. A symbol with no bar at that time (holiday, gap) is simply absent
+ *  from that bar's count; unchanged symbols are counted separately and join neither side. */
 export function basketMoves(b: readonly Bar[], series: Bar[][]) {
+  const indexed = series.map((s) => ({ s, at: new Map(s.map((x, i) => [x.time, i])) }));
   return b.map((x) => {
-    let adv = 0, dec = 0, upVol = 0, dnVol = 0;
-    for (const s of series) {
-      // the symbol's bar with the same open time
-      let lo = 0, hi = s.length - 1, at = -1;
-      while (lo <= hi) { const m = (lo + hi) >> 1; if (s[m]!.time === x.time) { at = m; break; } if (s[m]!.time < x.time) lo = m + 1; else hi = m - 1; }
-      if (at <= 0) continue;
-      const d = s[at]!.close - s[at - 1]!.close;
-      if (d > 0) { adv++; upVol += s[at]!.volume ?? 0; } else if (d < 0) { dec++; dnVol += s[at]!.volume ?? 0; }
+    let adv = 0, dec = 0, unch = 0, upVol = 0, dnVol = 0;
+    for (const { s, at } of indexed) {
+      const i = at.get(x.time);
+      if (i == null || i <= 0) continue;
+      const d = s[i]!.close - s[i - 1]!.close;
+      if (d > 0) { adv++; upVol += s[i]!.volume ?? 0; }
+      else if (d < 0) { dec++; dnVol += s[i]!.volume ?? 0; }
+      else unch++;
     }
-    return { adv, dec, upVol, dnVol };
+    return { adv, dec, unch, upVol, dnVol };
   });
 }
 
@@ -179,7 +183,7 @@ export const advanceDecline: Spec = {
       if (m.adv + m.dec === 0) return mode === 'Line' ? line : null;
       if (mode === 'Line') { line += m.adv - m.dec; return line; }
       if (mode === 'Bars') return m.adv - m.dec;
-      return m.dec === 0 ? m.adv : m.adv / m.dec;
+      return m.dec === 0 ? null : m.adv / m.dec; // no decliners: the ratio is undefined, not a spike to `adv`
     });
     return { plots: [{ title: 'A/D', values: v, color: C.blue, kind: mode === 'Bars' ? 'columns' : 'line', colors: mode === 'Bars' ? v.map((x) => (x == null ? null : x >= 0 ? C.green : C.red)) : undefined }], levels: [{ price: mode === 'Ratio' ? 1 : 0, style: 'dashed' }] };
   },
