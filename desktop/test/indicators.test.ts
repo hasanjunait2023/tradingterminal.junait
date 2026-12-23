@@ -2,12 +2,12 @@
 // not the code under test) and published facts (moon phase dates).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { atr, ema, linreg, rci, rsi, sma, type Bar } from '../src/plugins/indicators/math.ts';
+import { atr, ema, linreg, pearsonR, rci, rsi, sma, stdev, type Bar } from '../src/plugins/indicators/math.ts';
 import { defaults, type Spec } from '../src/plugins/indicators/spec.ts';
-import { OSCILLATOR_SPECS, aroonOscillator } from '../src/plugins/indicators/oscillators.ts';
+import { OSCILLATOR_SPECS, aroonOscillator, linRegCurve } from '../src/plugins/indicators/oscillators.ts';
 import { AUTO_SPECS, keyLevels, lastSwing } from '../src/plugins/indicators/auto.ts';
 import { SESSION_SPECS, inSession, SESSIONS, volumeProfile, vwapAutoAnchored, twap } from '../src/plugins/indicators/sessions.ts';
-import { STAT_SPECS, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
+import { STAT_SPECS, advanceDecline, basketMoves, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
 
 const close = (a: number | null | undefined, b: number, eps = 1e-9) => assert.ok(a != null && Math.abs(a - b) <= eps * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 
@@ -59,6 +59,59 @@ test('linreg reproduces a straight line exactly', () => {
   const x = Array.from({ length: 30 }, (_, i) => 3 + 2 * i);
   close(linreg(x, 10)[29], x[29]!);
   close(linreg(x, 10, 2)[29], x[27]!);
+  assert.deepEqual(linreg(x, 1), x); // length 1 is the identity, not a blank series
+});
+
+test('linreg sliding sums match the naive least-squares definition, nulls included', () => {
+  const b = bars(3000); // crosses the 1024-bar rebuild boundary twice
+  const x: Array<number | null> = b.map((v) => v.close);
+  x[1500] = null; x[2999] = x[2999]!; // one hole: windows covering it must be null, then recover
+  const n = 25;
+  const got = linreg(x, n, 1);
+  for (const i of [24, 100, 1023, 1024, 1499, 1500, 1524, 1525, 2048, 2999]) {
+    const w = x.slice(i - n + 1, i + 1);
+    if (w.some((v) => v == null)) { assert.equal(got[i], null, `bar ${i}`); continue; }
+    const mx = (n - 1) / 2, my = (w as number[]).reduce((a, v) => a + v, 0) / n;
+    let cov = 0, vx = 0;
+    w.forEach((v, k) => { cov += (k - mx) * ((v as number) - my); vx += (k - mx) ** 2; });
+    close(got[i], my + (cov / vx) * (n - 2 - mx), 1e-9); // evaluated at n-1-offset, offset=1
+  }
+  close(pearsonR([1, 2, 3, 4, 5], 5), 1);
+  close(pearsonR([5, 4, 3, 2, 1], 5), -1);
+  assert.equal(pearsonR([2, 2, 2], 3), null);
+});
+
+test('linear regression curve channel is line +/- deviation * stdev of residuals', () => {
+  const b = bars(200);
+  const n = 25;
+  const out = linRegCurve.compute(b, { length: n, offset: 0, source: 'close', upperDev: 2, lowerDev: -2, useUpper: true, useLower: true, showR: true }, { series: {}, timeframe: '60' });
+  const [upper, line, lower] = out.plots!.map((p) => p.values);
+  const src = b.map((v) => v.close);
+  const refLine = linreg(src, n);
+  const dev = stdev(src.map((v, k) => (refLine[k] == null ? null : v - refLine[k]!)), n);
+  const i = 199;
+  close(line![i], refLine[i]!);
+  close(upper![i], refLine[i]! + 2 * dev[i]!);
+  close(lower![i], refLine[i]! - 2 * dev[i]!);
+  assert.equal(upper![n - 1], null); // bands need a full window of residuals first
+  assert.ok(out.table!.rows[0]![1]!.match(/^-?\d\.\d{3}$/));
+  const off = linRegCurve.compute(b, { length: n, useUpper: false, useLower: false, showR: false }, { series: {}, timeframe: '60' });
+  assert.ok(off.plots![0]!.values.every((v) => v === null) && off.plots![2]!.values.every((v) => v === null));
+  assert.equal(off.table, undefined);
+});
+
+test('advance/decline basket: ratio, bars and line modes count advancers and decliners', () => {
+  const t0 = Date.UTC(2024, 0, 1), h = 3_600_000;
+  const mk = (closes: number[], vol = 10): Bar[] => closes.map((c, i) => ({ time: t0 + i * h, open: c, high: c, low: c, close: c, volume: vol }));
+  const chart = mk([1, 1, 1, 1]);
+  // bar1: A up, B down, C flat -> ratio 1, bars 0; bar2: all up -> ratio undefined, bars 3; bar3: A down, B down, C up -> ratio 0.5, bars -1
+  const series = { 'A|60': mk([10, 11, 12, 11]), 'B|60': mk([10, 9, 10, 9]), 'C|60': mk([10, 10, 11, 12]) };
+  const mv = basketMoves(chart, Object.values(series));
+  assert.deepEqual(mv.map((m) => [m.adv, m.dec, m.unch]), [[0, 0, 0], [1, 1, 1], [3, 0, 0], [1, 2, 0]]);
+  const run = (mode: string) => advanceDecline.compute(chart, { basket: 'A,B,C', mode }, { series, timeframe: '60' }).plots![0]!.values;
+  assert.deepEqual(run('Ratio'), [null, 1, null, 0.5]);
+  assert.deepEqual(run('Bars'), [null, 0, 3, -1]);
+  assert.deepEqual(run('Line'), [0, 0, 3, 2]);
 });
 
 test('rci equals Spearman rank correlation computed as Pearson on ranks', () => {

@@ -179,22 +179,57 @@ export function cci(src: readonly Num[], n: number): Num[] {
   });
 }
 
-/** Least-squares line through the last `n` values, evaluated at the newest bar minus `offset` (Pine ta.linreg). */
+/** Least-squares line through the last `n` values, evaluated at the newest bar minus `offset` (Pine ta.linreg).
+ *  Sliding sums (sx/sxx are constant for positions 0..n-1), so O(bars) not O(bars*n) — a 100k-bar
+ *  chart with length 100 stays one pass. Sums are rebuilt from scratch every 1024 bars so float
+ *  drift from the slide can never accumulate across a long series. A null in the window = null out. */
 export function linreg(src: readonly Num[], n: number, offset = 0): Num[] {
   const out: Num[] = new Array(src.length).fill(null);
-  for (let i = n - 1; i < src.length; i++) {
-    let sx = 0, sy = 0, sxy = 0, sxx = 0, ok = true;
+  if (n === 1) return [...src]; // one point: the line is the point (indicator-on-indicator allows length 1)
+  if (n < 2) return out;
+  const sx = (n * (n - 1)) / 2;
+  const den = n * ((n - 1) * n * (2 * n - 1)) / 6 - sx * sx || 1;
+  let sy = 0, sxy = 0, nulls = 0;
+  const rebuild = (end: number) => {
+    sy = 0; sxy = 0; nulls = 0;
     for (let k = 0; k < n; k++) {
-      const v = src[i - n + 1 + k];
-      if (v == null) { ok = false; break; }
-      sx += k; sy += v; sxy += k * v; sxx += k * k;
+      const v = src[end - n + 1 + k];
+      if (v == null) nulls++; else { sy += v; sxy += k * v; }
     }
-    if (!ok) continue;
-    const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1);
+  };
+  for (let i = 0; i < src.length; i++) {
+    if (i < n - 1) continue;
+    if (i === n - 1 || (i - n + 1) % 1024 === 0) rebuild(i);
+    else {
+      const leaving = src[i - n] ?? 0;
+      const entering = src[i];
+      // positions shift down by one: sxy' = sxy - (sy - leaving) + (n-1)*entering
+      sxy = sxy - (sy - leaving) + (n - 1) * (entering ?? 0);
+      sy = sy - leaving + (entering ?? 0);
+      if (src[i - n] == null) nulls--;
+      if (entering == null) nulls++;
+    }
+    if (nulls > 0) continue;
+    const slope = (n * sxy - sx * sy) / den;
     const icpt = (sy - slope * sx) / n;
     out[i] = icpt + slope * (n - 1 - offset);
   }
   return out;
+}
+
+/** Pearson correlation between bar position and value over the last `n` values ending at `end`
+ *  (the "R" TradingView shows on the Linear Regression Curve); null if undefined. */
+export function pearsonR(src: readonly Num[], n: number, end = src.length - 1): number | null {
+  if (n < 2 || end - n + 1 < 0) return null;
+  let sy = 0;
+  for (let k = 0; k < n; k++) { const v = src[end - n + 1 + k]; if (v == null) return null; sy += v; }
+  const mx = (n - 1) / 2, my = sy / n;
+  let cov = 0, vx = 0, vy = 0;
+  for (let k = 0; k < n; k++) {
+    const dx = k - mx, dy = (src[end - n + 1 + k] as number) - my;
+    cov += dx * dy; vx += dx * dx; vy += dy * dy;
+  }
+  return vy === 0 ? null : cov / Math.sqrt(vx * vy);
 }
 
 /** Pivot highs/lows: index of a bar whose value is the extreme of `left` bars before and `right` after. */
