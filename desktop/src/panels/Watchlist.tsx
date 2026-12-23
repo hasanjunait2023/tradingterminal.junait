@@ -136,24 +136,24 @@ export function Watchlist() {
         <button className="wl-icon-btn" title="Watchlist menu" onClick={(e) => { e.stopPropagation(); setMenu(!menu); }}>…</button>
         {menu && (
           <div className="wl-menu" onClick={(e) => e.stopPropagation()}>
-            <div className="menu-item" onClick={newList}>New list</div>
-            <div className="menu-item" onClick={() => {
+            <button type="button" className="menu-item" onClick={newList}>New list</button>
+            <button type="button" className="menu-item" onClick={() => {
               const name = window.prompt('List name', list.name)?.trim();
               if (name) setSt((s) => ({ ...s, lists: s.lists.map((l) => (l.id === s.activeListId ? { ...l, name } : l)) }));
               setMenu(false);
-            }}>Rename list</div>
-            {list.id !== 'all' && <div className="menu-item" onClick={() => {
+            }}>Rename list</button>
+            {list.id !== 'all' && <button type="button" className="menu-item" onClick={() => {
               patch({ lists: st.lists.filter((l) => l.id !== list.id), activeListId: 'all' }); setMenu(false);
-            }}>Delete list</div>}
+            }}>Delete list</button>}
             <div className="menu-sep" />
             {([['manual', 'Sort: manual'], ['symbol', 'Sort: symbol'], ['changePct', 'Sort: change %']] as const).map(([v, label]) => (
-              <div key={v} className="menu-item" onClick={() => { patch({ sort: v }); setMenu(false); }}>
+              <button type="button" key={v} className="menu-item" onClick={() => { patch({ sort: v }); setMenu(false); }}>
                 {label}{st.sort === v ? ' ✓' : ''}
-              </div>
+              </button>
             ))}
-            <div className="menu-item" onClick={() => { patch({ extraCols: !st.extraCols }); setMenu(false); }}>
+            <button type="button" className="menu-item" onClick={() => { patch({ extraCols: !st.extraCols }); setMenu(false); }}>
               Bid/Ask/Spread columns{st.extraCols ? ' ✓' : ''}
-            </div>
+            </button>
           </div>
         )}
       </div>
@@ -228,16 +228,16 @@ export function Watchlist() {
             ))}
           </div>
           {st.lists.filter((l) => l.id !== st.activeListId).map((l) => (
-            <div key={l.id} className="menu-item" onClick={() => {
+            <button type="button" key={l.id} className="menu-item" onClick={() => {
               const entry = toListSym(ctx.sym);
               if (!l.symbols.includes(entry))
                 setSt((s) => ({ ...s, lists: s.lists.map((x) => (x.id === l.id ? { ...x, symbols: [...x.symbols, entry] } : x)) }));
               setCtx(null);
-            }}>Add to {l.name}</div>
+            }}>Add to {l.name}</button>
           ))}
-          <div className="menu-item" onClick={() => {
+          <button type="button" className="menu-item" onClick={() => {
             rowRemove(ctx.sym); setCtx(null);
-          }}>Remove from list</div>
+          }}>Remove from list</button>
         </div>
       )}
     </div>
@@ -299,7 +299,7 @@ const Row = memo(function Row(p: {
           </td>
         </>}
       </>)}
-      <td><button className="x" title="Remove" onClick={(e) => { e.stopPropagation(); p.onRemove(p.sym); }}>×</button></td>
+      <td><button className="x" title="Remove" aria-label={`Remove ${p.sym} from the watchlist`} onClick={(e) => { e.stopPropagation(); p.onRemove(p.sym); }}>×</button></td>
     </tr>
   );
 });

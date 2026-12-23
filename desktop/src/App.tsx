@@ -283,7 +283,7 @@ export function App() {
         </div>
       ))}
       <div className="toasts">{toasts.map((t) => (
-        <div key={t.id} className={`toast ${t.tone}${t.critical ? ' critical' : ''}`} role={t.critical ? 'alert' : undefined}>
+        <div key={t.id} className={`toast ${t.tone}${t.critical ? ' critical' : ''}`} role={t.critical ? 'alert' : 'status'}>
           <span>{t.text}</span>
           {t.critical && <button className="x toast-x" aria-label="Dismiss" title="Dismiss" onClick={() => dismissToast(t.id)}>×</button>}
         </div>))}</div>

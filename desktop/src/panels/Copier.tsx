@@ -85,7 +85,7 @@ export function Copier() {
               <td><input disabled={remote} value={maps[f.account_id] ?? ''} onChange={(e) => { setMaps({ ...maps, [f.account_id]: e.target.value }); setDirty(true); }} placeholder="XAUUSD=GOLD" /></td>
               <td><input type="checkbox" disabled={remote} checked={f.copy_tp} onChange={(e) => editF(i, { copy_tp: e.target.checked })} /></td>
               <td><input aria-label={`Pause ${f.account_id}`} type="checkbox" disabled={remote} checked={f.paused} onChange={(e) => editF(i, { paused: e.target.checked })} /></td>
-              <td className="row-actions"><button className="x" disabled={remote} title="Remove" onClick={() => edit({ followers: cfg.followers.filter((_, j) => j !== i) })}>×</button></td>
+              <td className="row-actions"><button className="x" disabled={remote} title="Remove" aria-label="Remove follower" onClick={() => edit({ followers: cfg.followers.filter((_, j) => j !== i) })}>×</button></td>
             </tr>
           ))}
         </tbody></table>

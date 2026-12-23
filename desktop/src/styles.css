@@ -514,8 +514,7 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .vela-credit { position:absolute; right:8px; bottom:4px; z-index:5; font-size:10px; opacity:.55; color:inherit; text-decoration:none; }
 .vela-credit:hover { opacity:.9; }
 
-/* ============================================================================
-   DESIGN SYSTEM LAYER (2026-12-23, docs/DESIGN-SYSTEM.md)
+/* =====================================================================   DESIGN SYSTEM LAYER (2026-12-23, docs/DESIGN-SYSTEM.md)
    One place that sets hierarchy, density and component chrome for every panel.
    Rules here use tokens only. Panel CSS may refine layout, never re-invent
    colour, type size, radius or control height. No animation loops, no blur,
@@ -676,3 +675,14 @@ td.jr-empty, td.ais-empty { padding: var(--s-6) var(--s-4); text-align: center; 
 .signals-strip { height: var(--ctl-lg); background: var(--raised); box-shadow: var(--shadow-sm); }
 .sig-chip { padding: 0 var(--s-2); min-height: 20px; display: inline-flex; align-items: center;
   border-radius: var(--r-pill); font-size: var(--fs-label); font-weight: var(--fw-medium); }
+/* review-system pass (docs/REVIEW-SYSTEM.md §9): menu items, symbol links and heat cells are
+   real <button>s now (keyboard reachable); strip the base button chrome so they render as before */
+button.menu-item { width:100%; background:none; border:none; border-radius:var(--r-sm); text-align:left; }
+button.menu-item:hover:not(:disabled) { background:var(--hover); border-color:transparent; }
+button.link { min-height:0; background:none; border:none; padding:0; color:inherit; cursor:pointer; text-decoration:underline dotted; font:inherit; }
+button.heat-cell { min-height:0; border:none; font:inherit; cursor:pointer; }
+/* honour reduced-motion: no blinking dot, pulse, press-scale or transitions (P2-2) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation:none !important; transition:none !important; }
+  :where(button:active:not(:disabled)) { transform:none; }
+}
