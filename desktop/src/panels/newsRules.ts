@@ -12,6 +12,8 @@ export interface NewsItem {
   symbols?: string[];
   importance?: 'high' | 'medium' | 'low' | string;
   stale?: boolean;
+  /** Retained last-good headline: its feed did not answer on the last fetch. */
+  partial?: boolean;
 }
 
 export const NEWS_CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF', 'CNY'];
@@ -42,10 +44,15 @@ export function newsAgeLabel(timeMs: number, now: number): string {
 
 const STALE_BANNER_AFTER_MS = 6 * 3_600_000;
 
-/** One honest line when the newest headline is old (feeds unreachable, or a quiet weekend):
- * the list is the last good copy, not a live wire. Null when headlines are fresh or absent. */
+/** One honest line when the list is not a complete fresh copy: some feeds did not answer
+ * (their last headlines are kept, marked partial), or the newest headline is old (feeds
+ * unreachable, or a quiet weekend). Null when headlines are fresh and complete, or absent.
+ * A future-dated headline never counts as the newest: it must not suppress the banner. */
 export function newsStaleBanner(items: NewsItem[], now: number): string | null {
-  const newest = items.reduce((m, n) => Math.max(m, n.time_ms || 0), 0);
+  if (items.some((n) => n.partial)) {
+    return 'Some news feeds did not answer — their last headlines are kept and marked partial (free RSS, not a real-time wire).';
+  }
+  const newest = items.reduce((m, n) => Math.max(m, n.time_ms && n.time_ms <= now ? n.time_ms : 0), 0);
   if (!newest || now - newest <= STALE_BANNER_AFTER_MS) return null;
   return `Headlines may be stale — newest is ${newsAgeLabel(newest, now)} (feeds unreachable or quiet; free RSS, not a real-time wire).`;
 }

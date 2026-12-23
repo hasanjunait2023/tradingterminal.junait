@@ -114,13 +114,21 @@ def test_merge_stale_old_future_and_undated():
     fresh = item("Fresh", "https://a.example/1", NOW - H)
     day_old = item("Day old", "https://a.example/2", NOW - 25 * H)
     week_old = item("Week old", "https://a.example/3", NOW - 8 * 24 * H)
-    future = item("Future dated", "https://a.example/4", NOW + 6 * H)
+    soon = item("Slightly ahead", "https://a.example/4", NOW + 30 * 60_000)
+    future = item("Future dated", "https://a.example/6", NOW + 6 * H)
     undated = item("Undated", "https://a.example/5", 0)
-    out = market.merge_news([week_old, undated, day_old, fresh, future], now_ms=NOW)
-    assert [x["title"] for x in out] == ["Future dated", "Fresh", "Day old", "Undated"]
+    out = market.merge_news([week_old, undated, day_old, fresh, future, soon], now_ms=NOW)
+    # over an hour ahead drops out (broken feed clock / not news yet); inside the hour the
+    # date is kept and only the sort is clamped to now
+    assert [x["title"] for x in out] == ["Slightly ahead", "Fresh", "Day old", "Undated"]
     stale = {x["title"]: x["stale"] for x in out}
-    assert stale == {"Future dated": False, "Fresh": False, "Day old": True, "Undated": True}
-    assert out[0]["time_ms"] == NOW + 6 * H  # the date is kept; only the sort is clamped
+    assert stale == {"Slightly ahead": False, "Fresh": False, "Day old": True, "Undated": True}
+    assert out[0]["time_ms"] == NOW + 30 * 60_000
+    assert all(x["partial"] is False for x in out)
+    # the bound itself: exactly an hour ahead is kept, a millisecond past it is dropped
+    edge = market.merge_news([item("Edge", "https://a.example/7", NOW + H),
+                              item("Past edge", "https://a.example/8", NOW + H + 1)], now_ms=NOW)
+    assert [x["title"] for x in edge] == ["Edge"]
 
 
 def test_merge_fuzzy_dedupe_across_wires_with_number_guard():
@@ -154,20 +162,20 @@ def test_merge_over_limit_drops_oldest_low_importance_first():
 
 
 def test_merge_fuzzy_chain_through_absorbed_future_copy():
-    # All future-dated, so they sort as "now" in input order; b merges into a and extends
-    # a's time by 6h, which is what then lets c (12h after a) merge too. The bucketed
-    # candidate index must re-index the twin at its absorbed time or c is never compared.
-    base = NOW - NOW % (6 * H) + 6 * H  # next 6-hour bucket boundary, still in the future
+    # A chain of future-dated copies used to extend a twin's time by 6h steps; the future
+    # bound now drops copies over an hour ahead, so the chain cannot form. Copies inside
+    # the tolerance still fuzzy-merge across wires (the bucket re-index on absorb stays as
+    # a defensive guard, unreachable beyond the tolerance).
     a = item("Fed officials signal rate path as dollar euro gold traders weigh inflation",
-             "https://a.example/1", base, "a.example")
+             "https://a.example/1", NOW + 10 * 60_000, "a.example")
     b = item("Fed officials signal rate path as dollar euro gold traders weigh",
-             "https://b.example/2", base + 6 * H, "b.example")
+             "https://b.example/2", NOW + 40 * 60_000, "b.example")
     c = item("Fed officials signal rate as dollar euro gold traders weigh inflation",
-             "https://c.example/3", base + 12 * H, "c.example")
+             "https://c.example/3", NOW + 6 * H, "c.example")
     out = market.merge_news([a, b, c], now_ms=NOW)
     assert len(out) == 1
-    assert out[0]["sources"] == ["a.example", "b.example", "c.example"]
-    assert out[0]["time_ms"] == base + 12 * H
+    assert out[0]["sources"] == ["a.example", "b.example"]  # c dropped, not absorbed
+    assert out[0]["time_ms"] == NOW + 40 * 60_000
 
 
 def test_merge_500_headlines_is_fast():
@@ -209,6 +217,28 @@ def test_parse_rss_caps_at_newest_items_per_feed():
     items = market.parse_rss(f"<rss><channel>{''.join(entries)}</channel></rss>", "example.com")
     assert len(items) == market.NEWS_PER_FEED_LIMIT == 60
     assert [x["title"] for x in items] == [f"Story {i}" for i in range(99, 39, -1)]
+
+
+def test_merge_partial_retained_item_is_stale_until_a_fresh_copy_confirms_it():
+    retained = item("Gold steady", "https://a.example/1", NOW - H, "a.example", partial=True)
+    out = market.merge_news([retained], now_ms=NOW)
+    assert out[0]["partial"] is True and out[0]["stale"] is True  # an hour old, but unconfirmed
+    fresh_copy = item("Gold steady", "https://b.example/1", NOW - 30 * 60_000, "b.example")
+    out = market.merge_news([retained, fresh_copy], now_ms=NOW)
+    assert len(out) == 1
+    assert out[0]["partial"] is False and out[0]["stale"] is False
+    assert out[0]["sources"] == ["b.example", "a.example"]  # freshest copy kept, retained folded in
+
+
+def test_parse_rss_rejects_oversized_body_whole(monkeypatch):
+    assert market.NEWS_FEED_MAX_BYTES == 2 * 1024 * 1024
+    monkeypatch.setattr(market, "NEWS_FEED_MAX_BYTES", 300)
+    small = ("<rss><channel><item><title>Gold</title>"
+             "<link>https://example.com/g</link></item></channel></rss>")
+    assert len(small) < 300 and len(market.parse_rss(small, "example.com")) == 1
+    # valid XML, just over the cap: rejected whole, never truncated into a partial parse
+    big = small.replace("</channel>", f"<!--{'x' * 400}--></channel>")
+    assert len(big) > 300 and market.parse_rss(big, "example.com") == []
 
 
 def test_keyword_patterns_are_compiled_once():
@@ -281,6 +311,7 @@ def test_news_total_failure_keeps_last_good_copy_stale_and_backs_off(monkeypatch
     md._news_ok_at -= 10_000                              # and the copy is old
     out = asyncio.run(md.news())
     assert len(out) == 1 and out[0]["title"] == "Gold steady" and out[0]["stale"] is True
+    assert out[0]["partial"] is True and md._news_partial is True  # last-good, unconfirmed
     calls_after_failure = state["calls"]
     assert asyncio.run(md.news()) == out                  # backoff: no refetch on the next request
     assert state["calls"] == calls_after_failure
@@ -292,3 +323,139 @@ def test_news_never_fetched_and_down_is_empty_not_a_crash(monkeypatch):
     md, factory = _market_with(lambda r: httpx.Response(503), ["https://dead.example/feed"])
     monkeypatch.setattr(market.httpx, "AsyncClient", factory)
     assert asyncio.run(md.news(force=True)) == []
+
+
+def test_news_partial_failure_merges_last_good_marked_partial_and_retries_sooner(monkeypatch):
+    state = {"phase": 0, "calls": 0}
+
+    def handler(request):
+        state["calls"] += 1
+        host = request.url.host
+        if state["phase"] == 0:
+            return httpx.Response(200, text=rss(f"Story from {host}", host))
+        if state["phase"] == 1:  # one answers fresh, one dies, one answers empty
+            if host == "one.example":
+                return httpx.Response(200, text=rss("Fresh update", host))
+            if host == "three.example":
+                return httpx.Response(200, text="<rss><channel></channel></rss>")
+            return httpx.Response(503, text="down")
+        return httpx.Response(200, text=rss(f"Back from {host}", host))
+
+    feeds = ["https://one.example/feed", "https://two.example/feed", "https://three.example/feed"]
+    md, factory = _market_with(handler, feeds)
+    monkeypatch.setattr(market.httpx, "AsyncClient", factory)
+    good = asyncio.run(md.news(force=True))
+    assert len(good) == 3 and all(x["partial"] is False and x["stale"] is False for x in good)
+    assert md._news_partial is False
+
+    state["phase"] = 1
+    out = asyncio.run(md.news(force=True))
+    by_title = {x["title"]: x for x in out}
+    # the answering feed's fresh story replaces its old one; the dead feed's last-good
+    # story is retained marked partial/stale; the empty-but-answering feed's old story
+    # is superseded and gone. 1 fresh + 1 retained, never 1 fresh presented as the whole.
+    assert set(by_title) == {"Fresh update", "Story from two.example"}
+    assert by_title["Fresh update"]["partial"] is False and by_title["Fresh update"]["stale"] is False
+    assert by_title["Story from two.example"]["partial"] is True
+    assert by_title["Story from two.example"]["stale"] is True
+    assert md._news_partial is True
+    # a partial copy is retried after the retry window, not cached as complete for 5 minutes
+    calls = state["calls"]
+    assert asyncio.run(md.news()) == out and state["calls"] == calls
+    md._news = (md._news[0] - (md.NEWS_RETRY_S + 1), md._news[1])
+    state["phase"] = 2
+    recovered = asyncio.run(md.news())
+    assert state["calls"] > calls
+    assert len(recovered) == 3
+    assert all(x["partial"] is False and x["stale"] is False for x in recovered)
+    assert md._news_partial is False
+
+
+def test_news_partial_first_fetch_is_fresh_but_not_cached_as_complete(monkeypatch):
+    state = {"calls": 0}
+
+    def handler(request):
+        state["calls"] += 1
+        if request.url.host == "one.example":
+            return httpx.Response(200, text=rss("Only story", "one.example"))
+        return httpx.Response(503, text="down")
+
+    md, factory = _market_with(handler, ["https://one.example/feed", "https://two.example/feed",
+                                         "https://three.example/feed"])
+    monkeypatch.setattr(market.httpx, "AsyncClient", factory)
+    out = asyncio.run(md.news(force=True))  # no last-good copy exists yet to retain
+    assert len(out) == 1 and out[0]["partial"] is False and out[0]["stale"] is False
+    assert md._news_partial is True
+    calls = state["calls"]
+    md._news = (md._news[0] - (md.NEWS_RETRY_S + 1), md._news[1])  # past retry, inside full cache
+    asyncio.run(md.news())
+    assert state["calls"] > calls  # refetched instead of serving the partial copy for 5 minutes
+
+
+def test_news_oversized_feed_body_is_rejected_and_counts_as_not_answering(monkeypatch):
+    monkeypatch.setattr(market, "NEWS_FEED_MAX_BYTES", 600)
+    state = {"big": False}
+
+    def handler(request):
+        host = request.url.host
+        if host == "big.example" and state["big"]:
+            body = rss("Huge story", host).replace("</channel>", f"<!--{'x' * 2000}--></channel>")
+            return httpx.Response(200, text=body)
+        return httpx.Response(200, text=rss(f"Story from {host}", host))
+
+    md, factory = _market_with(handler, ["https://one.example/feed", "https://big.example/feed"])
+    monkeypatch.setattr(market.httpx, "AsyncClient", factory)
+    good = asyncio.run(md.news(force=True))
+    assert len(good) == 2 and md._news_partial is False
+
+    state["big"] = True
+    out = asyncio.run(md.news(force=True))
+    by_title = {x["title"]: x for x in out}
+    assert "Huge story" not in by_title  # rejected whole while streaming, not truncated-parsed
+    assert by_title["Story from one.example"]["partial"] is False
+    assert by_title["Story from big.example"]["partial"] is True  # last-good retained, marked
+    assert by_title["Story from big.example"]["stale"] is True
+    assert md._news_partial is True
+
+
+def test_news_gzip_bomb_body_is_capped_after_decompression(monkeypatch):
+    import gzip
+    monkeypatch.setattr(market, "NEWS_FEED_MAX_BYTES", 600)
+    body = rss("Huge story", "big.example").replace(
+        "</channel>", f"<!--{'x' * 200_000}--></channel>").encode()
+    packed = gzip.compress(body)
+    assert len(packed) < 600 < len(body)  # small on the wire, huge decompressed
+
+    def handler(request):
+        if request.url.host == "big.example":
+            return httpx.Response(200, content=packed, headers={"content-encoding": "gzip"})
+        return httpx.Response(200, text=rss("Story from one.example", "one.example"))
+
+    md, factory = _market_with(handler, ["https://one.example/feed", "https://big.example/feed"])
+    monkeypatch.setattr(market.httpx, "AsyncClient", factory)
+    out = asyncio.run(md.news(force=True))
+    assert [x["title"] for x in out] == ["Story from one.example"]
+    assert md._news_partial is True
+
+
+def test_news_slow_drip_feed_hits_the_whole_feed_deadline(monkeypatch):
+    monkeypatch.setattr(market, "NEWS_FEED_TIMEOUT_S", 0.2)
+
+    class SlowStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"<rss><channel>"
+            await asyncio.sleep(60)
+            yield b"</channel></rss>"
+
+    def handler(request):
+        if request.url.host == "slow.example":
+            return httpx.Response(200, stream=SlowStream())
+        return httpx.Response(200, text=rss("Story from one.example", "one.example"))
+
+    md, factory = _market_with(handler, ["https://one.example/feed", "https://slow.example/feed"])
+    monkeypatch.setattr(market.httpx, "AsyncClient", factory)
+    start = time.perf_counter()
+    out = asyncio.run(md.news(force=True))
+    assert time.perf_counter() - start < 5  # the deadline, not the drip, ends the fetch
+    assert [x["title"] for x in out] == ["Story from one.example"]
+    assert md._news_partial is True

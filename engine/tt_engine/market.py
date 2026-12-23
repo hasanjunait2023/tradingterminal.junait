@@ -223,8 +223,11 @@ def headline_importance(title: str, summary: str = "", source_count: int = 1) ->
 
 NEWS_STALE_AFTER_MS = 24 * 3_600_000     # older than a day: shown, but marked stale
 NEWS_MAX_AGE_MS = 7 * 24 * 3_600_000     # older than a week: not news any more, dropped in the merge
+NEWS_FUTURE_TOLERANCE_MS = 3_600_000     # dated over an hour ahead: not news yet (or a broken feed clock), dropped
 NEWS_LIMIT = 250
 NEWS_PER_FEED_LIMIT = 60  # newest items kept per feed, applied in parse_rss before the merge
+NEWS_FEED_MAX_BYTES = 2 * 1024 * 1024    # one feed body cap, enforced while streaming and again before the XML parse
+NEWS_FEED_TIMEOUT_S = 15                 # whole-feed deadline: a slow-drip body cannot hold the panel open
 
 
 def _local(tag: str) -> str:
@@ -235,7 +238,14 @@ def parse_rss(xml_text: str, source: str) -> list[dict[str, Any]]:
     """RSS <item> and Atom <entry> alike, https links only. Each item carries its tags and
     importance so every caller (panel, AI reader) sees the same fields. Only the newest
     NEWS_PER_FEED_LIMIT items are kept (tagged/scored), so one prolific or broken feed cannot
-    flood the merge or make parsing unbounded."""
+    flood the merge or make parsing unbounded. A body over the NEWS_FEED_MAX_BYTES cap is
+    rejected whole (never truncated into a partial parse that looks complete): the feed
+    counts as failed, so the partial-failure path keeps its last good headlines, marked
+    partial. (The fetch path caps raw bytes while streaming; this re-check caps the text
+    handed to the XML parser.)"""
+    if len(xml_text) > NEWS_FEED_MAX_BYTES:
+        log.warning("news feed %s rejected: body over the %d-byte cap", source, NEWS_FEED_MAX_BYTES)
+        return []
     raw_items: list[tuple[str, str, int, str, list[str]]] = []
     try:
         root = ET.fromstring(xml_text.lstrip("﻿"))
@@ -305,7 +315,9 @@ def _title_key(title: str) -> str:
 
 def _absorb(twin: dict[str, Any], item: dict[str, Any]) -> None:
     """Fold a duplicate into the kept item: every source named, newest time, longest summary,
-    tags unioned."""
+    tags unioned. Partial only survives when every copy is partial: one fresh copy of the
+    story confirms it, a retained last-good copy alone does not."""
+    twin["partial"] = bool(twin.get("partial")) and bool(item.get("partial"))
     for src in item.get("sources") or []:
         if src and src not in twin["sources"]:
             twin["sources"].append(src)
@@ -360,16 +372,20 @@ def merge_news(items: Sequence[dict[str, Any]], now_ms: Optional[int] = None,
     """One list from every feed: duplicates (same canonical link, same normalised title, or a
     near-identical headline from another wire) collapse into one item that names every source,
     newest first. Items older than a week drop out; items older than a day (or with no readable
-    date) are marked stale; a future-dated item keeps its date but sorts as now, so a bad feed
-    clock cannot pin it on top forever. Over the limit, the oldest low-importance items go
-    first, so a prolific wire cannot flood out a two-day-old central-bank release."""
+    date) are marked stale; an item dated over an hour in the future drops out too (not news
+    yet, or a broken feed clock -- either way it must not pin itself on top or suppress the
+    stale banner), while one inside that hour keeps its date and sorts as now. A retained
+    last-good item (partial=True, its feed did not answer) stays marked partial and stale
+    unless a fresh copy of the same story confirms it. Over the limit, the oldest
+    low-importance items go first, so a prolific wire cannot flood out a two-day-old
+    central-bank release."""
     now = int(now_ms if now_ms is not None else time.time() * 1000)
     kept: list[dict[str, Any]] = []
     by_link: dict[str, dict[str, Any]] = {}
     by_title: dict[str, dict[str, Any]] = {}
     for raw in sorted(items, key=lambda x: -min(int(x.get("time_ms") or 0), now)):
         t = int(raw.get("time_ms") or 0)
-        if t and now - t > NEWS_MAX_AGE_MS:
+        if t and (now - t > NEWS_MAX_AGE_MS or t - now > NEWS_FUTURE_TOLERANCE_MS):
             continue
         item = dict(raw)
         item.setdefault("sources", [item.get("source", "")])
@@ -445,7 +461,8 @@ def merge_news(items: Sequence[dict[str, Any]], now_ms: Optional[int] = None,
                 index(twin_idx, deduped_meta[twin_idx], after)
     for item in deduped:
         t = int(item.get("time_ms") or 0)
-        item["stale"] = not t or now - t > NEWS_STALE_AFTER_MS
+        item["partial"] = bool(item.get("partial"))
+        item["stale"] = item["partial"] or not t or now - t > NEWS_STALE_AFTER_MS
         item["currencies"] = [c for c in _TAG_CURRENCIES if c in (item.get("currencies") or [])]
         syms = item.get("symbols") or []
         item["symbols"] = [s for s in _SYMBOL_WORDS if s in syms] + sorted(set(syms).difference(_SYMBOL_WORDS))
@@ -459,12 +476,16 @@ def merge_news(items: Sequence[dict[str, Any]], now_ms: Optional[int] = None,
     return deduped
 
 
-def _parse_and_merge(raw_batches: Sequence[tuple[str, str]], now_ms: int) -> list[dict[str, Any]]:
-    """Parse every fetched feed (capped per feed) and merge. Pure CPU work on local data --
+def _parse_and_merge(raw_batches: Sequence[tuple[str, str]], now_ms: int,
+                     retained: Sequence[dict[str, Any]] = ()) -> list[dict[str, Any]]:
+    """Parse every fetched feed (capped per feed) and merge, with retained last-good items
+    from feeds that did not answer folded in as partial. Pure CPU work on local data --
     MarketData.news runs it in a thread so it never blocks the engine event loop."""
     items = [it for text, source in raw_batches
              for it in parse_rss(text, source)[:NEWS_PER_FEED_LIMIT]]
-    return merge_news(items, now_ms=now_ms) if items else []
+    if not items:
+        return []
+    return merge_news([*items, *retained], now_ms=now_ms)
 
 
 class MarketData:
@@ -475,6 +496,7 @@ class MarketData:
         self._news: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self._news_ok_at = 0.0      # last fetch where at least one feed answered
         self._news_next_try = 0.0   # after a total failure, wait this long before retrying
+        self._news_partial = False  # last fetch had feeds that did not answer: retry sooner
 
     async def calendar(self, force: bool = False) -> list[dict[str, Any]]:
         if not force and time.time() - self._cal[0] < 1800:
@@ -496,32 +518,53 @@ class MarketData:
         """True while the last good copy is recent enough to drive the news lock (it fails open otherwise)."""
         return bool(self._cal_ok_at) and ((now or time.time()) - self._cal_ok_at) < self.CALENDAR_MAX_AGE_S
 
-    NEWS_CACHE_S = 300          # a good copy is served for 5 minutes before refetching
-    NEWS_RETRY_S = 60           # after every feed failed, do not hammer them on each request
+    NEWS_CACHE_S = 300          # a complete copy is served for 5 minutes before refetching
+    NEWS_RETRY_S = 60           # after a total or partial failure, retry this soon (never per request)
     NEWS_STALE_CACHE_S = 1800   # last good copy older than this: everything in it reads stale
 
     def _news_view(self, now: float) -> list[dict[str, Any]]:
         """The cached items with staleness judged at serve time: an item is stale when it is
-        older than a day, has no readable date, or the copy itself is old because the feeds
-        have been unreachable since it was fetched."""
+        older than a day, has no readable date, is a retained last-good item from a feed that
+        did not answer (partial), or the copy itself is old because the feeds have been
+        unreachable since it was fetched."""
         cache_old = not self._news_ok_at or now - self._news_ok_at > self.NEWS_STALE_CACHE_S
         now_ms = int(now * 1000)
-        return [dict(it, stale=bool(cache_old or not it.get("time_ms")
-                                     or now_ms - int(it["time_ms"]) > NEWS_STALE_AFTER_MS))
+        return [dict(it, partial=bool(it.get("partial")),
+                     stale=bool(cache_old or it.get("partial") or not it.get("time_ms")
+                                or now_ms - int(it["time_ms"]) > NEWS_STALE_AFTER_MS))
                 for it in self._news[1]]
 
     async def news(self, force: bool = False) -> list[dict[str, Any]]:
         now = time.time()
-        if not force and now - self._news[0] < self.NEWS_CACHE_S:
+        # a partial copy (some feeds did not answer) is retried after NEWS_RETRY_S, not
+        # served as a complete copy for the full cache window
+        cache_s = self.NEWS_RETRY_S if self._news_partial else self.NEWS_CACHE_S
+        if not force and now - self._news[0] < cache_s:
             return self._news_view(now)
         if not force and now < self._news_next_try:
             return self._news_view(now)
 
         async def one(client: httpx.AsyncClient, url: str) -> Optional[tuple[str, str]]:
+            async def fetch() -> Optional[tuple[str, str]]:
+                # stream with a hard body cap: a broken or hostile feed must not make the
+                # engine buffer (or decompress) an unbounded body before the XML parse.
+                # Over the cap the feed is rejected whole and counts as not answering.
+                async with client.stream("GET", url) as r:
+                    r.raise_for_status()
+                    body = bytearray()
+                    async for chunk in r.aiter_bytes(65_536):
+                        body += chunk
+                        if len(body) > NEWS_FEED_MAX_BYTES:
+                            log.warning("news feed %s rejected: body over the %d-byte cap",
+                                        url, NEWS_FEED_MAX_BYTES)
+                            return None
+                    text = bytes(body).decode(r.encoding or "utf-8", errors="replace")
+                return (text, urlsplit(url).netloc.removeprefix("www."))
+
             try:
-                r = await client.get(url)
-                r.raise_for_status()
-                return (r.text, urlsplit(url).netloc.removeprefix("www."))
+                # httpx timeouts are per phase/chunk; the whole feed also gets a deadline
+                # so a slow-drip body cannot hold the panel (or the AI news tool) open
+                return await asyncio.wait_for(fetch(), NEWS_FEED_TIMEOUT_S)
             except Exception as e:  # noqa: BLE001 - one dead feed never blocks the others
                 log.warning("news feed %s failed: %s", url, e)
                 return None
@@ -532,16 +575,31 @@ class MarketData:
             fetched_raw = await asyncio.gather(*(one(c, url) for url in self.feeds))
         raw_batches = [b for b in fetched_raw if b is not None]
         fetched = time.time()
+        answered = {source for _, source in raw_batches}
+        partial = len(raw_batches) < len(self.feeds)
+        # Partial failure must not replace the whole copy as fresh: last-good items whose
+        # feed(s) did not all answer are retained and marked partial (stale in the view);
+        # items from feeds that answered are superseded by the fresh copy, even an empty one.
+        retained = [dict(it, partial=True) for it in self._news[1]
+                    if not all(src in answered
+                               for src in (it.get("sources") or [it.get("source", "")]))] if partial else []
         # Parsing/tagging/merging is CPU work: run it off the event loop (it is a pure
         # function of the fetched text; MarketData state is only mutated here, after the
         # await, so no locking is needed).
         merged = await asyncio.to_thread(_parse_and_merge, raw_batches,
-                                         int(fetched * 1000)) if raw_batches else []
+                                         int(fetched * 1000), retained) if raw_batches else []
         if merged:
+            if partial:
+                log.warning("news partial: %d/%d feeds answered; last-good headlines from "
+                            "the rest are marked partial", len(raw_batches), len(self.feeds))
             self._news = (fetched, merged)
             self._news_ok_at = fetched
             self._news_next_try = 0.0
-        else:  # keep the last good copy, marked stale by _news_view, and back off
+            self._news_partial = partial
+        else:  # no usable fresh items: keep the last good copy, marked partial/stale, back off
+            if self._news[1]:
+                self._news = (self._news[0], [dict(it, partial=True) for it in self._news[1]])
+                self._news_partial = True
             self._news_next_try = fetched + self.NEWS_RETRY_S
         return self._news_view(fetched)
 

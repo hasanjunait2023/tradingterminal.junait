@@ -39,6 +39,15 @@ test('age label and stale banner', () => {
   const old = [item({ time_ms: NOW - 9 * H }), item({ time_ms: NOW - 30 * H })];
   assert.match(newsStaleBanner(old, NOW) || '', /newest is 9h ago/);
   assert.match(newsStaleBanner(old, NOW) || '', /not a real-time wire/);
+  // a future-dated headline is not evidence of freshness: it cannot suppress the banner
+  assert.match(newsStaleBanner([...old, item({ time_ms: NOW + 30 * 60_000 })], NOW) || '',
+    /newest is 9h ago/);
+  // retained last-good headlines (a feed did not answer) get their own honest banner,
+  // even when another feed's headline is fresh
+  const partial = [item({ time_ms: NOW - 5 * 60_000 }),
+    item({ time_ms: NOW - H, partial: true, stale: true })];
+  assert.match(newsStaleBanner(partial, NOW) || '', /did not answer/);
+  assert.match(newsStaleBanner(partial, NOW) || '', /marked partial/);
 });
 
 test('tag line de-duplicates symbols and currencies', () => {

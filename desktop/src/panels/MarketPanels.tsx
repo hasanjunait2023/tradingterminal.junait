@@ -120,7 +120,8 @@ export function News() {
             {newsAgeLabel(n.time_ms, now) && ` (${newsAgeLabel(n.time_ms, now)})`} · {n.source}
             {(n.sources?.length ?? 1) > 1 && ` +${(n.sources?.length ?? 1) - 1} more`}
             {(n.importance === 'high' || n.importance === 'medium') && <span className={`news-imp ${n.importance}`}> {n.importance}</span>}
-            {n.stale && <span className="news-stale"> stale</span>}
+            {n.partial ? <span className="news-stale"> partial</span>
+              : n.stale && <span className="news-stale"> stale</span>}
           </span>
           <b>{n.title}</b>
           {newsTags(n) && <span className="news-tags">{newsTags(n)}</span>}
