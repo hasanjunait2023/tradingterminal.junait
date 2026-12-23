@@ -16,7 +16,7 @@ test('templates: four named presets + profile, each applies cluster/overlays/vie
   for (const p of FOOTPRINT_PRESETS) {
     const next = applyPreset(p, FX_DEFAULT);
     assert.equal(next.cluster, p.cluster);
-    assert.equal(matchPreset(next.cluster, next.fx), p.id, `${p.id} must read as itself after applying`);
+    assert.equal(matchPreset(next.cluster, next.fx, next.view), p.id, `${p.id} must read as itself after applying`);
     assert.ok(next.view.rowH >= 12 && next.view.barW >= 84);
   }
   assert.equal(presetById('delta')!.cluster, 'delta');
@@ -30,8 +30,10 @@ test('templates: sound/wall tuning survive, any covered tweak reads Custom, noth
   const next = applyPreset(presetById('delta')!, mine);
   assert.equal(next.fx.sounds, true); assert.equal(next.fx.soundMin, 7);
   assert.equal(next.fx.wallMult, 9); assert.equal(next.fx.wallPersistS, 30);
-  assert.equal(matchPreset(next.cluster, { ...next.fx, ratio: 4 }), null); // tweaked -> Custom
-  assert.equal(matchPreset('volume', next.fx), null);                      // cluster switched -> Custom
+  assert.equal(matchPreset(next.cluster, { ...next.fx, ratio: 4 }, next.view), null); // tweaked -> Custom
+  assert.equal(matchPreset('volume', next.fx, next.view), null);                      // cluster switched -> Custom
+  assert.equal(matchPreset(next.cluster, next.fx, { ...next.view, rowH: next.view.rowH * 1.12 }), null); // row zoom -> Custom
+  assert.equal(matchPreset(next.cluster, next.fx, { ...next.view, barW: next.view.barW * 1.12 }), null); // bar zoom -> Custom
   assert.deepEqual(Object.keys(next.fx).sort(), Object.keys(FX_DEFAULT).sort()); // no new order/alert fields
 });
 
@@ -76,6 +78,24 @@ test('raster smoothing blurs display only; exact cell size is untouched', () => 
   assert.ok(smooth.data[wall + 3] < 255);                          // peak spread out
   assert.equal(heatCellAt(heat, 100, 92, 500)!.size, 100);         // hover still exact
   assert.ok(heatScale(heat, 0, 3) > 0);
+  assert.equal(exact.smoothed, false);
+  assert.equal(smooth.smoothed, true);
+  // sigma requested but no scratch: flag must say smoothing was NOT applied
+  assert.equal(rasterizeHeat(heat, 0, 3, 94, 1, 5, 10, lut, null, { smoothSigma: 1.0 }).smoothed, false);
+});
+
+test('raster above the smoothing cell cap: exact cells, smoothed flag false, hover says so', () => {
+  const lut = heatPalette();
+  const cols = 2000, rows = 1000; // 2.0M visible cells > 1.5M cap
+  const heat = Array.from({ length: cols }, (_, i) => col(i * 500, [100]));
+  const r = rasterizeHeat(heat, 0, cols, 90, 1, rows, 10, lut, null, { smoothSigma: 1.0, scratch: newHeatScratch() });
+  assert.equal(r.smoothed, false);                                 // skipped, not silently claimed
+  assert.equal(r.data[3], 255);                                    // exact cell still drawn
+  assert.equal(r.data[(1 * cols + 0) * 4 + 3], 0);                 // no blur leaked to the row below
+  const cell = heatCellAt(heat, 10, 90, 500)!;
+  const lines = heatHoverLines(cell, classifyBook('binance-futures', 'BTCUSDT'), 2, 1.0, r.smoothed);
+  assert.match(lines[1], /smoothing σ1\.0 requested but not applied/);
+  assert.doesNotMatch(lines[1], /display smoothed/);
 });
 
 test('hover cell: exact size/side, gaps and outside-band say nothing', () => {
@@ -104,6 +124,12 @@ test('hover lines: exact value + real vs proxy label + smoothed disclaimer', () 
   assert.match(gap[1], /PROXY BOOK/);
   assert.equal(fmtExactQty(1000000), '1,000,000');
   assert.equal(fmtExactQty(0.00123), '0.00123');
+  // exponent-form magnitudes expand to plain grouped decimals, never "1e+21" / "1e-7"
+  assert.equal(fmtExactQty(1e21), '1,000,000,000,000,000,000,000');
+  assert.equal(fmtExactQty(-1.5e21), '-1,500,000,000,000,000,000,000');
+  assert.equal(fmtExactQty(1.23e-7), '0.000000123');
+  assert.equal(fmtExactQty(5e-8), '0.00000005');
+  assert.equal(fmtExactQty(0), '0');
 });
 
 test('ruler: signed price/%/rows/time, zero move, label', () => {

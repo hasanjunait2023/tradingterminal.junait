@@ -67,10 +67,12 @@ export function applyPreset(preset: FootprintPreset, fx: FxSettings):
   return { cluster: preset.cluster, fx: { ...fx, ...preset.fx }, view: { ...preset.view } };
 }
 
-/** The preset the current settings exactly match, or null ("Custom") after any covered tweak. */
-export function matchPreset(cluster: ClusterMode, fx: FxSettings): PresetId | null {
+/** The preset the current settings exactly match, or null ("Custom") after any covered tweak —
+ *  cluster mode, analytics overlays AND row/bar size (zooming either reads Custom). */
+export function matchPreset(cluster: ClusterMode, fx: FxSettings, view: { rowH: number; barW: number }): PresetId | null {
   for (const p of FOOTPRINT_PRESETS) {
     if (p.cluster !== cluster) continue;
+    if (view.rowH !== p.view.rowH || view.barW !== p.view.barW) continue;
     const f = p.fx;
     if (fx.stacked === f.stacked && fx.ratio === f.ratio && fx.count === f.count && fx.npoc === f.npoc
       && fx.unfinished === f.unfinished && fx.walls === f.walls && fx.absorption === f.absorption) return p.id;

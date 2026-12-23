@@ -170,7 +170,7 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
-    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch() };
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false };
     let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
@@ -283,8 +283,8 @@ export function OrderFlowPanel() {
           <button className={mode === 'tpo' ? 'on' : ''} onClick={() => setMode('tpo')} title="Market profile: one letter per 30 minutes at each price traded">TPO</button>
         </div>
         {mode === 'footprint' ? (<>
-          <select value={matchPreset(cluster, fx) ?? 'custom'} onChange={(e) => applyTemplate(e.target.value)}
-            title="Footprint template: one-click preset cluster configuration. Tweaking cluster/analytics afterwards reads Custom. Display only — never orders or alerts.">
+          <select aria-label="Footprint template" value={matchPreset(cluster, fx, view.current) ?? 'custom'} onChange={(e) => applyTemplate(e.target.value)}
+            title="Footprint template: one-click preset cluster configuration. Tweaking cluster/analytics/row or bar size afterwards reads Custom. Display only — never orders or alerts.">
             <option value="custom">Template: Custom</option>
             {FOOTPRINT_PRESETS.map((pr) => <option key={pr.id} value={pr.id} title={pr.detail}>Template: {pr.label}</option>)}
           </select>
@@ -293,14 +293,14 @@ export function OrderFlowPanel() {
           </select>
         </>) : null}
         {mode === 'heatmap' ? (<>
-          <button className={smoothSigma > 0 ? 'on' : ''} onClick={() => setSmoothSigma(smoothSigma > 0 ? 0 : 1.0)}
+          <button className={smoothSigma > 0 ? 'on' : ''} aria-pressed={smoothSigma > 0} onClick={() => setSmoothSigma(smoothSigma > 0 ? 0 : 1.0)}
             title="Gaussian smoothing of the heatmap display only (Bookmap-style). Hover always shows the exact unsmoothed resting size.">Smooth</button>
           {smoothSigma > 0 ? (
-            <select value={smoothSigma} onChange={(e) => setSmoothSigma(Number(e.target.value))} title="Smoothing strength (sigma, in cells)">
+            <select aria-label="Heatmap smoothing strength (sigma, in cells)" value={smoothSigma} onChange={(e) => setSmoothSigma(Number(e.target.value))} title="Smoothing strength (sigma, in cells)">
               {SMOOTH_SIGMAS.map((sg) => <option key={sg} value={sg}>σ {sg.toFixed(1)}</option>)}
             </select>
           ) : null}
-          <button className={rulerOn ? 'on' : ''} onClick={() => setRulerOn(!rulerOn)}
+          <button className={rulerOn ? 'on' : ''} aria-pressed={rulerOn} onClick={() => setRulerOn(!rulerOn)}
             title="Ruler: drag on the heatmap to measure price, % , rows and time between two points. Esc or double-click clears. Display only.">Ruler</button>
         </>) : null}
         <FlowTools fx={fx} setFx={setFx} streamKey={streamKey} model={model.current} markDirty={markDirty} />
@@ -352,7 +352,7 @@ export function OrderFlowPanel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch }
+interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean }
 interface HeatUi {
   smoothSigma: number; rulerOn: boolean;
   ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
@@ -441,7 +441,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
       const now = m.nowMs() - v.timeOff;
       const t = now - (mainW - RIGHT_PAD - hover.x) * v.msPerPx;
       const cell = heatCellAt(m.heat, t, p, m.heatEveryMs);
-      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma);
+      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma, cache.smoothed);
       const traded = vol ? ` · traded here ${fmtQty(vol[0] + vol[1])}` : '';
       txt += traded;
     }
@@ -472,6 +472,7 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
   const step = m.step;
   // visible columns by binary search (no scan/slice/filter allocation per frame)
   const [i0, i1] = visibleRange(m.heat, now - (mainW + 8) * v.msPerPx, now + RIGHT_PAD * v.msPerPx);
+  cache.smoothed = false; // until a raster below proves smoothing was applied to THIS view
   if (i1 > i0) {
     // Colour scale + raster are recomputed only when a column lands or the price window
     // moves — a pure time-scroll frame reuses the raster and costs one drawImage.
@@ -491,7 +492,8 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
       offCtx.putImageData(cache.img, 0, 0);
       cache.key = key;
     }
-    ctx.imageSmoothingEnabled = smoothSigma > 0; // Gaussian already blurred the raster; exact mode stays crisp
+    cache.smoothed = cache.raster?.smoothed ?? false;
+    ctx.imageSmoothingEnabled = cache.smoothed; // Gaussian already blurred the raster; exact (incl. over-cap) stays crisp
     const yTop = rowY(topRow), hPx = nRows * v.rowH;
     if (uniformCols(m.heat, i0, i1, m.heatEveryMs)) {
       const x0 = xOf(m.heat[i0].t);

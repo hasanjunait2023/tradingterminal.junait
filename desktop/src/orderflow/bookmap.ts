@@ -171,7 +171,16 @@ export function uniformCols(heat: HeatCol[], i0: number, i1: number, everyMs: nu
   return true;
 }
 
-export interface HeatRaster { data: Uint8ClampedArray; width: number; height: number }
+export interface HeatRaster {
+  data: Uint8ClampedArray; width: number; height: number;
+  /** true only when Gaussian smoothing actually blurred this raster. False when sigma is off,
+   *  no scratch was supplied, or the visible grid exceeds SMOOTH_MAX_CELLS — callers must
+   *  label the display from this flag, never from the requested sigma alone. */
+  smoothed: boolean;
+}
+
+/** Cap on visible cells (columns x rows) for the smoothing scratch grids. */
+export const SMOOTH_MAX_CELLS = 1_500_000;
 
 /** Reusable scratch for Gaussian smoothing (two bounded intensity grids). */
 export interface HeatScratch { grid: Float32Array; tmp: Float32Array }
@@ -224,14 +233,14 @@ export function rasterizeHeat(heat: HeatCol[], i0: number, i1: number, topRow: n
       data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
     }
   }
-  return { data, width, height };
+  return { data, width, height, smoothed: grid !== null && sigma > 0.05 };
 }
 
 function intensityGrid(width: number, height: number, scratch?: HeatScratch): Float32Array | null {
   // Bounded: visible columns x visible rows only; beyond the cap smoothing is skipped rather
   // than allocating without limit (exact cells still draw, hover is unaffected either way).
   const n = width * height;
-  if (!scratch || n === 0 || n > 1_500_000) return null;
+  if (!scratch || n === 0 || n > SMOOTH_MAX_CELLS) return null;
   if (scratch.grid.length < n) { scratch.grid = new Float32Array(n); scratch.tmp = new Float32Array(n); }
   scratch.grid.fill(0, 0, n);
   return scratch.grid;
@@ -320,7 +329,17 @@ export function heatCellAt(heat: HeatCol[], timeMs: number, price: number, every
 /** Exact quantity for hover: full precision (grouped), unlike the rounded axis formatter. */
 export function fmtExactQty(q: number): string {
   if (!Number.isFinite(q)) return '—';
-  const s = String(Number(q.toPrecision(12)));
+  let s = String(Number(q.toPrecision(12)));
+  // String() switches to exponent form for very large/small magnitudes (1e+21, 1e-7);
+  // expand it so the hover always shows a plain grouped decimal, never "1e+21".
+  const exp = /^([+-]?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(s);
+  if (exp) {
+    const digits = exp[2] + (exp[3] ?? '');
+    const point = exp[2].length + Number(exp[4]); // decimal point position within digits
+    s = exp[1] + (point <= 0 ? `0.${'0'.repeat(-point)}${digits}`
+      : point >= digits.length ? digits + '0'.repeat(point - digits.length)
+      : `${digits.slice(0, point)}.${digits.slice(point)}`);
+  }
   const [int, frac] = s.split('.');
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return frac ? `${grouped}.${frac}` : grouped;
@@ -328,9 +347,15 @@ export function fmtExactQty(q: number): string {
 
 /** Two hover lines: exact cell first, then the honest book kind (real vs proxy) and, when the
  *  display is smoothed, that the number is the exact unsmoothed cell. */
-export function heatHoverLines(cell: HeatCell | null, book: BookInfo | null, dec: number, smoothSigma = 0): [string, string] {
+export function heatHoverLines(cell: HeatCell | null, book: BookInfo | null, dec: number,
+  smoothSigma = 0, smoothApplied = clampSigma(smoothSigma) > 0.05): [string, string] {
   const kind = book ? book.badge : 'BOOK SOURCE UNKNOWN';
-  const smooth = clampSigma(smoothSigma) > 0.05 ? ` · display smoothed σ${clampSigma(smoothSigma).toFixed(1)}, value is exact cell` : '';
+  // Label from what the raster actually did (HeatRaster.smoothed), not the requested sigma:
+  // above the cell cap smoothing is skipped and the display is exact, and must say so.
+  const sigma = clampSigma(smoothSigma);
+  const smooth = sigma <= 0.05 ? ''
+    : smoothApplied ? ` · display smoothed σ${sigma.toFixed(1)}, value is exact cell`
+    : ` · smoothing σ${sigma.toFixed(1)} requested but not applied to this view (too large), display and value are exact`;
   if (!cell) return ['No recorded book column here (gap or outside the band)', `${kind}${smooth}`];
   const time = new Date(cell.t).toTimeString().slice(0, 8);
   const side = cell.side === 'unknown' ? '' : ` · ${cell.side.toUpperCase()}`;
