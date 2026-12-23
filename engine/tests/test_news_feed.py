@@ -3,6 +3,7 @@ tagging, the importance heuristic, stale handling and fetch failure behaviour. N
 fetch tests run MarketData against an httpx mock transport."""
 import asyncio
 import datetime as dt
+import time
 
 import httpx
 import pytest
@@ -150,6 +151,70 @@ def test_merge_over_limit_drops_oldest_low_importance_first():
     assert len(out) == 5
     assert any(x["source"] == "ecb.example" for x in out)       # kept despite being oldest
     assert out[-1]["source"] == "ecb.example"                    # display order stays chronological
+
+
+def test_merge_fuzzy_chain_through_absorbed_future_copy():
+    # All future-dated, so they sort as "now" in input order; b merges into a and extends
+    # a's time by 6h, which is what then lets c (12h after a) merge too. The bucketed
+    # candidate index must re-index the twin at its absorbed time or c is never compared.
+    base = NOW - NOW % (6 * H) + 6 * H  # next 6-hour bucket boundary, still in the future
+    a = item("Fed officials signal rate path as dollar euro gold traders weigh inflation",
+             "https://a.example/1", base, "a.example")
+    b = item("Fed officials signal rate path as dollar euro gold traders weigh",
+             "https://b.example/2", base + 6 * H, "b.example")
+    c = item("Fed officials signal rate as dollar euro gold traders weigh inflation",
+             "https://c.example/3", base + 12 * H, "c.example")
+    out = market.merge_news([a, b, c], now_ms=NOW)
+    assert len(out) == 1
+    assert out[0]["sources"] == ["a.example", "b.example", "c.example"]
+    assert out[0]["time_ms"] == base + 12 * H
+
+
+def test_merge_500_headlines_is_fast():
+    # Regression: the all-pairs fuzzy scan rebuilt both word sets per pair and took ~10 s
+    # for 400 headlines. 250 stories carried by two wires each (500 items, no numbers in
+    # the titles, so the number-set bucket cannot help) must merge well under 2 s even on
+    # a slow VM, collapsing to exactly the 250 stories.
+    def letters(i):  # unique alphabetic token per story, e.g. topicab
+        s, i = "", i + 1
+        while i:
+            i, r = divmod(i - 1, 26)
+            s = chr(97 + r) + s
+        return s
+
+    items = []
+    for i in range(250):
+        title = (f"topic{letters(i)} region{letters(i)} dollar euro gold traders weigh "
+                 f"inflation outlook fed officials")
+        items.append(item(title, f"https://feed{i % 13}.example/{i}",
+                          NOW - i * 60_000, f"feed{i % 13}.example"))
+        items.append(item(title.rsplit(" ", 1)[0], f"https://feed{(i + 1) % 13}.example/{i}",
+                          NOW - i * 60_000 - 30 * 60_000, f"feed{(i + 1) % 13}.example"))
+    start = time.perf_counter()
+    out = market.merge_news(items, now_ms=NOW, limit=500)
+    elapsed = time.perf_counter() - start
+    assert len(out) == 250
+    assert all(len(x["sources"]) == 2 for x in out)
+    assert elapsed < 2.0, f"merge of 500 headlines took {elapsed:.2f}s"
+
+
+def test_parse_rss_caps_at_newest_items_per_feed():
+    from email.utils import format_datetime
+    entries = []
+    for i in range(100):  # oldest first in the document: the cap keeps the newest, not the first
+        when = format_datetime(dt.datetime.fromtimestamp((NOW - (100 - i) * H) / 1000,
+                                                         dt.timezone.utc))
+        entries.append(f"<item><title>Story {i}</title><link>https://example.com/{i}</link>"
+                       f"<pubDate>{when}</pubDate></item>")
+    items = market.parse_rss(f"<rss><channel>{''.join(entries)}</channel></rss>", "example.com")
+    assert len(items) == market.NEWS_PER_FEED_LIMIT == 60
+    assert [x["title"] for x in items] == [f"Story {i}" for i in range(99, 39, -1)]
+
+
+def test_keyword_patterns_are_compiled_once():
+    assert market._word_pattern("federal reserve") is market._word_pattern("federal reserve")
+    assert market._word_hit(" the federal reserve speaks ", "federal reserve")
+    assert not market._word_hit(" federalreserve ", "federal reserve")
 
 
 def test_default_feeds_are_free_https_and_unique():

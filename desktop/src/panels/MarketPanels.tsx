@@ -104,9 +104,10 @@ export function News() {
       <div className="panel-bar wrap">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter (gold, fed, XAUUSD…)" />
         <select value={cur} onChange={(e) => setCur(e.target.value)} aria-label="News currency"><option value="">All currencies</option>{NEWS_CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select>
-        <select value={imp} onChange={(e) => setImp(e.target.value)} aria-label="News importance">
+        <select value={imp} onChange={(e) => setImp(e.target.value)} aria-label="News importance" title="Importance is a keyword heuristic, not a wire rating">
           <option value="">All importance</option><option value="medium">High + medium</option><option value="high">High only</option>
         </select>
+        <span className="muted">importance: keyword heuristic</span>
         <button onClick={() => load(true)}>Refresh</button>
       </div>
       {err && <div className="placeholder">{err}</div>}

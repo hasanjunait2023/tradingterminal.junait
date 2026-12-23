@@ -13,6 +13,7 @@ import logging
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections import Counter
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from typing import Any, Optional, Sequence
@@ -157,8 +158,17 @@ _SYMBOL_WORDS: dict[str, tuple[str, ...]] = {
 _PAIR = re.compile(r"\b(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY|XAU|XAG|BTC|ETH)/?(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY)\b")
 
 
+@lru_cache(maxsize=512)
+def _word_pattern(word: str) -> re.Pattern[str]:
+    """Compiled once per keyword: tagging/importance test ~150 fixed words against every
+    headline, so recompiling the pattern per call dominated the parse cost."""
+    return re.compile(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])")
+
+
 def _word_hit(text: str, word: str) -> bool:
-    return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text) is not None
+    # substring pre-check: most keywords are absent from most headlines, and a regex
+    # match would imply the literal word is present anyway
+    return word in text and _word_pattern(word).search(text) is not None
 
 
 def tag_headline(title: str, summary: str = "", categories: Sequence[str] = ()) -> dict[str, list[str]]:
@@ -214,6 +224,7 @@ def headline_importance(title: str, summary: str = "", source_count: int = 1) ->
 NEWS_STALE_AFTER_MS = 24 * 3_600_000     # older than a day: shown, but marked stale
 NEWS_MAX_AGE_MS = 7 * 24 * 3_600_000     # older than a week: not news any more, dropped in the merge
 NEWS_LIMIT = 250
+NEWS_PER_FEED_LIMIT = 60  # newest items kept per feed, applied in parse_rss before the merge
 
 
 def _local(tag: str) -> str:
@@ -222,12 +233,14 @@ def _local(tag: str) -> str:
 
 def parse_rss(xml_text: str, source: str) -> list[dict[str, Any]]:
     """RSS <item> and Atom <entry> alike, https links only. Each item carries its tags and
-    importance so every caller (panel, AI reader) sees the same fields."""
-    items = []
+    importance so every caller (panel, AI reader) sees the same fields. Only the newest
+    NEWS_PER_FEED_LIMIT items are kept (tagged/scored), so one prolific or broken feed cannot
+    flood the merge or make parsing unbounded."""
+    raw_items: list[tuple[str, str, int, str, list[str]]] = []
     try:
         root = ET.fromstring(xml_text.lstrip("﻿"))
     except ET.ParseError:
-        return items
+        return []
     for it in root.iter():
         if _local(it.tag) not in ("item", "entry"):
             continue
@@ -259,6 +272,11 @@ def parse_rss(xml_text: str, source: str) -> list[dict[str, Any]]:
             time_ms = parse_feed_time(fields.get(key, ""))
             if time_ms:
                 break
+        raw_items.append((title, link, time_ms, summary, categories))
+    # newest first (stable, so feed order breaks ties), capped before the tagging work
+    raw_items.sort(key=lambda x: -x[2])
+    items = []
+    for title, link, time_ms, summary, categories in raw_items[:NEWS_PER_FEED_LIMIT]:
         tags = tag_headline(title, summary, categories)
         importance, score = headline_importance(title, summary)
         items.append({"title": title, "link": link, "time_ms": time_ms, "summary": summary, "source": source,
@@ -300,21 +318,41 @@ def _absorb(twin: dict[str, Any], item: dict[str, Any]) -> None:
         twin[field] = merged
 
 
-def _same_story(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Near-duplicate headlines from different wires: same numbers, >= 85% shared title words,
-    within 6 hours. The number guard stops a price-forecast series ("EUR/USD eyes 1.16" /
-    "EUR/USD eyes 1.17") collapsing into one story."""
-    ta, tb = int(a.get("time_ms") or 0), int(b.get("time_ms") or 0)
-    if not ta or not tb or abs(ta - tb) > 6 * 3_600_000:
+_FUZZY_WINDOW_MS = 6 * 3_600_000
+
+
+def _title_words(title: str) -> frozenset[str]:
+    return frozenset(_title_key(title).split())
+
+
+def _number_words(words: frozenset[str]) -> frozenset[str]:
+    return frozenset(w for w in words if any(ch.isdigit() for ch in w))
+
+
+def _same_story_sets(wa: frozenset[str], na: frozenset[str], ta: int, source_a: Any,
+                     wb: frozenset[str], nb: frozenset[str], tb: int, source_b: Any) -> bool:
+    """Near-duplicate headlines from different wires: same numbers, >= 85% shared title words
+    (Jaccard), within 6 hours, on precomputed word/number sets. The number guard stops a
+    price-forecast series ("EUR/USD eyes 1.16" / "EUR/USD eyes 1.17") collapsing into one
+    story. Cheap guards (time, source, size) run before any set intersection."""
+    if not ta or not tb or abs(ta - tb) > _FUZZY_WINDOW_MS:
         return False
-    if a.get("source") == b.get("source"):
+    if source_a == source_b:
         return False
-    wa, wb = set(_title_key(str(a.get("title", ""))).split()), set(_title_key(str(b.get("title", ""))).split())
     if len(wa) < 4 or len(wb) < 4:
         return False
-    if {w for w in wa if any(ch.isdigit() for ch in w)} != {w for w in wb if any(ch.isdigit() for ch in w)}:
+    if na != nb:
         return False
-    return len(wa & wb) / len(wa | wb) >= 0.85
+    if min(len(wa), len(wb)) * 100 < 85 * max(len(wa), len(wb)):  # Jaccard cannot reach 85%
+        return False
+    shared = len(wa & wb)
+    return shared * 100 >= 85 * (len(wa) + len(wb) - shared)
+
+
+def _same_story(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    wa, wb = _title_words(str(a.get("title", ""))), _title_words(str(b.get("title", "")))
+    return _same_story_sets(wa, _number_words(wa), int(a.get("time_ms") or 0), a.get("source"),
+                            wb, _number_words(wb), int(b.get("time_ms") or 0), b.get("source"))
 
 
 def merge_news(items: Sequence[dict[str, Any]], now_ms: Optional[int] = None,
@@ -347,13 +385,64 @@ def merge_news(items: Sequence[dict[str, Any]], now_ms: Optional[int] = None,
         by_link[link_key] = item
         if title_key:
             by_title[title_key] = item
+    # Fuzzy cross-wire dedupe, bucketed instead of comparing every pair (the old scan rebuilt
+    # both word sets per pair: ~10 s for 400 headlines, on the engine event loop). Word/number
+    # sets are precomputed once per item, and a kept item is indexed under
+    # (number-set, prefix word, 6-hour time bucket); only bucket-mates are ever compared.
+    # That candidate set is a superset of the possible matches: a match needs equal number
+    # sets, times within one window (so buckets differ by at most one), and -- prefix filter --
+    # a shared prefix word, where the prefix is the rarest (len - ceil(0.85*len) + 1) title
+    # words: Jaccard >= 0.85 forces an overlap of at least ceil(0.85*len) words, which two
+    # disjoint prefixes of that length cannot reach. Candidates are still tested in deduped
+    # order with the full predicate, so the first twin wins exactly as in the all-pairs scan.
+    metas: list[list[Any]] = []
+    doc_freq: Counter[str] = Counter()
+    for item in kept:
+        words = _title_words(str(item.get("title", "")))
+        metas.append([words, _number_words(words), ()])
+        doc_freq.update(words)
+    for meta in metas:
+        words = meta[0]
+        if len(words) >= 4:
+            rarest_first = sorted(words, key=lambda w: (doc_freq[w], w))
+            meta[2] = tuple(rarest_first[:len(words) - (85 * len(words) + 99) // 100 + 1])
     deduped: list[dict[str, Any]] = []
-    for item in kept:  # newest first, so the freshest wording of a story is the one kept
-        twin = next((k for k in deduped if _same_story(k, item)), None)
-        if twin is None:
+    deduped_meta: list[list[Any]] = []
+    buckets: dict[tuple[frozenset[str], str, int], list[int]] = {}
+
+    def index(idx: int, meta: list[Any], time_ms: int) -> None:
+        if not time_ms or not meta[2]:
+            return
+        bucket = time_ms // _FUZZY_WINDOW_MS
+        for token in meta[2]:
+            buckets.setdefault((meta[1], token, bucket), []).append(idx)
+
+    for item, meta in zip(kept, metas):  # newest first, so the freshest wording is kept
+        words, numbers, prefix = meta
+        t = int(item.get("time_ms") or 0)
+        twin_idx: Optional[int] = None
+        if t and prefix:
+            bucket = t // _FUZZY_WINDOW_MS
+            candidates = {idx for token in prefix for b in (bucket - 1, bucket, bucket + 1)
+                          for idx in buckets.get((numbers, token, b), ())}
+            for idx in sorted(candidates):
+                twin = deduped[idx]
+                twin_words, twin_numbers, _ = deduped_meta[idx]
+                if _same_story_sets(twin_words, twin_numbers, int(twin.get("time_ms") or 0),
+                                    twin.get("source"), words, numbers, t, item.get("source")):
+                    twin_idx = idx
+                    break
+        if twin_idx is None:
+            index(len(deduped), meta, t)
             deduped.append(item)
+            deduped_meta.append(meta)
         else:
+            twin = deduped[twin_idx]
+            before = int(twin.get("time_ms") or 0)
             _absorb(twin, item)
+            after = int(twin.get("time_ms") or 0)
+            if after != before:  # absorbed a newer copy: index its new time bucket as well
+                index(twin_idx, deduped_meta[twin_idx], after)
     for item in deduped:
         t = int(item.get("time_ms") or 0)
         item["stale"] = not t or now - t > NEWS_STALE_AFTER_MS
@@ -368,6 +457,14 @@ def merge_news(items: Sequence[dict[str, Any]], now_ms: Optional[int] = None,
                                                  -min(int(x.get("time_ms") or 0), now)))[:limit]
     deduped.sort(key=lambda x: -min(int(x.get("time_ms") or 0), now))
     return deduped
+
+
+def _parse_and_merge(raw_batches: Sequence[tuple[str, str]], now_ms: int) -> list[dict[str, Any]]:
+    """Parse every fetched feed (capped per feed) and merge. Pure CPU work on local data --
+    MarketData.news runs it in a thread so it never blocks the engine event loop."""
+    items = [it for text, source in raw_batches
+             for it in parse_rss(text, source)[:NEWS_PER_FEED_LIMIT]]
+    return merge_news(items, now_ms=now_ms) if items else []
 
 
 class MarketData:
@@ -420,23 +517,28 @@ class MarketData:
         if not force and now < self._news_next_try:
             return self._news_view(now)
 
-        async def one(client: httpx.AsyncClient, url: str) -> list[dict[str, Any]]:
+        async def one(client: httpx.AsyncClient, url: str) -> Optional[tuple[str, str]]:
             try:
                 r = await client.get(url)
                 r.raise_for_status()
-                return parse_rss(r.text, urlsplit(url).netloc.removeprefix("www."))
+                return (r.text, urlsplit(url).netloc.removeprefix("www."))
             except Exception as e:  # noqa: BLE001 - one dead feed never blocks the others
                 log.warning("news feed %s failed: %s", url, e)
-                return []
+                return None
 
         # all feeds at once: 13 sequential fetches would make the panel (and the AI news tool,
         # which waits 20 s) wait on the slowest wire
         async with httpx.AsyncClient(timeout=10, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as c:
-            batches = await asyncio.gather(*(one(c, url) for url in self.feeds))
-        items = [it for batch in batches for it in batch]
+            fetched_raw = await asyncio.gather(*(one(c, url) for url in self.feeds))
+        raw_batches = [b for b in fetched_raw if b is not None]
         fetched = time.time()
-        if items:
-            self._news = (fetched, merge_news(items, now_ms=int(fetched * 1000)))
+        # Parsing/tagging/merging is CPU work: run it off the event loop (it is a pure
+        # function of the fetched text; MarketData state is only mutated here, after the
+        # await, so no locking is needed).
+        merged = await asyncio.to_thread(_parse_and_merge, raw_batches,
+                                         int(fetched * 1000)) if raw_batches else []
+        if merged:
+            self._news = (fetched, merged)
             self._news_ok_at = fetched
             self._news_next_try = 0.0
         else:  # keep the last good copy, marked stale by _news_view, and back off
