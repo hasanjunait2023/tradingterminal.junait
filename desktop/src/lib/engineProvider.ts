@@ -2,7 +2,8 @@
 // live candles built from engine tick events (bid price, like MT5's own charts).
 import type { DataProvider, OHLCV, SymbolDescriptor } from '@luxalgo/vela';
 import { api, contract, onEvent, watch } from './api';
-import { getState } from './store';
+import { getState, warn } from './store';
+import { asArray } from './payload';
 import { isTransientBarsError } from './barsRetry';
 
 const MINUTES: Record<string, number> = { D: 1440, W: 10080, M: 43200 };
@@ -122,9 +123,16 @@ export function createEngineProvider(accountId: () => string): DataProvider {
       let alive = true;
       let lastTickAt = Date.now();
       // Seed the forming candle from history (time-boxed, retried by watchdog).
+      let seedFails = 0;
       const seed = () => api<OHLCV[]>(`/bars?${new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: '2' })}`, { timeoutMs: 15_000 })
-        .then((rows) => { if (alive && rows.length) { bar = { ...rows[rows.length - 1] }; onBar(bar); } })
-        .catch(() => {});
+        .then((rows) => { const list = asArray<OHLCV>(rows);
+          if (!list) throw new Error('bars answer was not a list');
+          seedFails = 0;
+          if (alive && list.length) { bar = { ...list[list.length - 1] }; onBar(bar); } })
+        .catch((e) => { // watchdog reseeds; say so once instead of a silently unseeded candle
+          if (++seedFails === 1) warn(`Chart seed for ${ticker} could not be loaded (${e.message}) — the forming candle builds from ticks until the retry lands.`,
+            'warn', { source: 'Chart', key: `seed:${acc}:${ticker}` });
+        });
       void seed();
       watch(acc, ticker, true, true); // visible chart: tick priority over watchlist
       // Watchdog: no tick for 20s (pipe stall, worker restart) -> re-watch + reseed

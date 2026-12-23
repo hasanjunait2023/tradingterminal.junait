@@ -19,9 +19,11 @@ const CLOSE_MENU: [Which, string][] = [
   ['buys', 'Close buy positions'], ['sells', 'Close sell positions'], ['symbol', 'Close positions on this symbol'], ['pendings', 'Cancel pending orders'],
 ];
 
-// the instrument's own pip size, fetched once per account + symbol; the price-text guess is used only while it loads
+// the instrument's own pip size, fetched once per account + symbol; the price-text guess is used
+// only while it loads — and if the fetch fails the guess is labelled, never passed off as exact
 const pipCache = new Map<string, number>();
 const pipLoading = new Set<string>();
+const pipFailed = new Set<string>();
 function usePipSizes(acc: string, symbols: string[]): (symbol: string) => number | undefined {
   const [, bump] = useState(0);
   const want = [...new Set(symbols)].sort().join('\n');
@@ -33,13 +35,19 @@ function usePipSizes(acc: string, symbols: string[]): (symbol: string) => number
       if (pipCache.has(k) || pipLoading.has(k)) continue;
       pipLoading.add(k);
       api<{ pip_size: number }>(`/instrument/${encodeURIComponent(acc)}/${encodeURIComponent(sym)}`)
-        .then((i) => { if (i?.pip_size > 0) { pipCache.set(k, i.pip_size); if (live) bump((x) => x + 1); } })
-        .catch(() => {})
+        .then((i) => { if (i?.pip_size > 0) { pipCache.set(k, i.pip_size); pipFailed.delete(k); }
+          else pipFailed.add(k);
+          if (live) bump((x) => x + 1); })
+        .catch(() => { pipFailed.add(k); if (live) bump((x) => x + 1); })
         .finally(() => pipLoading.delete(k));
     }
     return () => { live = false; };
   }, [acc, want]);
   return (symbol) => pipCache.get(`${acc}|${symbol}`);
+}
+/** Symbols whose pip size is a labelled guess because the instrument fetch failed. */
+export function pipGuessSymbols(acc: string, symbols: string[]): string[] {
+  return [...new Set(symbols)].filter((s) => pipFailed.has(`${acc}|${s}`) && !pipCache.has(`${acc}|${s}`));
 }
 /** Active trade-management rules and OCO pairs, reloaded when the engine reports a change. */
 function useManaged(acc: string, tickets: string, managedCount: number | undefined) {
@@ -179,6 +187,9 @@ export function Positions() {
       </div>
       {mg.error && (tab === 'open' || tab === 'pending') && (
         <StaleNote message={`${mg.error} Positions themselves are live; only the Managed/OCO badges may be missing.`} onRetry={mg.reload} />
+      )}
+      {tab === 'open' && pipGuessSymbols(acc, positions.map((p) => p.symbol)).length > 0 && (
+        <StaleNote message={`Pip size for ${pipGuessSymbols(acc, positions.map((p) => p.symbol)).join(', ')} could not be loaded, so its Pips figure uses a price-text guess. Profit figures are unaffected.`} />
       )}
       {tab === 'open' && (
         <table>

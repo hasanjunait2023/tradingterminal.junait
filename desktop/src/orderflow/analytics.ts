@@ -62,6 +62,21 @@ export function analyticsQuery(key: string, fx: FxSettings): string {
   return `/orderflow/analytics?${q.toString()}`;
 }
 
+/** What to do with one analytics answer for the open stream.
+ *  'ignore-stale-key': the answer names a different stream — the normal race
+ *  after a symbol switch, not an error; drop it silently and let the next
+ *  poll for the current stream land. 'unreadable': no usable key, or the
+ *  current stream's answer has a malformed shape — only then is the stale
+ *  label honest. */
+export function analyticsVerdict(a: unknown, streamKey: string): 'apply' | 'ignore-stale-key' | 'unreadable' {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return 'unreadable';
+  const rec = a as Record<string, unknown>;
+  if (typeof rec.key !== 'string' || !rec.key) return 'unreadable';
+  if (rec.key !== streamKey) return 'ignore-stale-key';
+  const fields = ['stacked', 'naked_pocs', 'unfinished', 'walls', 'absorption'];
+  return fields.every((f) => Array.isArray(rec[f])) ? 'apply' : 'unreadable';
+}
+
 export function anyOverlay(fx: FxSettings): boolean {
   return fx.stacked || fx.npoc !== 'none' || fx.unfinished || fx.walls || fx.absorption;
 }
