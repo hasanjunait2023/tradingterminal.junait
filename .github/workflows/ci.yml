@@ -55,7 +55,14 @@ jobs:
 
       - name: Engine - tests (with coverage report, A-4)
         working-directory: engine
-        run: python -m pytest -q --cov=tt_engine --cov-report=term --cov-report=xml
+        run: python -m pytest -q --cov=tt_engine --cov-report=term --cov-report=xml --cov-report=json:coverage.json
+
+      # Budget gate (A-4, docs/COVERAGE.md): baseline measured on Linux, so the
+      # gate runs on ubuntu only; Windows coverage differs (win32-only paths)
+      # and stays report-only above. Fails below baseline - tolerance.
+      - name: Engine - coverage budget gate
+        if: matrix.os == 'ubuntu-latest'
+        run: python scripts/coverage_budget.py check --only engine --engine-json engine/coverage.json
 
       - name: Engine - upload coverage.xml
         if: matrix.os == 'ubuntu-latest'
@@ -85,6 +92,15 @@ jobs:
       - name: Desktop - unit tests
         working-directory: desktop
         run: npm test
+
+      # Same budget gate for the desktop (ubuntu only, baseline is Linux/Node;
+      # re-runs the unit suite under Node's built-in coverage, ~2 min).
+      - name: Desktop - coverage budget gate
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: desktop
+        run: |
+          npm run test:coverage
+          python3 ../scripts/coverage_budget.py check --only desktop --desktop-lcov coverage/lcov.info
 
       - name: Desktop - production build
         working-directory: desktop

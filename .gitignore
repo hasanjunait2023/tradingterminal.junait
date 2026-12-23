@@ -26,3 +26,9 @@ desktop/build/
 .coverage
 coverage.xml
 htmlcov/
+coverage-out/
+desktop/coverage/
+engine/coverage.json
+# worktree symlinks to the main clone's deps (pattern above needs a real dir)
+desktop/node_modules
+engine/.venv
