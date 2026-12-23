@@ -10,7 +10,8 @@ import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percenti
 import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
-import { classifyBook, depthSeries, heatScale, rasterizeHeat, thinDepth, uniformCols, visibleRange, type BookInfo, type HeatRaster } from './bookmap';
+import { SMOOTH_SIGMAS, classifyBook, depthSeries, heatCellAt, heatHoverLines, heatScale, newHeatScratch, parseSmoothSigma, rasterizeHeat, rulerLabel, thinDepth, uniformCols, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
+import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templates';
 import { ReplayBar } from './ReplayBar';
 import { parseTapeSettings, tapeLabel, type TapeEntry, type TapeSettings } from './smartTape';
 
@@ -40,6 +41,10 @@ export function OrderFlowPanel() {
   const [streamKey, setStreamKey] = useState('');
   const [fx, setFx] = useFx();
   const [cluster, setCluster] = useState<ClusterMode>(() => parseClusterMode(localStorage.getItem('tt.of.cluster')));
+  // Heatmap display aids (both off by default): Gaussian smoothing is display-only (hover reads
+  // the exact cell), the ruler only measures. Neither can place an order or arm an alert.
+  const [smoothSigma, setSmoothSigma] = useState(() => parseSmoothSigma(localStorage.getItem('tt.of.smooth')));
+  const [rulerOn, setRulerOn] = useState(false);
   // UX-04: follow the chart symbol by default (XAUUSD -> GC futures proxy, bannered as a proxy).
   // Manual source/symbol above are kept for when Follow is off; replay overrides follow while it runs.
   const [follow, setFollow] = useState(() => localStorage.getItem('tt.of.follow') !== '0');
@@ -64,6 +69,14 @@ export function OrderFlowPanel() {
     else { localStorage.setItem('tt.of.map', JSON.stringify(rows)); setMappings(rows); }
   };
   const pickManual = (src: string, sym: string) => { setFollow(false); setSource(src); setSymbol(sym); setSymInput(sym); };
+  const applyTemplate = (id: string) => {
+    const preset = presetById(id);
+    if (!preset) return;
+    const next = applyPreset(preset, fx);
+    setCluster(next.cluster); setFx(next.fx);
+    view.current.rowH = next.view.rowH; view.current.barW = next.view.barW;
+    ui.current.dirty = true;
+  };
 
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -75,10 +88,16 @@ export function OrderFlowPanel() {
     mode, showDom, showDepth, book, showTape, tapeHead, dirty: true,
     hover: null as null | { x: number; y: number }, fx, cluster,
     tapeFrozen: null as TapeEntry[] | null,
+    smoothSigma, rulerOn,
+    // ruler endpoints + last drawn geometry live in refs: mouse-move never touches React state
+    ruler: null as null | { a: RulerPoint; b: RulerPoint; dragging: boolean },
+    geom: null as null | { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number },
   });
   ui.current.mode = mode; ui.current.showDom = showDom; ui.current.showDepth = showDepth; ui.current.book = book;
   ui.current.showTape = showTape; ui.current.tapeHead = tapeHead;
   ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
+  ui.current.smoothSigma = smoothSigma; ui.current.rulerOn = rulerOn;
+  if (!rulerOn) ui.current.ruler = null;
   model.current.tape.settings = tapeCfg;
   const toggleTapePause = () => {
     if (tapePaused) { ui.current.tapeFrozen = null; setTapePaused(false); }
@@ -103,7 +122,8 @@ export function OrderFlowPanel() {
     localStorage.setItem('tt.of.depth', showDepth ? '1' : '0');
     localStorage.setItem('tt.of.tape.on', showTape ? '1' : '0');
     localStorage.setItem('tt.of.tape', JSON.stringify(tapeCfg));
-  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg]);
+    localStorage.setItem('tt.of.smooth', String(smoothSigma));
+  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg, smoothSigma]);
 
   useEffect(() => { api('/orderflow/sources').then(setSources).catch(() => {}); }, []);
 
@@ -150,7 +170,7 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
-    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1 };
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false };
     let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
@@ -170,7 +190,7 @@ export function OrderFlowPanel() {
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster, ui.current.showTape, ui.current.tapeHead, ui.current.tapeFrozen);
+      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster, ui.current.showTape, ui.current.tapeHead, ui.current.tapeFrozen, ui.current);
     };
     raf = requestAnimationFrame(loop);
 
@@ -185,11 +205,31 @@ export function OrderFlowPanel() {
       ui.current.dirty = true;
     };
     let drag: null | { x: number; y: number; center: number; timeOff: number; barOff: number } = null;
-    const onDown = (e: MouseEvent) => { const v = view.current; drag = { x: e.clientX, y: e.clientY, center: v.center, timeOff: v.timeOff, barOff: v.barOff }; };
+    const pointAt = (e: MouseEvent): RulerPoint | null => {
+      const g = ui.current.geom;
+      if (!g) return null;
+      const r = cv.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      if (x < 0 || x >= g.mainW || y < 0 || y >= g.mainH) return null;
+      return {
+        t: g.now - (g.mainW - RIGHT_PAD - x) * g.msPerPx,
+        price: model.current.rowOf(g.center + ((g.mainH / 2 - y) / g.rowH) * g.step),
+      };
+    };
+    const onDown = (e: MouseEvent) => {
+      if (ui.current.rulerOn && ui.current.mode === 'heatmap') {
+        const pt = pointAt(e);
+        if (pt) { ui.current.ruler = { a: pt, b: pt, dragging: true }; ui.current.dirty = true; return; }
+      }
+      const v = view.current; drag = { x: e.clientX, y: e.clientY, center: v.center, timeOff: v.timeOff, barOff: v.barOff };
+    };
     const onMove = (e: MouseEvent) => {
       const r = cv.getBoundingClientRect();
       ui.current.hover = { x: e.clientX - r.left, y: e.clientY - r.top };
-      if (drag) {
+      if (ui.current.ruler?.dragging) {
+        const pt = pointAt(e);
+        if (pt) ui.current.ruler.b = pt;
+      } else if (drag) {
         const v = view.current, m = model.current;
         const dy = e.clientY - drag.y, dx = e.clientX - drag.x;
         if (Math.abs(dy) > 3) { v.follow = false; v.center = drag.center + (dy / v.rowH) * m.step; }
@@ -198,20 +238,23 @@ export function OrderFlowPanel() {
       }
       ui.current.dirty = true;
     };
-    const onUp = () => { drag = null; };
-    const onLeave = () => { ui.current.hover = null; ui.current.dirty = true; drag = null; };
-    const onDbl = () => { const v = view.current; v.follow = true; v.center = NaN; v.timeOff = 0; v.barOff = 0; ui.current.dirty = true; };
+    const onUp = () => { drag = null; if (ui.current.ruler) ui.current.ruler.dragging = false; };
+    const onLeave = () => { ui.current.hover = null; ui.current.dirty = true; drag = null; if (ui.current.ruler) ui.current.ruler.dragging = false; };
+    const onDbl = () => { const v = view.current; v.follow = true; v.center = NaN; v.timeOff = 0; v.barOff = 0; ui.current.ruler = null; ui.current.dirty = true; };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && ui.current.ruler) { ui.current.ruler = null; ui.current.dirty = true; } };
     cv.addEventListener('wheel', onWheel, { passive: false });
     cv.addEventListener('mousedown', onDown);
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     cv.addEventListener('mouseleave', onLeave);
     cv.addEventListener('dblclick', onDbl);
+    window.addEventListener('keydown', onKey);
     return () => {
       cancelAnimationFrame(raf); ro.disconnect();
       cv.removeEventListener('wheel', onWheel); cv.removeEventListener('mousedown', onDown);
       window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp);
       cv.removeEventListener('mouseleave', onLeave); cv.removeEventListener('dblclick', onDbl);
+      window.removeEventListener('keydown', onKey);
     };
   }, []);
 
@@ -239,11 +282,27 @@ export function OrderFlowPanel() {
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
           <button className={mode === 'tpo' ? 'on' : ''} onClick={() => setMode('tpo')} title="Market profile: one letter per 30 minutes at each price traded">TPO</button>
         </div>
-        {mode === 'footprint' ? (
+        {mode === 'footprint' ? (<>
+          <select aria-label="Footprint template" value={matchPreset(cluster, fx, view.current) ?? 'custom'} onChange={(e) => applyTemplate(e.target.value)}
+            title="Footprint template: one-click preset cluster configuration. Tweaking cluster/analytics/row or bar size afterwards reads Custom. Display only — never orders or alerts.">
+            <option value="custom">Template: Custom</option>
+            {FOOTPRINT_PRESETS.map((pr) => <option key={pr.id} value={pr.id} title={pr.detail}>Template: {pr.label}</option>)}
+          </select>
           <select value={cluster} onChange={(e) => setCluster(e.target.value as ClusterMode)} title="Cluster cell contents (ATAS modes): Bid x Ask, Delta, Volume, or Profile volume bars">
             {CLUSTER_MODES.map(([m, l]) => <option key={m} value={m}>{l}</option>)}
           </select>
-        ) : null}
+        </>) : null}
+        {mode === 'heatmap' ? (<>
+          <button className={smoothSigma > 0 ? 'on' : ''} aria-pressed={smoothSigma > 0} onClick={() => setSmoothSigma(smoothSigma > 0 ? 0 : 1.0)}
+            title="Gaussian smoothing of the heatmap display only (Bookmap-style). Hover always shows the exact unsmoothed resting size.">Smooth</button>
+          {smoothSigma > 0 ? (
+            <select aria-label="Heatmap smoothing strength (sigma, in cells)" value={smoothSigma} onChange={(e) => setSmoothSigma(Number(e.target.value))} title="Smoothing strength (sigma, in cells)">
+              {SMOOTH_SIGMAS.map((sg) => <option key={sg} value={sg}>σ {sg.toFixed(1)}</option>)}
+            </select>
+          ) : null}
+          <button className={rulerOn ? 'on' : ''} aria-pressed={rulerOn} onClick={() => setRulerOn(!rulerOn)}
+            title="Ruler: drag on the heatmap to measure price, % , rows and time between two points. Esc or double-click clears. Display only.">Ruler</button>
+        </>) : null}
         <FlowTools fx={fx} setFx={setFx} streamKey={streamKey} model={model.current} markDirty={markDirty} />
         {mode !== 'heatmap' && effSource && effSymbol ? (() => { const sl = sourceLabel(effSource, effSymbol); return (
           <span className={sl.kind === 'proxy' ? 'warn' : sl.kind === 'real' ? 'good' : 'muted'} title={sl.title}>{sl.text}</span>
@@ -253,7 +312,7 @@ export function OrderFlowPanel() {
         {book ? <span className={`of-book-badge of-book-${book.kind}`} title={book.detail}>{book.badge}</span> : null}
         <button className={showTape ? 'on' : ''} onClick={() => setShowTape(!showTape)} title="Smart Tape: filtered time & sales — clustered big prints, absorption hints, tape speed (ATAS-style)">Smart tape</button>
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
-        <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan · double-click: follow</span>
+        <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan{rulerOn && mode === 'heatmap' ? ' · ruler drag: measure' : ''} · double-click: follow</span>
       </div>
       {book?.warn
         ? <div className="of-banner" role="note">⚠ {following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}</div> : null}
@@ -293,13 +352,19 @@ export function OrderFlowPanel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number }
+interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean }
+interface HeatUi {
+  smoothSigma: number; rulerOn: boolean;
+  ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
+  geom: { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number } | null;
+}
 
 function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D, cache: HeatCache,
   w: number, h: number, m: OrderFlowModel, v: View, mode: Mode, showDom: boolean, showDepth: boolean,
   book: BookInfo | null, hover: { x: number; y: number } | null,
   fx: FxSettings = FX_DEFAULT, cluster: ClusterMode = 'bidask',
-  showTape = false, tapeHead = '', tapeFrozen: TapeEntry[] | null = null) {
+  showTape = false, tapeHead = '', tapeFrozen: TapeEntry[] | null = null,
+  heatUi: HeatUi = { smoothSigma: 0, rulerOn: false, ruler: null, geom: null }) {
   const domW = showDom ? DOM_W : 0;
   const tapeW = showTape && w > 760 ? TAPE_W : 0; // never squeeze the chart out for the tape
   const mainW = w - AXIS_W - domW - tapeW;
@@ -340,7 +405,8 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     const y = Math.round(rowY(p)) + 0.5;
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mainW, y); ctx.stroke();
   }
-  if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, cache, mainW, mainH, m, v, topRow, nRows, rowY, book);
+  heatUi.geom = { mainW, mainH, center: v.center, rowH: v.rowH, step, now: m.nowMs() - v.timeOff, msPerPx: v.msPerPx };
+  if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, cache, mainW, mainH, m, v, topRow, nRows, rowY, book, heatUi.smoothSigma);
   else if (mode === 'tpo') drawTpo(ctx, mainW, mainH, m, v, rowY);
   else drawFootprint(ctx, mainW, mainH, m, v, rowY, cluster, fx.ratio);
   if (mode === 'footprint') {
@@ -349,6 +415,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     drawFootprintOverlay(ctx, { mainW, mainH, rowH: v.rowH, barW: bw, xOfIndex, rowY }, m.bars, m.analytics, fx);
   }
   if (fx.walls && m.analytics && mode !== 'tpo') drawWalls(ctx, mainW, mainH, rowY, v.rowH, m.analytics.walls, fmtQty, 70, m.nowMs(), dec);
+  if (mode === 'heatmap' && heatUi.ruler) drawRuler(ctx, mainW, mainH, m, v, yOf, heatUi.ruler, dec);
   // last price line
   const ly = Math.round(yOf(m.last)) + 0.5;
   ctx.strokeStyle = C.last; ctx.setLineDash([4, 3]);
@@ -369,6 +436,15 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     const vol = m.profile.get(p);
     const g = m.groupedBook();
     let txt = `${p.toFixed(dec)}  book ${fmtQty(g.bids.get(p) || g.asks.get(p) || 0)}  traded ${vol ? fmtQty(vol[0] + vol[1]) : '0'}`;
+    let txt2 = '';
+    if (mode === 'heatmap') { // exact recorded cell under the crosshair + real/proxy kind
+      const now = m.nowMs() - v.timeOff;
+      const t = now - (mainW - RIGHT_PAD - hover.x) * v.msPerPx;
+      const cell = heatCellAt(m.heat, t, p, m.heatEveryMs);
+      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma, cache.smoothed);
+      const traded = vol ? ` · traded here ${fmtQty(vol[0] + vol[1])}` : '';
+      txt += traded;
+    }
     if (mode === 'footprint') { // the hovered cluster cell: bid x ask, delta, POC/VA membership
       const n = m.bars.length, first = Math.floor(v.barOff);
       const k = Math.floor((mainW - RIGHT_PAD / 2 + (v.barOff - first) * v.barW - hover.x) / v.barW);
@@ -381,19 +457,22 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
         txt = `${new Date(bar.t).toTimeString().slice(0, 5)} @ ${p.toFixed(dec)}  ${fmtQty(bid)} x ${fmtQty(ask)}  Δ ${ask - bid >= 0 ? '+' : '-'}${fmtQty(Math.abs(ask - bid))}${tag}`;
       }
     }
-    ctx.fillStyle = '#000000b0'; ctx.fillRect(6, 6, ctx.measureText(txt).width + 12, 20);
+    const boxW = Math.max(ctx.measureText(txt).width, ctx.measureText(txt2).width) + 12;
+    ctx.fillStyle = '#000000b0'; ctx.fillRect(6, 6, boxW, txt2 ? 36 : 20);
     ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.fillText(txt, 12, 16);
+    if (txt2) { ctx.fillStyle = book?.kind === 'real' ? '#7ee2a8' : '#ffd479'; ctx.fillText(txt2, 12, 32); }
   }
 }
 
 function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
   cache: HeatCache, mainW: number, mainH: number, m: OrderFlowModel, v: View, topRow: number, nRows: number,
-  rowY: (p: number) => number, book: BookInfo | null) {
+  rowY: (p: number) => number, book: BookInfo | null, smoothSigma = 0) {
   const now = m.nowMs() - v.timeOff;
   const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
   const step = m.step;
   // visible columns by binary search (no scan/slice/filter allocation per frame)
   const [i0, i1] = visibleRange(m.heat, now - (mainW + 8) * v.msPerPx, now + RIGHT_PAD * v.msPerPx);
+  cache.smoothed = false; // until a raster below proves smoothing was applied to THIS view
   if (i1 > i0) {
     // Colour scale + raster are recomputed only when a column lands or the price window
     // moves — a pure time-scroll frame reuses the raster and costs one drawImage.
@@ -402,9 +481,9 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     // index-keyed cache would freeze the raster (and scale) for the rest of the session.
     const lastT = m.heat[i1 - 1].t;
     if (cache.scaleAt !== lastT) { cache.scale = heatScale(m.heat, i0, i1); cache.scaleAt = lastT; }
-    const key = `${m.heat[i0].t}:${lastT}:${topRow}:${step}:${nRows}:${cache.scale}`;
+    const key = `${m.heat[i0].t}:${lastT}:${topRow}:${step}:${nRows}:${cache.scale}:${smoothSigma}`;
     if (cache.key !== key) {
-      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster);
+      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster, { smoothSigma, scratch: cache.scratch });
       if (off.width !== cache.raster.width || off.height !== cache.raster.height) {
         off.width = cache.raster.width; off.height = cache.raster.height; cache.img = null;
       }
@@ -413,7 +492,8 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
       offCtx.putImageData(cache.img, 0, 0);
       cache.key = key;
     }
-    ctx.imageSmoothingEnabled = false;
+    cache.smoothed = cache.raster?.smoothed ?? false;
+    ctx.imageSmoothingEnabled = cache.smoothed; // Gaussian already blurred the raster; exact (incl. over-cap) stays crisp
     const yTop = rowY(topRow), hPx = nRows * v.rowH;
     if (uniformCols(m.heat, i0, i1, m.heatEveryMs)) {
       const x0 = xOf(m.heat[i0].t);
@@ -471,6 +551,31 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     const x = xOf(t);
     if (x > 20 && x < mainW - 20) ctx.fillText(new Date(t).toTimeString().slice(0, 8), x, mainH - 8);
   }
+}
+
+/** Ruler overlay: line + end ticks + measure label. Canvas only, endpoints in a ref. */
+function drawRuler(ctx: CanvasRenderingContext2D, mainW: number, mainH: number, m: OrderFlowModel, v: View,
+  yOf: (p: number) => number, ruler: { a: RulerPoint; b: RulerPoint }, dec: number) {
+  const now = m.nowMs() - v.timeOff;
+  const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
+  const ax = xOf(ruler.a.t), bx = xOf(ruler.b.t);
+  const ay = yOf(ruler.a.price + m.step / 2), by = yOf(ruler.b.price + m.step / 2);
+  ctx.strokeStyle = '#6e9fff'; ctx.lineWidth = 1.5; // --accent-text mirror
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, ay); ctx.moveTo(bx, ay); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.setLineDash([]);
+  for (const [x, y] of [[ax, ay], [bx, by]] as const) {
+    ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#151619'; ctx.fill(); ctx.strokeStyle = '#6e9fff'; ctx.stroke();
+  }
+  const label = rulerLabel(ruler.a, ruler.b, m.step, dec);
+  ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'left';
+  const tw = ctx.measureText(label).width;
+  const lx = Math.min(Math.max(6, (ax + bx) / 2 - tw / 2), Math.max(6, mainW - tw - 18));
+  const ly = Math.min(Math.max(14, Math.min(ay, by) - 14), mainH - 14);
+  ctx.fillStyle = '#000000b0'; ctx.fillRect(lx - 6, ly - 10, tw + 12, 20);
+  ctx.fillStyle = C.text; ctx.fillText(label, lx, ly);
 }
 
 /** Depth-history strip: resting bid vs ask totals in the heatmap band over the visible time

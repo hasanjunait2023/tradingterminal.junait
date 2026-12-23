@@ -46,6 +46,18 @@ on the bar object, so unchanged bars cost nothing per frame):
   stream is labelled `⚠ Proxy flow · GC …` (basis vs the broker price moves — flow, never order
   prices). Simulator and replay are named as such.
 
+## Heatmap display aids
+
+- **Smooth** (off by default, σ 0.6/1.0/1.6): Gaussian smoothing of the heatmap *display only*
+  (Bookmap-style). Hover always reads the exact unsmoothed resting size of the cell under the
+  crosshair, labelled real vs proxy book. The blur re-runs when a new column lands (~every
+  500 ms), so it is capped at 250,000 visible cells (columns × rows) to keep it well under
+  that cadence; a larger view draws exact cells instead and the hover line says smoothing was
+  requested but not applied to this view — it is never silently claimed.
+- **Ruler** (off by default): drag on the heatmap to measure price, %, rows and time between
+  two points; Esc or double-click clears. Display only — neither aid can place an order or
+  arm an alert.
+
 ## Footprint analytics
 
 Order flow > **Analytics ▾** (computed by the engine, `GET /orderflow/analytics`):

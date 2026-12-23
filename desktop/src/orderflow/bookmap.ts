@@ -171,16 +171,40 @@ export function uniformCols(heat: HeatCol[], i0: number, i1: number, everyMs: nu
   return true;
 }
 
-export interface HeatRaster { data: Uint8ClampedArray; width: number; height: number }
+export interface HeatRaster {
+  data: Uint8ClampedArray; width: number; height: number;
+  /** true only when Gaussian smoothing actually blurred this raster. False when sigma is off,
+   *  no scratch was supplied, or the visible grid exceeds SMOOTH_MAX_CELLS — callers must
+   *  label the display from this flag, never from the requested sigma alone. */
+  smoothed: boolean;
+}
+
+/** Cap on visible cells (columns x rows) for the smoothing scratch grids. This is a lag
+ *  budget, not just a memory bound: the blur runs on the UI thread every time a heatmap
+ *  column lands (~every 500 ms), and at the old 1.5M cap it measured ~0.6 s per raster —
+ *  a visible freeze twice a second. 250k cells keeps the worst-case blur an order of
+ *  magnitude under the column cadence; a larger view draws exact cells instead and the
+ *  hover label says smoothing was not applied (HeatRaster.smoothed). */
+export const SMOOTH_MAX_CELLS = 250_000;
+
+/** Reusable scratch for Gaussian smoothing (two bounded intensity grids). */
+export interface HeatScratch { grid: Float32Array; tmp: Float32Array }
+export const newHeatScratch = (): HeatScratch => ({ grid: new Float32Array(0), tmp: new Float32Array(0) });
 
 /** Rasterize columns [i0,i1) into RGBA rows (row 0 = topRow). Reuses `reuse` when the size
- *  matches, so steady-state frames allocate nothing. Worker-safe: no DOM access. */
+ *  matches, so steady-state frames allocate nothing. Worker-safe: no DOM access.
+ *  opts.smoothSigma > 0 applies a separable Gaussian blur to the DISPLAY intensity only
+ *  (Bookmap-style); the underlying column sizes are never modified, so hover still reads the
+ *  exact resting size of the unsmoothed cell. */
 export function rasterizeHeat(heat: HeatCol[], i0: number, i1: number, topRow: number, step: number,
-  nRows: number, scale: number, lut: Uint8ClampedArray, reuse?: HeatRaster | null): HeatRaster {
+  nRows: number, scale: number, lut: Uint8ClampedArray, reuse?: HeatRaster | null,
+  opts: { smoothSigma?: number; scratch?: HeatScratch } = {}): HeatRaster {
   const width = Math.max(0, i1 - i0), height = Math.max(0, nRows);
   const data = reuse && reuse.width === width && reuse.height === height
     ? reuse.data : new Uint8ClampedArray(width * height * 4);
   data.fill(0);
+  const sigma = clampSigma(opts.smoothSigma ?? 0);
+  const grid = sigma > 0 ? intensityGrid(width, height, opts.scratch) : null;
   const inv = scale > 0 ? 1 / scale : 1;
   for (let x = 0; x < width; x++) {
     const c = heat[i0 + x];
@@ -196,12 +220,214 @@ export function rasterizeHeat(heat: HeatCol[], i0: number, i1: number, topRow: n
       if (!(s > 0)) continue;
       const r = Math.round(topJ - j * ratio);
       if (r < 0 || r >= height) continue;
-      const k = Math.min(255, Math.floor(Math.pow(Math.min(1, s * inv), 0.6) * 255));
+      const inten = Math.pow(Math.min(1, s * inv), 0.6);
+      if (grid) { const gi = r * width + x; if (inten > grid[gi]) grid[gi] = inten; continue; }
+      const k = Math.min(255, Math.floor(inten * 255));
       const o = (r * width + x) * 4, l = k * 4;
       // a coarser column can land two sizes on one row: keep the brighter (larger) one
       if (data[o + 3] > lut[l + 3] && data[o] + data[o + 1] + data[o + 2] > lut[l] + lut[l + 1] + lut[l + 2]) continue;
       data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
     }
   }
-  return { data, width, height };
+  if (grid && opts.scratch) {
+    smoothIntensity(grid, width, height, sigma, opts.scratch.tmp);
+    for (let i = 0; i < width * height; i++) {
+      const k = Math.min(255, Math.floor(grid[i] * 255));
+      if (!k) continue;
+      const o = i * 4, l = k * 4;
+      data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
+    }
+  }
+  return { data, width, height, smoothed: grid !== null && sigma > 0.05 };
+}
+
+function intensityGrid(width: number, height: number, scratch?: HeatScratch): Float32Array | null {
+  // Bounded: visible columns x visible rows only; beyond the cap smoothing is skipped rather
+  // than freezing the UI thread on the blur (exact cells still draw, hover is unaffected).
+  const n = width * height;
+  if (!scratch || n === 0 || n > SMOOTH_MAX_CELLS) return null;
+  if (scratch.grid.length < n) { scratch.grid = new Float32Array(n); scratch.tmp = new Float32Array(n); }
+  scratch.grid.fill(0, 0, n);
+  return scratch.grid;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Gaussian smoothing (display only), exact-cell hover, and the ruler. All pure; the panel feeds
+// them canvas coordinates converted through its view, and paints what they return. No React
+// state is driven per tick or per mouse-move — hover/ruler live in refs and redraw via rAF.
+
+export const SMOOTH_SIGMAS = [0.6, 1.0, 1.6] as const;
+export function clampSigma(sigma: number): number {
+  return Number.isFinite(sigma) ? Math.min(3, Math.max(0, sigma)) : 0;
+}
+export function parseSmoothSigma(raw: string | null): number {
+  const n = Number(raw);
+  return (SMOOTH_SIGMAS as readonly number[]).includes(n) ? n : 0; // off unless a known sigma was stored
+}
+
+/** Normalized 1-D Gaussian kernel, radius ceil(3σ) capped at 9 taps each side (bounded work). */
+export function gaussianKernel(sigma: number): number[] {
+  const s = clampSigma(sigma);
+  if (s <= 0.05) return [1];
+  const radius = Math.min(9, Math.ceil(3 * s));
+  const k: number[] = [];
+  let sum = 0;
+  for (let i = -radius; i <= radius; i++) { const w = Math.exp(-(i * i) / (2 * s * s)); k.push(w); sum += w; }
+  return k.map((w) => w / sum);
+}
+
+/** Separable Gaussian blur of a width×height intensity grid, in place. Edges renormalize by the
+ *  in-bounds kernel weight, so a wall at the window edge does not darken. `tmp` must hold
+ *  width*height floats. Sigma ~0 is the identity. */
+export function smoothIntensity(grid: Float32Array, width: number, height: number, sigma: number, tmp: Float32Array): void {
+  const k = gaussianKernel(sigma);
+  if (k.length === 1 || width <= 0 || height <= 0) return;
+  const radius = (k.length - 1) / 2;
+  // Interior cells (the overwhelming majority) take a branch-free path: every tap is in
+  // bounds and the normalized kernel sums to 1, so no per-tap bounds check and no divide.
+  // Only the `radius`-wide border band renormalizes by its in-bounds weight. Same result,
+  // several times cheaper — this runs on the UI thread per new heatmap column.
+  const passH = (src: Float32Array, dst: Float32Array) => {
+    const xIn1 = width - radius;
+    for (let y = 0; y < height; y++) {
+      const base = y * width;
+      for (let x = 0; x < width; x++) {
+        let acc = 0;
+        if (x >= radius && x < xIn1) {
+          for (let i = 0; i < k.length; i++) acc += src[base + x + i - radius] * k[i];
+          dst[base + x] = acc;
+        } else {
+          let wsum = 0;
+          for (let i = -radius; i <= radius; i++) {
+            const xx = x + i;
+            if (xx < 0 || xx >= width) continue;
+            const w = k[i + radius];
+            acc += src[base + xx] * w; wsum += w;
+          }
+          dst[base + x] = wsum > 0 ? acc / wsum : 0;
+        }
+      }
+    }
+  };
+  const passV = (src: Float32Array, dst: Float32Array) => {
+    const yIn1 = height - radius;
+    for (let y = 0; y < height; y++) {
+      const base = y * width;
+      if (y >= radius && y < yIn1) {
+        for (let x = 0; x < width; x++) {
+          let acc = 0;
+          for (let i = 0; i < k.length; i++) acc += src[base + (i - radius) * width + x] * k[i];
+          dst[base + x] = acc;
+        }
+      } else {
+        for (let x = 0; x < width; x++) {
+          let acc = 0, wsum = 0;
+          for (let i = -radius; i <= radius; i++) {
+            const yy = y + i;
+            if (yy < 0 || yy >= height) continue;
+            const w = k[i + radius];
+            acc += src[yy * width + x] * w; wsum += w;
+          }
+          dst[base + x] = wsum > 0 ? acc / wsum : 0;
+        }
+      }
+    }
+  };
+  passH(grid, tmp);
+  passV(tmp, grid);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Exact-cell hover: the resting size actually recorded in the column under the crosshair —
+// never the smoothed display value, never interpolated across a disconnect gap.
+
+export interface HeatCell {
+  t: number;            // column time (ms)
+  price: number;        // row low edge
+  size: number;         // exact resting size in that cell (0 = nothing rested there)
+  side: 'bid' | 'ask' | 'mid' | 'unknown';
+}
+
+/** Cell containing (timeMs, price), or null when no column covers that time (before the first
+ *  column, after the last column's interval, or inside a gap) or the price is outside the
+ *  column's band. A column covers [t, t + everyMs). */
+export function heatCellAt(heat: HeatCol[], timeMs: number, price: number, everyMs: number): HeatCell | null {
+  if (!heat.length || !(everyMs > 0) || !Number.isFinite(timeMs) || !Number.isFinite(price)) return null;
+  let lo = 0, hi = heat.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (heat[m].t <= timeMs) lo = m + 1; else hi = m; }
+  const c = heat[lo - 1];
+  if (!c || timeMs >= c.t + everyMs) return null; // gap / beyond the newest column: say nothing
+  const j = Math.round((price - c.base) / c.step);
+  if (j < 0 || j >= c.sizes.length) return null;
+  const rowPrice = Math.round((c.base + j * c.step) * 1e10) / 1e10;
+  if (Math.abs(rowPrice - price) > c.step / 2) return null;
+  let side: HeatCell['side'] = 'unknown';
+  if (c.depth && c.depth.length >= 3 && Number.isFinite(c.depth[0])) {
+    const mid = c.depth[0];
+    side = rowPrice + c.step <= mid ? 'bid' : rowPrice >= mid ? 'ask' : 'mid';
+  }
+  return { t: c.t, price: rowPrice, size: c.sizes[j] || 0, side };
+}
+
+/** Exact quantity for hover: full precision (grouped), unlike the rounded axis formatter. */
+export function fmtExactQty(q: number): string {
+  if (!Number.isFinite(q)) return '—';
+  let s = String(Number(q.toPrecision(12)));
+  // String() switches to exponent form for very large/small magnitudes (1e+21, 1e-7);
+  // expand it so the hover always shows a plain grouped decimal, never "1e+21".
+  const exp = /^([+-]?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(s);
+  if (exp) {
+    const digits = exp[2] + (exp[3] ?? '');
+    const point = exp[2].length + Number(exp[4]); // decimal point position within digits
+    s = exp[1] + (point <= 0 ? `0.${'0'.repeat(-point)}${digits}`
+      : point >= digits.length ? digits + '0'.repeat(point - digits.length)
+      : `${digits.slice(0, point)}.${digits.slice(point)}`);
+  }
+  const [int, frac] = s.split('.');
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return frac ? `${grouped}.${frac}` : grouped;
+}
+
+/** Two hover lines: exact cell first, then the honest book kind (real vs proxy) and, when the
+ *  display is smoothed, that the number is the exact unsmoothed cell. */
+export function heatHoverLines(cell: HeatCell | null, book: BookInfo | null, dec: number,
+  smoothSigma = 0, smoothApplied = clampSigma(smoothSigma) > 0.05): [string, string] {
+  const kind = book ? book.badge : 'BOOK SOURCE UNKNOWN';
+  // Label from what the raster actually did (HeatRaster.smoothed), not the requested sigma:
+  // above the cell cap smoothing is skipped and the display is exact, and must say so.
+  const sigma = clampSigma(smoothSigma);
+  const smooth = sigma <= 0.05 ? ''
+    : smoothApplied ? ` · display smoothed σ${sigma.toFixed(1)}, value is exact cell`
+    : ` · smoothing σ${sigma.toFixed(1)} requested but not applied to this view (too large), display and value are exact`;
+  if (!cell) return ['No recorded book column here (gap or outside the band)', `${kind}${smooth}`];
+  const time = new Date(cell.t).toTimeString().slice(0, 8);
+  const side = cell.side === 'unknown' ? '' : ` · ${cell.side.toUpperCase()}`;
+  return [
+    `${time} @ ${cell.price.toFixed(dec)} · resting ${fmtExactQty(cell.size)} exact${side}`,
+    `${kind}${smooth}`,
+  ];
+}
+
+// ------------------------------------------------------------------------------------------------
+// Ruler: measure between two heatmap points (time + price). Display only.
+
+export interface RulerPoint { t: number; price: number }
+export interface RulerMeasure { dtMs: number; dPrice: number; rows: number; pct: number }
+
+export function rulerMeasure(a: RulerPoint, b: RulerPoint, step: number): RulerMeasure {
+  const dPrice = b.price - a.price;
+  return {
+    dtMs: b.t - a.t,
+    dPrice,
+    rows: step > 0 ? dPrice / step : 0,
+    pct: a.price !== 0 ? (dPrice / Math.abs(a.price)) * 100 : 0,
+  };
+}
+
+export function rulerLabel(a: RulerPoint, b: RulerPoint, step: number, dec: number): string {
+  const m = rulerMeasure(a, b, step);
+  const secs = Math.abs(m.dtMs) / 1000;
+  const dt = secs >= 90 ? `${(secs / 60).toFixed(1)}m` : `${secs.toFixed(secs < 10 ? 1 : 0)}s`;
+  const sign = m.dPrice > 0 ? '+' : m.dPrice < 0 ? '−' : '';
+  return `${sign}${Math.abs(m.dPrice).toFixed(dec)} (${sign}${Math.abs(m.pct).toFixed(2)}% · ${sign}${Math.abs(m.rows).toFixed(0)} rows) · ${dt}`;
 }
