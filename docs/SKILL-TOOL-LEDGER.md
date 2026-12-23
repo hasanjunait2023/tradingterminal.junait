@@ -16,7 +16,7 @@ never invent usage after the fact.
 - Evidence: <tests, screenshots, reports>
 ```
 
-## Backfill Dec 22-23, 2026 (from git log + FEATURE-BACKLOG.md)
+## Backfill Dec 22-23, 2026 (partial, from git log + FEATURE-BACKLOG.md; qa-fix/ticket-lock/chart-fix omitted)
 
 | Date | Stream | Skills | Tools/connectors | Agents | Evidence |
 |---|---|---|---|---|---|
@@ -58,7 +58,7 @@ never invent usage after the fact.
 - Evidence: this file + REVIEW-SYSTEM enforcement note
 
 ### 2026-12-23 tt/screenshot-gate
-- Skills loaded: (builder to fill)
+- Skills loaded: none recorded
 - Tools/connectors: headless Chromium screenshot script
 - Specialist agents: builder+reviewer
-- Evidence: docs/evidence/ screenshots + defect report
+- Evidence: docs/evidence/screenshots-20261223/ (8 PNG + REPORT.md, hard=0 warn=6); review PASS WITH FINDINGS, phone shot unproven
