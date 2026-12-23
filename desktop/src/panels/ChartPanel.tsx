@@ -322,6 +322,10 @@ export function ChartPanel({ layout = false as false | string }) {
     const onTheme = (e: Event) => { try { (ws as any).setTheme((e as CustomEvent).detail); } catch { /* older Vela */ } };
     window.addEventListener('tt-theme', onTheme);
 
+    // Watchlist/ticket symbol changes land on the chart directly; the active
+    // tab label must follow even in single-chart layout (readGrid is multi-only).
+    try { (ws as any).chart?.on?.('market:changed', (e: any) => reflectActive(e?.symbol, e?.timeframe)); } catch { /* older Vela */ }
+
     // --- grid trade controls follow the active cell -------------------------------------------
     const offs: Array<() => void> = [];
     let cellRo: ResizeObserver | null = null;
@@ -403,7 +407,7 @@ export function ChartPanel({ layout = false as false | string }) {
     <div className="chart-wrap" ref={wrap}>
       <div ref={host} className="chart-host" />
       <ScreenshotMenu ws={wsObj} wrap={wrap} />
-      {favs.length > 0 && (
+      {!tabsEnabled && favs.length > 0 && (
         <div className="fav-tools" aria-label="Favourite drawing tools">
           <span className="fav-star" aria-hidden>★</span>
           {favs.map((t, i) => (
@@ -439,7 +443,8 @@ export function ChartPanel({ layout = false as false | string }) {
     <div className="chart-col">
       <ChartTabsBar tabs={tabs} layoutId={layoutId} links={links}
         onActivate={onActivate} onClose={onClose} onAdd={onAdd} onMove={onMove}
-        onLayout={onLayout} onLinks={onLinks} />
+        onLayout={onLayout} onLinks={onLinks} favs={favs} onFavs={applyFavs}
+        onFavArm={(t) => { try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ } }} />
       {chart}
     </div>
   );

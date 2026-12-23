@@ -62,3 +62,9 @@ never invent usage after the fact.
 - Tools/connectors: headless Chromium screenshot script
 - Specialist agents: builder+reviewer
 - Evidence: docs/evidence/screenshots-20261223/ (8 PNG + REPORT.md, hard=0 warn=6); review PASS WITH FINDINGS, phone shot unproven
+
+### 2026-12-23 tt/audit-chart
+- Skills loaded: design-system practice (docs/DESIGN-SYSTEM.md)
+- Tools/connectors: headless Chromium via CDP (tests-ui/audit_chart_shots.mjs, extends screenshot_gate pattern), in-process mock engine (paper only), grep inventory
+- Specialist agents: chart-area audit builder (subagent)
+- Evidence: docs/evidence/audit-20261223/chart/ (28 PNG + REPORT.md + SHOTS.md + report.json, hard=0 warn=0, 24/24 checks); exhaustive inventory 61 buttons/26 inputs/13 selects/135 handlers + 98 drawing tools/51 indicators/9 chart types/21 layouts click-tested headless; desktop tests 364/364, typecheck clean

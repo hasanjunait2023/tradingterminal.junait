@@ -417,13 +417,13 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .tt-tab-picker-list button { text-align:left; border:0; background:none; color:var(--text); padding:6px 8px; border-radius:var(--r); cursor:pointer; font-size:var(--fs-small); }
 .tt-tab-picker-list button:hover { background:var(--bg); }
 .tt-tab-picker-empty { color:var(--muted); font-size:var(--fs-small); padding:6px 8px; }
-.tt-layout-menu { position:absolute; top:calc(100% + 4px); right:6px; width:280px; max-width:92vw; max-height:80vh; overflow-y:auto; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:0 8px 24px rgba(0,0,0,.35); padding:10px; z-index:50; }
+.tt-layout-menu { position:absolute; top:calc(100% + 4px); right:6px; width:300px; max-width:92vw; max-height:80vh; overflow-y:auto; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:0 8px 24px rgba(0,0,0,.35); padding:10px; z-index:50; }
 .tt-layout-row { display:flex; align-items:center; gap:8px; padding:3px 0; border-bottom:1px solid var(--line); }
 .tt-layout-count { width:22px; flex:0 0 auto; color:var(--muted); font-size:var(--fs-small); text-align:right; }
 .tt-layout-preset { border:1px solid transparent; background:none; border-radius:var(--r); padding:4px; cursor:pointer; }
 .tt-layout-preset:hover { border-color:var(--line); }
 .tt-layout-preset.active { border-color:var(--accent, #3d8bfd); background:var(--bg); }
-.tt-glyph { display:grid; gap:2px; width:30px; height:22px; }
+.tt-glyph { display:grid; gap:2px; width:36px; height:26px; }
 .tt-glyph span { border:1px solid var(--muted); border-radius:var(--r-xs); min-width:0; min-height:0; }
 .tt-link-head { color:var(--muted); font-size:var(--fs-label); letter-spacing:.08em; margin:12px 0 4px; }
 .tt-link-row { display:flex; align-items:center; justify-content:space-between; padding:6px 2px; font-size:var(--fs-body); color:var(--text); cursor:pointer; }
@@ -497,7 +497,7 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .app.narrow .signals-panel { left:auto; right:0; transform:none; }
 
 /* Screenshot menu (Boss 2026-12-22) */
-.tt-shot { position:absolute; top:8px; right:8px; z-index:40; }
+.tt-shot { position:absolute; top:8px; right:8px; z-index:25; } /* under tabs-bar menus (z 40/50) */
 .tt-shot-btn { background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid var(--line); border-radius:var(--r-lg); padding:4px 8px; cursor:pointer; font-size:var(--fs-small); line-height:var(--lh-label); color:var(--text-2); }
 .tt-shot-btn:hover { opacity:1; }
 .tt-shot-menu { position:absolute; top:calc(100% + 4px); right:0; min-width:220px; background:var(--raised); border:1px solid var(--line); border-radius:var(--r-xl); box-shadow:var(--shadow-pop); padding:4px; display:flex; flex-direction:column; }
@@ -506,13 +506,15 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .tt-shot-select { position:absolute; inset:0; z-index:45; cursor:crosshair; background:rgba(0,0,0,.25); touch-action:none; }
 .tt-shot-rect { position:absolute; border:1.5px solid #4da3ff; background:rgba(77,163,255,.12); pointer-events:none; }
 .tt-shot-hint { position:absolute; top:8px; left:50%; transform:translateX(-50%); background:var(--raised); border:1px solid var(--line); border-radius:var(--r-lg); padding:4px 12px; font-size:var(--fs-small); pointer-events:none; box-shadow:var(--shadow-pop); }
-.fav-tools { position:absolute; top:8px; left:52px; z-index:6; display:flex; gap:4px; align-items:center; background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid var(--line); border-radius:var(--r-lg); padding:4px 8px; max-width:70%; overflow-x:auto; }
+.fav-tools { position:absolute; bottom:44px; left:52px; z-index:6; display:flex; gap:4px; align-items:center; background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid var(--line); border-radius:var(--r-lg); padding:4px 8px; max-width:70%; overflow-x:auto; scrollbar-width:none; }
+/* in the pair-tabs bar: same bar, in flow, never over Vela's toolbar */
+.fav-tools.fav-inline { position:static; flex:0 1 auto; min-width:0; max-width:38%; background:var(--bg); padding:2px 6px; }
 .fav-star { color:var(--warn); font-size:var(--fs-small); }
 .fav-tool { display:inline-flex; align-items:center; }
 .fav-tool button { background:none; border:none; color:inherit; font-size:var(--fs-label); cursor:pointer; padding:2px 4px; white-space:nowrap; }
 .fav-tool button:hover { color:var(--warn); }
 .fav-x { opacity:.55; }
-.vela-credit { position:absolute; right:8px; bottom:4px; z-index:5; font-size:10px; opacity:.55; color:inherit; text-decoration:none; }
+.vela-credit { position:absolute; right:172px; bottom:9px; z-index:5; font-size:10px; opacity:.55; color:inherit; text-decoration:none; } /* left of Vela's clock chip, clear of the price axis */
 .vela-credit:hover { opacity:.9; }
 
 /* =====================================================================   DESIGN SYSTEM LAYER (2026-12-23, docs/DESIGN-SYSTEM.md)
@@ -555,7 +557,16 @@ label.inline { color: var(--text-2); gap: var(--s-2); min-height: var(--ctl); }
 .topbar { gap: var(--s-3); padding: 0 var(--s-3); min-height: var(--bar-top); }
 .topbar > button, .topbar .bell > button, .topbar .appmenu > button { height: var(--ctl-lg); min-width: var(--ctl-lg); }
 .acct-select { height: var(--ctl-lg); font-size: var(--fs-body); padding: 0 var(--s-2); }
-.kv { gap: 0; line-height: var(--lh-label); }
+.kv { gap: 0; line-height: var(--lh-label); white-space: nowrap; }
+.topbar > * { flex: none; }
+.topbar .spacer { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 1500px) {
+  .topbar .kv[title^="broker-send"] { display: none; }
+  .topbar .meter { width: 92px; }
+  .topbar .acct-select { max-width: 180px; }
+  .topbar .ws-switch button { padding: 0 7px; }
+  .signals-strip { padding: 0 8px; gap: 6px; }
+}
 .kv span { font-size: var(--fs-label); }
 .kv b { font-size: var(--fs-body); font-weight: var(--fw-semibold); }
 .ws-switch { gap: 2px; padding: 2px; background: var(--inset); border: 1px solid var(--line); border-radius: var(--r-lg); }

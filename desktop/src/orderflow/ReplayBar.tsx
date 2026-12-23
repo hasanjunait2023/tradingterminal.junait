@@ -31,6 +31,17 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
   const [bfTo, setBfTo] = useState(() => localMinute(Date.now()));
   const [bfMarket, setBfMarket] = useState(source === 'binance-spot' ? 'binance-spot' : 'binance-futures');
   const busy = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setMenu('');
+    };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(''); };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', esc); };
+  }, [menu]);
 
   const refresh = useCallback(() => {
     api('/orderflow/recordings').then((r) => { setSessions(r.sessions); setActive(r.active); setJobs(r.backfills); setCaps(r.settings); setRecErr(''); })
@@ -101,10 +112,10 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
     const s = st;
     const pos = drag ?? (s ? toSlider(model.nowMs(), s.start_ms, s.end_ms) : 0);
     return (
-      <div className="of-replay replay-on">
+      <div className="of-replay replay-on" ref={rootRef}>
         <b className="rp-tag">Replay</b>
-        <button title="Back to the start" onClick={() => s && control('seek', s.start_ms)}>⏮</button>
-        <button className="rp-play" title={s?.paused ? 'Play' : 'Pause'} onClick={() => control(s?.paused || s?.ended ? 'play' : 'pause')}>{s?.paused || s?.ended ? '▶' : '⏸'}</button>
+        <button title="Back to the start" onClick={() => s && control('seek', s.start_ms)}>Start</button>
+        <button className="rp-play" title={s?.paused ? 'Play' : 'Pause'} onClick={() => control(s?.paused || s?.ended ? 'play' : 'pause')}>{s?.paused || s?.ended ? 'Play' : 'Pause'}</button>
         <button title="Back 10 seconds" onClick={() => control('step', -10_000)}>−10s</button>
         <button title="Forward 10 seconds" onClick={() => control('step', 10_000)}>+10s</button>
         <button title="Forward 1 minute" onClick={() => control('step', 60_000)}>+1m</button>
@@ -128,7 +139,7 @@ export function ReplayBar({ source, symbol, streamKey, model, onReplay, onExit, 
 
   const recordable = source !== 'replay' && !!source && !!symbol;
   return (
-    <div className="of-replay">
+    <div className="of-replay" ref={rootRef}>
       {recordable ? (
         <button className={rec ? 'rec-on' : ''} onClick={toggleRec} title={rec ? 'Stop recording' : 'Record trades and the order book of this symbol to disk (keeps going with this window closed)'}>
           <span className="rec-dot" />{rec ? 'Stop' : 'Record'}
