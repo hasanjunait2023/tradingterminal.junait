@@ -28,7 +28,7 @@ function ManageFallback({ onClose, onRetry }: { onClose: () => void; onRetry?: (
         aria-label="Manage position" onClick={(e) => e.stopPropagation()}>
         {onRetry ? (
           <div style={{ padding: 12 }}>
-            <div className="muted">Manage panel could not be loaded. Your position and its broker-side stop are unchanged.</div>
+            <div className="muted">Manage panel could not be loaded or stopped. Check the position and its stop in the list before acting.</div>
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
               <button type="button" data-dialog-autofocus onClick={onRetry}>Retry loading manage panel</button>
               <button type="button" onClick={onClose}>Close</button>
