@@ -175,6 +175,8 @@ class Engine(ResearchMixin):
             terminal_paths=lambda: [c.terminal_path for c in self.settings.accounts if c.platform == "mt5"])
         from .signals import SignalService  # Seating Time results from n8n (display + trigger only)
         self.signals = SignalService(store, settings, self.emit)
+        from .sara_bridge import SaraBridgeService  # Sara panel chat via HTTPS relay (propose-only)
+        self.sara = SaraBridgeService(store, settings, self.emit)
 
     # ----- lifecycle -------------------------------------------------------------
     async def start(self, poll: bool = True) -> None:
@@ -198,6 +200,7 @@ class Engine(ResearchMixin):
             self._tasks.append(asyncio.create_task(self._calendar_loop()))
             self._tasks.append(asyncio.create_task(self.mcp_guard.run(self.emit)))
             self.signals.start()  # relay poller; idle while no relay URL is set
+            self.sara.start()  # Sara bridge flush+reply poller; idle while no relay URL is set
 
     def _seed_latency(self, rt: AccountRuntime) -> None:
         """Reload the last acked orders' persisted stamps (latency.py) into the tracker."""
@@ -215,6 +218,7 @@ class Engine(ResearchMixin):
 
     async def stop(self) -> None:
         self.signals.stop()
+        self.sara.stop()
         for t in self._tasks:
             t.cancel()
         for t in self._poll_tasks.values():

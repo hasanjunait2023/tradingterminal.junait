@@ -10,6 +10,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: 'risk', label: 'Risk rules', keywords: 'risk rules news lock exposure cap drawdown daily loss open risk pause cooldown correlated currency asset class trades per day flatten' },
   { id: 'ai-keys', label: 'AI provider keys', keywords: 'ai provider keys openai openrouter ollama claude model api key' },
   { id: 'signals', label: 'Signals (Seating Time)', keywords: 'signals seating time n8n relay webhook hi go wait skip scalping' },
+  { id: 'sara', label: 'Sara bridge', keywords: 'sara bridge chat message relay token telegram-like panel' },
   { id: 'telegram', label: 'Telegram alerts', keywords: 'telegram bot token botfather chat alerts' },
   { id: 'notifications', label: 'Notifications', keywords: 'notifications notify margin level disconnect no stop loss cooldown telegram app toast bell' },
   { id: 'backups', label: 'Backups', keywords: 'backup restore database settings nightly snapshot' },

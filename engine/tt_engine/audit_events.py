@@ -150,7 +150,7 @@ def verify(store: Store) -> dict[str, Any]:
 # or hostile renderer call can never overwrite the authenticator secret or plant a ref for an
 # account/provider that does not exist. New accounts are saved first (PUT /settings/accounts),
 # then their password - the Settings screen does it in that order.
-_FIXED_REFS = frozenset({"telegram:bot", "rithmic:password"})
+_FIXED_REFS = frozenset({"telegram:bot", "rithmic:password", "signals:relay", "sara:relay"})
 
 
 def secret_ref_problem(ref: str, settings: Any) -> Optional[str]:

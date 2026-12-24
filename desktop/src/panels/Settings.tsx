@@ -223,6 +223,7 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
         <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button></div>
         </section>
         <section {...secProps('signals')}><SignalsSettings /></section>
+        <section {...secProps('sara')}><SaraSettings /></section>
         <section {...secProps('telegram')}><TelegramKey /></section>
         <section {...secProps('notifications')}><NotifySettings /></section>
         <section {...secProps('backups')}><BackupSettings /></section>
@@ -444,6 +445,47 @@ function SignalsSettings() {
         <label>Relay token (Windows Credential Manager)<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
       </div>
       <div className="modal-actions"><button onClick={save}>Save signals</button></div>
+    </>
+  );
+}
+
+/** Sara bridge: left-rail Sara panel <-> HTTPS relay <-> Sara (docs/SARA-BRIDGE.md).
+ * Boss pastes the relay base URL + token here; token goes to Windows Credential
+ * Manager (write-only), never settings.json. Empty URL = bridge off, queue local. */
+function SaraSettings() {
+  const [cfg, setCfg] = useState<any>(null);
+  const [token, setToken] = useState('');
+  const [loadErr, setLoadErr] = useState('');
+  const load = () => api<any>('/settings').then((s) => { setCfg(s.sara); setLoadErr(''); })
+    .catch((e) => setLoadErr(loadError('Sara settings', e)));
+  useEffect(() => { load(); }, []);
+  if (!cfg) return loadErr
+    ? <><h4>Sara bridge</h4><PanelState message={loadErr} onRetry={load} /></>
+    : null;
+  const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
+  const save = async () => {
+    try {
+      const confirm = token ? confirmReplace('sara:relay', !!cfg.has_token) : '';
+      if (token && !confirm) { toast('Sara token not replaced: confirmation did not match', 'bad'); return; }
+      const { has_token, ...body } = cfg;
+      await api('/settings/sara', { method: 'PUT', json: { ...body, poll_seconds: Number(body.poll_seconds) || 1 } });
+      if (token) {
+        await api('/secrets', { json: { ref: 'sara:relay', value: token, confirm } });
+        setToken(''); setCfg({ ...cfg, has_token: true });
+      }
+      toast('Sara settings saved', 'good');
+    } catch (e: any) { toast(e.message, 'bad'); }
+  };
+  return (
+    <>
+      <h4>Sara bridge {cfg.has_token && <span className="badge">token saved</span>}</h4>
+      <div className="muted">Message Sara from the left rail (below AI), like Telegram. The terminal cannot reach Sara directly, so both sides meet at your HTTPS relay (scripts/sara_relay.py). Paste the relay base URL and its token here — the token is kept in Windows Credential Manager and never shown again. Propose-only: Sara can Prepare a ticket, never place an order.</div>
+      <div className="form-grid">
+        <label className="span2">Relay base URL (https, e.g. https://example.com/sara-relay)<input value={cfg.relay_url} autoComplete="off" onChange={(e) => set('relay_url', e.target.value)} /></label>
+        <label>Reply poll every (seconds)<input inputMode="numeric" value={cfg.poll_seconds} onChange={(e) => set('poll_seconds', e.target.value)} /></label>
+        <label>Relay token (Windows Credential Manager)<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+      </div>
+      <div className="modal-actions"><button onClick={save}>Save Sara bridge</button></div>
     </>
   );
 }

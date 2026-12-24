@@ -15,6 +15,7 @@ import { AI_PANEL_KEY, aiWidthFromPointer, parseAiPanel, serializeAiPanel, toggl
 const lazyPanel = <K extends string>(load: () => Promise<Record<K, React.ComponentType<any>>>, key: K) =>
   lazy(() => load().then((m) => ({ default: m[key] })));
 const AIChat = lazyPanel(() => import('./panels/AIChat'), 'AIChat');
+const SaraPanel = lazyPanel(() => import('./panels/SaraPanel'), 'SaraPanel');
 const Journal = lazyPanel(() => import('./panels/Journal'), 'Journal');
 const Alerts = lazyPanel(() => import('./panels/Alerts'), 'Alerts');
 const StrategyTester = lazyPanel(() => import('./panels/StrategyTester'), 'StrategyTester');
@@ -317,7 +318,7 @@ export function App() {
   const onReady = (e: DockviewReadyEvent) => {
     apiRef.current = e.api;
     // open a panel that a saved layout does not have yet (command bar: "Open …")
-    window.addEventListener('tt:open-panel', (ev: any) => { const { id, title } = ev.detail || {}; if (id === 'ai') { setAi((a) => (a.open ? a : { ...a, open: true })); return; } if (!components[id]) return; const p = e.api.getPanel(id); if (p) { p.api.setActive(); if (id === 'pine' && bottomRef.current.collapsed) toggleBottom(); } else { const ref = id === 'pine' ? (e.api.getPanel('positions') || e.api.getPanel('backtest')) : null; e.api.addPanel({ id, component: id, title, ...(ref ? { position: { referencePanel: ref.id, direction: 'within' as const } } : {}) }); if (id === 'pine' && bottomRef.current.collapsed) toggleBottom(); } });
+    window.addEventListener('tt:open-panel', (ev: any) => { const { id, title } = ev.detail || {}; if (id === 'ai') { setSaraOpen(false); setAi((a) => (a.open ? a : { ...a, open: true })); return; } if (id === 'sara') { setAi((a) => ({ ...a, open: false })); setSaraOpen(true); return; } if (!components[id]) return; const p = e.api.getPanel(id); if (p) { p.api.setActive(); if (id === 'pine' && bottomRef.current.collapsed) toggleBottom(); } else { const ref = id === 'pine' ? (e.api.getPanel('positions') || e.api.getPanel('backtest')) : null; e.api.addPanel({ id, component: id, title, ...(ref ? { position: { referencePanel: ref.id, direction: 'within' as const } } : {}) }); if (id === 'pine' && bottomRef.current.collapsed) toggleBottom(); } });
     e.api.onDidRemovePanel((panel: any) => {
       const id = panel?.id as string;
       if (suppressRemoveRef.current || !id || !components[id] || id === 'ai') return;
@@ -384,6 +385,10 @@ export function App() {
   const [shortcuts, setShortcuts] = useState(false);
   const [ai, setAi] = useState<AiPanelState>(() => parseAiPanel(localStorage.getItem(AI_PANEL_KEY)));
   const [aiMounted, setAiMounted] = useState(false); // lazy: first open mounts (and code-splits) the chat
+  // Sara panel shares the left column, button below AI (Boss 2026-12-24); one open at a time
+  const [saraOpen, setSaraOpen] = useState(() => localStorage.getItem('tt.saraPanel.v1') === 'open');
+  const [saraMounted, setSaraMounted] = useState(false);
+  useEffect(() => { if (saraOpen) setSaraMounted(true); localStorage.setItem('tt.saraPanel.v1', saraOpen ? 'open' : 'closed'); }, [saraOpen]);
   useEffect(() => { if (ai.open) setAiMounted(true); const t = setTimeout(() => localStorage.setItem(AI_PANEL_KEY, serializeAiPanel(ai)), 250); return () => clearTimeout(t); }, [ai]); // debounced: resize drag must not write per frame
   const openShortcuts = useCallback(() => setShortcuts(true), []);
   useGlobalKeys(switchWs, openShortcuts);
@@ -410,7 +415,9 @@ export function App() {
       <McpGuardBanner />
       {narrow ? <MobileView /> : (
         <div className="shell">
-          <LeftAiPanel state={ai} mounted={aiMounted} onToggle={() => setAi(toggleAiPanel)}
+          <LeftAiPanel state={ai} mounted={aiMounted} saraOpen={saraOpen} saraMounted={saraMounted}
+            onToggle={() => { setSaraOpen(false); setAi(toggleAiPanel); }}
+            onToggleSara={() => { if (!saraOpen) setAi((a) => ({ ...a, open: false })); setSaraOpen((v) => !v); }}
             onResize={(w) => setAi((a) => ({ ...a, width: w }))} />
           <div className={`dock${right.collapsed && hasRight ? ' right-collapsed' : ''}`}>
             <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} rightHeaderActionsComponent={BottomChevron} />
@@ -446,8 +453,9 @@ export function App() {
 // Left AI panel (like Vela's): slim rail when closed, own column when open.
 // Width changes are instant (one chart relayout), never an animated width —
 // animating width re-lays-out the canvas every frame and reads as lag.
-function LeftAiPanel({ state, mounted, onToggle, onResize }: {
-  state: AiPanelState; mounted: boolean; onToggle: () => void; onResize: (w: number) => void;
+function LeftAiPanel({ state, mounted, saraOpen, saraMounted, onToggle, onToggleSara, onResize }: {
+  state: AiPanelState; mounted: boolean; saraOpen: boolean; saraMounted: boolean;
+  onToggle: () => void; onToggleSara: () => void; onResize: (w: number) => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   const drag = (e: React.PointerEvent) => {
@@ -464,17 +472,33 @@ function LeftAiPanel({ state, mounted, onToggle, onResize }: {
   };
   return (
     <>
-      <nav className="ai-rail" aria-label="AI panel">
+      <nav className="ai-rail" aria-label="AI and Sara panels">
         <button type="button" className={state.open ? 'on' : ''} aria-pressed={state.open}
           title={state.open ? 'Hide AI panel' : 'Show AI panel'} onClick={onToggle}>AI</button>
+        <button type="button" className={`rail-sara${saraOpen ? ' on' : ''}`} aria-pressed={saraOpen}
+          title={saraOpen ? 'Hide Sara panel' : 'Message Sara'} onClick={onToggleSara}>Sara</button>
       </nav>
-      {mounted && (
-        <aside ref={ref} className="ai-left" style={{ width: state.width, display: state.open ? undefined : 'none' }} aria-label="AI">
-          <ErrorBoundary name="AI">
-            <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}>
-              <AIChat />
-            </Suspense>
-          </ErrorBoundary>
+      {(mounted || saraMounted) && (
+        <aside ref={ref} className="ai-left" style={{ width: state.width, display: (state.open || saraOpen) ? undefined : 'none' }} aria-label={saraOpen ? 'Sara' : 'AI'}>
+          {/* both stay mounted once opened (chat state survives switching); inactive is display:none */}
+          {mounted && (
+            <div style={{ display: saraOpen ? 'none' : 'contents' }}>
+              <ErrorBoundary name="AI">
+                <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}>
+                  <AIChat />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          )}
+          {saraMounted && (
+            <div style={{ display: saraOpen ? 'contents' : 'none' }}>
+              <ErrorBoundary name="Sara">
+                <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading Sara…</div>}>
+                  <SaraPanel />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          )}
           <div className="ai-left-grip" role="separator" aria-orientation="vertical" title="Drag to resize"
             onPointerDown={drag} onDoubleClick={() => onResize(360)} />
         </aside>
@@ -489,7 +513,9 @@ function MobileView() {
   const tabs: [string, string, React.ReactNode][] = [
     ['chart', 'Chart', <ChartPanel />], ['ticket', 'Order', <OrderTicket />], ['positions', 'Positions', <Positions />],
     ['tech', 'Technicals', <Technicals />], ['calc', 'Calc', <Calculator />], ['options', 'Options', <OptionsPnl />],
-    ['ai', 'AI', <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}><AIChat /></Suspense>], ['alerts', 'Alerts', <Alerts />], ['calendar', 'News', <Calendar />], ['journal', 'Journal', <Journal />],
+    ['ai', 'AI', <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}><AIChat /></Suspense>],
+    ['sara', 'Sara', <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading Sara…</div>}><SaraPanel /></Suspense>],
+    ['alerts', 'Alerts', <Alerts />], ['calendar', 'News', <Calendar />], ['journal', 'Journal', <Journal />],
   ];
   return (
     <div className="mobile">

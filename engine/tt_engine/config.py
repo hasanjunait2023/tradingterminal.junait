@@ -96,6 +96,16 @@ class SignalsConfig(BaseModel):
     token_ref: str = "signals:relay"
 
 
+class SaraConfig(BaseModel):
+    """Sara bridge (tt_engine/sara_bridge.py, docs/SARA-BRIDGE.md): Boss messages Sara
+    from the left panel; both sides meet at an HTTPS relay (the terminal cannot reach
+    Muse directly). Relay token lives in the credential store under token_ref, never
+    in this file. Empty relay URL = bridge off (messages still queue locally)."""
+    relay_url: str = ""   # relay BASE url; engine POSTs {base}/messages, polls {base}/replies
+    poll_seconds: int = Field(1, ge=1, le=60)
+    token_ref: str = "sara:relay"
+
+
 class Settings(BaseModel):
     version: int = 1
     accounts: list[AccountConfig] = Field(default_factory=list)
@@ -105,6 +115,7 @@ class Settings(BaseModel):
     rithmic: RithmicConfig = Field(default_factory=RithmicConfig)
     remote: RemoteConfig = Field(default_factory=RemoteConfig)
     signals: SignalsConfig = Field(default_factory=SignalsConfig)
+    sara: SaraConfig = Field(default_factory=SaraConfig)
     engine_port: int = 0  # 0 = pick a free port at start
 
     def account(self, account_id: str) -> AccountConfig:
