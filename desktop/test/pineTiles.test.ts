@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_CHART_SERIES, MAX_SERIES_POINTS, MAX_TABLE_COLS, MAX_TABLE_ROWS, MAX_TILES, MAX_TILE_SCAN,
   TileBus, cleanTileText, downsamplePoints, fmtTileCell, parseTileDirective,
-  sanitizeTiles, tileCanvasPalette, tileChartScale, tilesFromPlots, type ChartTile,
+  sanitizeTiles, tileCanvasPalette, tileCanvasPaletteFromDom, tileChartScale, tilesFromPlots, type ChartTile,
 } from '../src/panels/pineTilesModel.ts';
 
 const pts = (n: number, f: (i: number) => number | null = (i) => i) =>
@@ -259,6 +259,33 @@ test('chart tile redraws on theme change without React state (source guard)', as
   const tsx = readFileSync(new URL('../src/panels/PineTiles.tsx', import.meta.url), 'utf8');
   assert.match(tsx, /window\.addEventListener\('tt-theme', redraw\)/);
   assert.match(tsx, /window\.removeEventListener\('tt-theme', redraw\)/);
-  assert.match(tsx, /tileCanvasPalette\(\s*document\.documentElement\.dataset\.theme/);
+  assert.match(tsx, /tileCanvasPaletteFromDom\(\s*document\.documentElement/);
   assert.doesNotMatch(tsx, /useState/); // redraw is canvas-only, never per-tick/theme React state
+});
+
+test('theme DOM contract: palette follows data-theme flip + CSS vars (fake DOM root)', () => {
+  // The store flips html[data-theme] and the CSS vars with it; the tile
+  // canvas redraws on 'tt-theme' and re-reads both through this helper.
+  const root: { dataset: { theme?: string } } = { dataset: { theme: 'dark' } };
+  const vars: Record<string, string> = { '--muted': '', '--line-soft': '' };
+  const cssVar = (name: string) => vars[name] ?? '';
+  assert.deepEqual(tileCanvasPaletteFromDom(root, cssVar),
+    { muted: '#8b9099', line: '#1d1f23' }); // dark fallbacks
+  root.dataset.theme = 'light'; // theme toggle, as the store applies it
+  assert.deepEqual(tileCanvasPaletteFromDom(root, cssVar),
+    { muted: '#5f646e', line: '#eff0f3' }); // light fallbacks, no stale dark colours
+  vars['--muted'] = ' #123456 ';
+  vars['--line-soft'] = '#abcdef';
+  assert.deepEqual(tileCanvasPaletteFromDom(root, cssVar),
+    { muted: '#123456', line: '#abcdef' }); // live CSS vars win in either theme
+  root.dataset.theme = 'dark';
+  assert.deepEqual(tileCanvasPaletteFromDom(root, cssVar),
+    { muted: '#123456', line: '#abcdef' });
+  // Missing/odd DOM shapes degrade to the dark fallbacks, never throw.
+  assert.deepEqual(tileCanvasPaletteFromDom(null, () => ''),
+    { muted: '#8b9099', line: '#1d1f23' });
+  assert.deepEqual(tileCanvasPaletteFromDom({}, () => ''),
+    { muted: '#8b9099', line: '#1d1f23' });
+  assert.deepEqual(tileCanvasPaletteFromDom({ dataset: {} }, () => ''),
+    { muted: '#8b9099', line: '#1d1f23' });
 });

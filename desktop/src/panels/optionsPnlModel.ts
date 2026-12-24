@@ -327,6 +327,21 @@ export function resolveOptionDraft(
   return { value: fallback, valid: false, lastValid: String(fallback) };
 }
 
+/**
+ * Next last-valid fields for a typed draft. An invalid keystroke (or one
+ * resolving to the same value) returns the SAME object, so the panel's
+ * memoised model input / P&L grid / canvas do not recompute per keystroke
+ * while a field is empty or partial.
+ */
+export function nextOptionLastValid(
+  fields: Record<OptionFieldKey, string>, key: OptionFieldKey, draft: string,
+): Record<OptionFieldKey, string> {
+  const resolved = resolveOptionDraft(key, draft, fields[key]);
+  return resolved.lastValid === fields[key]
+    ? fields
+    : { ...fields, [key]: resolved.lastValid };
+}
+
 /** Build the model input from last-valid field strings (defaults fill gaps). */
 export function optionInputFromFields(
   strategy: OptionStrategy, fields: Record<OptionFieldKey, string>,
@@ -338,6 +353,45 @@ export function optionInputFromFields(
     daysToExpiry: num('days'), ivPct: num('iv'), contracts: num('contracts'),
     multiplier: num('multiplier'), ratePct: num('rate'),
   });
+}
+
+export const OPTION_FIELD_LABELS: Record<OptionFieldKey, string> = {
+  spot: 'Underlying price', strike: 'Strike', premium: 'Premium',
+  days: 'Days to expiry', iv: 'Implied volatility', contracts: 'Contracts',
+  multiplier: 'Units per contract', rate: 'Risk-free rate',
+};
+
+export interface OptionClampNote {
+  key: OptionFieldKey;
+  label: string;
+  /** What was typed (parsed). */
+  typed: number;
+  /** What the model actually uses after caps/rounding. */
+  used: number;
+}
+
+/**
+ * Fields whose typed value the model does NOT use verbatim (hard caps in
+ * sanitizeOptionInput, contracts rounding). The panel flags these instead
+ * of silently diverging from the number on screen.
+ */
+export function optionClampNotes(
+  fields: Record<OptionFieldKey, string>,
+): OptionClampNote[] {
+  const input = optionInputFromFields('long-call', fields);
+  const usedByKey: Record<OptionFieldKey, number> = {
+    spot: input.spot, strike: input.strike, premium: input.premium,
+    days: input.daysToExpiry, iv: input.ivPct, contracts: input.contracts,
+    multiplier: input.multiplier, rate: input.ratePct,
+  };
+  const notes: OptionClampNote[] = [];
+  for (const key of OPTION_FIELD_KEYS) {
+    const typed = parseOptionField(key, fields[key]);
+    if (typed != null && typed !== usedByKey[key]) {
+      notes.push({ key, label: OPTION_FIELD_LABELS[key], typed, used: usedByKey[key] });
+    }
+  }
+  return notes;
 }
 
 /* ------------------------------------------------------------------ */
@@ -382,8 +436,23 @@ function validFields(raw: unknown): Record<OptionFieldKey, string> {
   return out;
 }
 
-export function loadOptionState(storage: OptionStorageLike | null | undefined): OptionPanelState {
-  if (!storage) return defaultOptionPanelState();
+export type OptionLoadSource = 'stored' | 'legacy' | 'default' | 'corrupt';
+
+export interface OptionLoadResult {
+  state: OptionPanelState;
+  /**
+   * Where the state came from. 'corrupt' = a stored blob existed but was
+   * unusable (bad JSON, wrong version, wrong shape): the caller must not
+   * overwrite it with defaults on mount, or recoverable data is destroyed
+   * before the user changes anything.
+   */
+  source: OptionLoadSource;
+}
+
+export function loadOptionStateDetailed(
+  storage: OptionStorageLike | null | undefined,
+): OptionLoadResult {
+  if (!storage) return { state: defaultOptionPanelState(), source: 'default' };
   const safeGet = (key: string): string | null => {
     try { return storage.getItem(key); } catch { return null; }
   };
@@ -394,16 +463,30 @@ export function loadOptionState(storage: OptionStorageLike | null | undefined): 
       if (parsed && typeof parsed === 'object'
         && (parsed as { v?: unknown }).v === OPTION_STORAGE_VERSION) {
         const p = parsed as { strategy?: unknown; fields?: unknown };
-        return { strategy: validStrategy(p.strategy), fields: validFields(p.fields) };
+        return {
+          state: { strategy: validStrategy(p.strategy), fields: validFields(p.fields) },
+          source: 'stored',
+        };
       }
-    } catch { /* corrupt blob: defaults below */ }
-    return defaultOptionPanelState();
+    } catch { /* corrupt blob: defaults below, blob left untouched */ }
+    return { state: defaultOptionPanelState(), source: 'corrupt' };
   }
   // No versioned blob yet: migrate the legacy per-field keys if present.
   const legacyStrategy = safeGet(`${LEGACY_PREFIX}strategy`);
   const legacyFields: Record<string, unknown> = {};
-  for (const key of OPTION_FIELD_KEYS) legacyFields[key] = safeGet(`${LEGACY_PREFIX}${key}`);
-  return { strategy: validStrategy(legacyStrategy), fields: validFields(legacyFields) };
+  let anyLegacy = legacyStrategy != null;
+  for (const key of OPTION_FIELD_KEYS) {
+    legacyFields[key] = safeGet(`${LEGACY_PREFIX}${key}`);
+    if (legacyFields[key] != null) anyLegacy = true;
+  }
+  return {
+    state: { strategy: validStrategy(legacyStrategy), fields: validFields(legacyFields) },
+    source: anyLegacy ? 'legacy' : 'default',
+  };
+}
+
+export function loadOptionState(storage: OptionStorageLike | null | undefined): OptionPanelState {
+  return loadOptionStateDetailed(storage).state;
 }
 
 /** Persist last-valid state. Returns false (never throws) if storage fails. */

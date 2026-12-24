@@ -273,6 +273,20 @@ export function tileCanvasPalette(
   };
 }
 
+/**
+ * Palette read from the live DOM contract: the root element's data-theme
+ * (set by the store on toggle) plus the --muted / --line-soft CSS vars.
+ * Split from the component so the theme switch is testable against a fake
+ * DOM root without a browser; the component passes document.documentElement
+ * and getComputedStyle values, and redraws on the 'tt-theme' event.
+ */
+export function tileCanvasPaletteFromDom(
+  root: { dataset?: { theme?: string } } | null | undefined,
+  cssVar: (name: string) => string,
+): { muted: string; line: string } {
+  return tileCanvasPalette(root?.dataset?.theme, cssVar('--muted'), cssVar('--line-soft'));
+}
+
 // ----- throttled tile bus (single producer-facing entry point) -----------------
 
 type Listener = () => void;
