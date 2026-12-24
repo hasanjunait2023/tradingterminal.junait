@@ -321,7 +321,7 @@ frame by frame and prints FPS, p50/p95/worst frame time, load time and JS heap (
 start the engine and `npm run dev`, then
 `$env:CHROME_PATH="C:\Program Files\Google\Chrome\Application\chrome.exe"; $env:HEADED="1"; $env:TT_PORT="<port>"; node tests-ui\bench_chart.mjs`
 (Playwright installed: `npm i -D playwright` in a scratch folder, or run the file from there).
-Targets: p95 frame at most 16.7 ms at 10k bars and 33 ms at 100k. `BARS`, `INDICATORS`, `SECONDS` change the load.
+Targets: p95 frame at most 16.7 ms at 10k bars and 33 ms at 100k. `BARS`, `INDICATORS`, `SECONDS` change the load. `tests-ui/bench_startup_tick.mjs` (same setup) measures startup time-to-first-paint over fresh page loads and synthetic tick-to-paint p50/p95 through the chart provider's `onBar` callback; both benches refuse to run unless every engine account is Paper/demo. `RUNS`, `TICKS`, `BARS` change its load. Neither bench has been run on the PC GPU yet, and there is no 8-hour soak script yet.
 
 ## Restart safety
 At every start the engine compares what each broker holds with its database and logs a report

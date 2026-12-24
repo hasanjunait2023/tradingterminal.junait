@@ -7,7 +7,7 @@ import { defaults, type Spec } from '../src/plugins/indicators/spec.ts';
 import { OSCILLATOR_SPECS, aroonOscillator, linRegCurve } from '../src/plugins/indicators/oscillators.ts';
 import { AUTO_SPECS, keyLevels, lastSwing } from '../src/plugins/indicators/auto.ts';
 import { SESSION_SPECS, inSession, SESSIONS, volumeProfile, vwapAutoAnchored, twap } from '../src/plugins/indicators/sessions.ts';
-import { STAT_SPECS, advanceDecline, basketMoves, cumulativeVolumeIndex, cumulativeVolumeIndexValues, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
+import { STAT_SPECS, advanceDecline, alignedCloses, atrBands, atrBandsValues, basketMoves, betaSpec, betaValues, cumulativeVolumeIndex, cumulativeVolumeIndexValues, maDeviation, maDeviationValues, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
 
 const close = (a: number | null | undefined, b: number, eps = 1e-9) => assert.ok(a != null && Math.abs(a - b) <= eps * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 
@@ -297,4 +297,99 @@ test('indicator on indicator: EMA of RSI and Bollinger Bands on RSI', async () =
   const mid = sma(rsi(closes, 14), 20)[150] as number, sd = stdev(rsi(closes, 14), 20)[150] as number;
   assert.ok(Math.abs((bb.plots![2].values[150] as number) - (mid + 2 * sd)) < 1e-9);
   assert.equal(bb.fills?.length, 1);
+});
+
+test('atr bands: basis ± mult×ATR, null until MA and ATR both warm', () => {
+  const t0 = Date.UTC(2024, 0, 1);
+  // flat close 100, range 2 every bar -> TR = 2, ATR = 2 once seeded
+  const flat: Bar[] = Array.from({ length: 40 }, (_, i) => ({ time: t0 + i * 3_600_000, open: 100, high: 101, low: 99, close: 100 }));
+  const v = atrBandsValues(flat, 20, 'EMA', 14, 2);
+  assert.equal(v.basis[18], null); // EMA(20) seeds at bar 19
+  assert.equal(v.upper[18], null);
+  close(v.basis[19], 100); close(v.upper[19], 104); close(v.lower[19], 96);
+  close(v.upper[39], 104); close(v.lower[39], 96);
+  // naive cross-check on random bars: upper - basis == mult * atr, symmetric around basis
+  const b = bars(300);
+  const w = atrBandsValues(b, 20, 'SMA', 14, 1.5);
+  const a = atr(b, 14), m = sma(b.map((x) => x.close), 20);
+  for (const i of [19, 100, 299]) {
+    close(w.basis[i], m[i]!);
+    close(w.upper[i], m[i]! + 1.5 * a[i]!);
+    close(w.lower[i], m[i]! - 1.5 * a[i]!);
+  }
+  const out = atrBands.compute(b, defaults(atrBands), { series: {}, timeframe: '60' });
+  assert.equal(out.plots!.length, 3);
+  assert.equal(out.fills?.length, 1);
+});
+
+test('ma deviation is percent of the MA, null in warm-up and at a zero MA', () => {
+  const v = maDeviationValues([10, 10, 10, 13], 3, 'SMA');
+  assert.equal(v[1], null);
+  close(v[2], 0);
+  close(v[3], (100 * 2) / 11); // MA = 11, source 2 above it
+  assert.deepEqual(maDeviationValues([0, 0, 0], 3, 'SMA'), [null, null, null]); // MA 0: undefined, not 0%
+  assert.deepEqual(maDeviationValues([5, Number.NaN, 5, 5], 2, 'SMA').slice(0, 3), [null, null, null]);
+  const b = bars(200);
+  const out = maDeviation.compute(b, defaults(maDeviation), { series: {}, timeframe: '60' });
+  const m = sma(b.map((x) => x.close), 20);
+  close(out.plots![0]!.values[199], (100 * (b[199]!.close - m[199]!)) / m[199]!);
+});
+
+test('beta: 2x benchmark returns give beta 2 / corr 1, inverse gives -1 / -1', () => {
+  const benchRet = [0.01, -0.02, 0.03, -0.01, 0.02, -0.015];
+  const build = (scale: number) => {
+    const bench = [100], asset = [50];
+    for (const r of benchRet) { bench.push(bench[bench.length - 1]! * (1 + r)); asset.push(asset[asset.length - 1]! * (1 + scale * r)); }
+    return { asset, bench };
+  };
+  const up = build(2);
+  const v = betaValues(up.asset, up.bench, 6);
+  assert.equal(v.beta[5], null); // needs 6 returns: first value at bar 6
+  close(v.beta[6], 2, 1e-9);
+  close(v.correlation[6], 1, 1e-9);
+  const down = build(-1);
+  const w = betaValues(down.asset, down.bench, 6);
+  close(w.beta[6], -1, 1e-9);
+  close(w.correlation[6], -1, 1e-9);
+  // flat benchmark: variance 0 -> undefined, never beta 0
+  const flat = betaValues(up.asset, up.asset.map(() => 100), 6);
+  assert.ok(flat.beta.every((x) => x === null));
+  // missing benchmark bar poisons only windows covering it, then recovers
+  const gapped: Array<number | null> = [...up.bench];
+  gapped[3] = null;
+  const g = betaValues(up.asset, gapped, 2);
+  assert.equal(g.beta[4], null); // gap at bar 3 kills returns 3 and 4
+  assert.equal(g.beta[5], null); // window 4..5 still covers the dead return 4
+  close(g.beta[6], 2, 1e-9); // window 5..6 clean again
+});
+
+test('beta sliding sums match the naive cov/var definition across rebuilds', () => {
+  const a = bars(3000, 3_600_000, 21).map((x) => x.close);
+  const bch = bars(3000, 3_600_000, 99).map((x) => x.close);
+  const n = 60;
+  const got = betaValues(a, bch, n);
+  const ret = (s: number[], k: number) => s[k]! / s[k - 1]! - 1;
+  for (const i of [60, 500, 1084, 1085, 2048, 2999]) {
+    const ra = Array.from({ length: n }, (_, k) => ret(a, i - n + 1 + k));
+    const rb = Array.from({ length: n }, (_, k) => ret(bch, i - n + 1 + k));
+    const maR = ra.reduce((s, x) => s + x, 0) / n, mbR = rb.reduce((s, x) => s + x, 0) / n;
+    let cov = 0, varB = 0, varA = 0;
+    for (let k = 0; k < n; k++) { cov += (ra[k]! - maR) * (rb[k]! - mbR); varB += (rb[k]! - mbR) ** 2; varA += (ra[k]! - maR) ** 2; }
+    close(got.beta[i], cov / varB, 1e-9);
+    close(got.correlation[i], cov / Math.sqrt(varA * varB), 1e-9);
+  }
+});
+
+test('beta spec aligns the benchmark by time and stays null without benchmark data', () => {
+  const b = bars(200);
+  const bench = bars(200, 3_600_000, 42);
+  const aligned = alignedCloses(b, bench.slice(10)); // first 10 chart bars have no benchmark bar
+  assert.ok(aligned.slice(0, 10).every((x) => x === null));
+  close(aligned[10], bench[10]!.close);
+  const out = betaSpec.compute(b, { benchmark: 'EURUSD', length: 60 }, { series: { 'EURUSD|60': bench }, timeframe: '60' });
+  assert.ok(out.plots![0]!.values.some((x) => x != null));
+  assert.equal(out.table!.rows[2]![1], 'EURUSD');
+  const none = betaSpec.compute(b, defaults(betaSpec), { series: {}, timeframe: '60' });
+  assert.ok(none.plots!.every((p) => p.values.every((x) => x === null)), 'no benchmark data must not fabricate a beta');
+  assert.match(none.table!.rows[2]![1]!, /no data/);
 });

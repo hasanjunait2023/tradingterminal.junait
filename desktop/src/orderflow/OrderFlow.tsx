@@ -12,6 +12,7 @@ import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './
 import { FlowTools, useFx } from './FlowTools';
 import { SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, heatCellAt, heatHoverLines, heatRuns, heatScale, newHeatScratch, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
 import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templates';
+import { flowStaleness, heatCacheKey, heatScaleKey } from './heatStaleModel';
 import { ReplayBar } from './ReplayBar';
 import { StaleNote, loadError } from '../panels/PanelState';
 import { parseTapeSettings, tapeLabel, type TapeEntry, type TapeSettings } from './smartTape';
@@ -183,8 +184,8 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
-    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false, stride: 1, profKey: '', profSession: null, profVisible: null, profLabel: '' };
-    let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: '', scratch: newHeatScratch(), smoothed: false, stride: 1, profKey: '', profSession: null, profVisible: null, profLabel: '' };
+    let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1, staleLabel = '';
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
       dpr = window.devicePixelRatio || 1;
@@ -200,6 +201,13 @@ export function OrderFlowPanel() {
       if (w < 50 || h < 50) return;
       const live = (ui.current.mode === 'heatmap' && ts - lastDraw > 100) // time axis moves on its own
         || (ui.current.showTape && !ui.current.tapeFrozen && ts - lastDraw > 250); // tape speed decays
+      // Silent-stall label: cheap age arithmetic per frame (no React state); a stale
+      // flip — or its age ticking each second, or recovery on the next good push —
+      // forces one redraw even in footprint mode, where nothing else moves when data stops.
+      const stale = staleOf(model.current);
+      if (stale.label !== staleLabel && (stale.stale !== (staleLabel !== '') || ts - lastDraw > 1000)) {
+        staleLabel = stale.label; ui.current.dirty = true;
+      }
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -370,7 +378,19 @@ export function OrderFlowPanel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean; stride: number;
+/** Silent-stall state for the canvas badge (pure logic in heatStaleModel.ts). */
+function staleOf(m: OrderFlowModel) {
+  return flowStaleness({
+    // key prefix too: the replay clock poll lands a beat after the snapshot, and
+    // session-time columns would otherwise read as ancient against the wall axis
+    status: m.status, replay: !!m.clock || m.key.startsWith('replay:'), nowWallMs: Date.now(),
+    lastPushWallMs: m.lastPushWallMs, nowAxisMs: m.nowMs(),
+    lastColT: m.heat.length ? m.heat[m.heat.length - 1].t : null,
+    heatEveryMs: m.heatEveryMs,
+  });
+}
+
+interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: string; scratch: HeatScratch; smoothed: boolean; stride: number;
   profKey: string; profSession: VolumeProfile | null; profVisible: VolumeProfile | null; profLabel: string }
 interface HeatUi {
   smoothSigma: number; rulerOn: boolean;
@@ -464,6 +484,16 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     const n = m.bars.length, first = Math.floor(v.barOff), bw = v.barW;
     const xOfIndex = (i: number) => mainW - RIGHT_PAD / 2 - (n - first - i) * bw + (v.barOff - first) * bw;
     drawFootprintOverlay(ctx, { mainW, mainH, rowH: v.rowH, barW: bw, xOfIndex, rowY }, m.bars, m.analytics, fx);
+  }
+  // STALE badge: data aged out while the engine status still claims live (silent
+  // stall/flush). Canvas-only, clears itself on the next good push/column.
+  const stale = staleOf(m);
+  if (stale.stale) {
+    ctx.font = 'bold 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'right';
+    const tw = ctx.measureText(stale.label).width;
+    ctx.fillStyle = '#5a1616e6'; ctx.fillRect(mainW - tw - 18, 6, tw + 12, 20);
+    ctx.fillStyle = '#ffb3ab'; ctx.fillText(stale.label, mainW - 12, 16);
+    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
   }
   if (fx.walls && m.analytics && mode !== 'tpo') drawWalls(ctx, mainW, mainH, rowY, v.rowH, m.analytics.walls, fmtQty, 70, m.nowMs(), dec);
   if (mode === 'heatmap' && heatUi.ruler) drawRuler(ctx, mainW, mainH, m, v, yOf, heatUi.ruler, dec);
@@ -574,10 +604,17 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     // length and visible indices stay constant while the columns themselves move — an
     // index-keyed cache would freeze the raster (and scale) for the rest of the session.
     const lastT = m.heat[i1 - 1].t;
-    if (cache.scaleAt !== lastT) { cache.scale = heatScale(m.heat, i0, i1); cache.scaleAt = lastT; }
-    // column count in the key too: stride/runs derive from it, and endpoints alone can
-    // repeat across a replay seek with a different number of columns between them
-    const key = `${m.heat[i0].t}:${lastT}:${i1 - i0}:${topRow}:${step}:${nRows}:${cache.scale}:${smoothSigma}`;
+    // Stream + load generation + heat revision in both keys: this cache outlives
+    // snapshot loads, replay resets, reconnects and symbol switches, and endpoints/
+    // count/geometry alone can repeat across such a flush with different sizes behind
+    // them — the old raster (and scale) would keep painting as if current.
+    const scaleKey = heatScaleKey(m.key, m.generation, m.heatRev, lastT);
+    if (cache.scaleAt !== scaleKey) { cache.scale = heatScale(m.heat, i0, i1); cache.scaleAt = scaleKey; }
+    const key = heatCacheKey({
+      streamKey: m.key, generation: m.generation, heatRev: m.heatRev, heatEveryMs: m.heatEveryMs,
+      firstT: m.heat[i0].t, lastT, count: i1 - i0, topRow, step, nRows,
+      scale: cache.scale, smoothSigma,
+    });
     if (cache.key !== key) {
       cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster,
         { smoothSigma, scratch: cache.scratch, everyMs: m.heatEveryMs });

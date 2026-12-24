@@ -47,7 +47,7 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | Area | Items | ✅ | 🟡 | 🔧 | ❌ |
 | --- | --- | --- | --- | --- | --- |
 | Technical indicators | 152 | 149 | 1 | 0 | 2 |
-| Crypto derivatives and on-chain data | 5 | 3 | 0 | 1 | 1 |
+| Crypto derivatives and on-chain data | 5 | 3 | 1 | 0 | 1 |
 | Chart types | 21 | 21 | 0 | 0 | 0 |
 | Drawing tools | 84 | 84 | 0 | 0 | 0 |
 | Platform features | 37 | 32 | 2 | 0 | 3 |
@@ -58,9 +58,9 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | AI assistant | 25 | 25 | 0 | 0 | 0 |
 | Operations and reliability | 10 | 7 | 3 | 0 | 0 |
 | Journal | 5 | 5 | 0 | 0 | 0 |
-| **Total** | 407 | 393 | 7 | 1 | 6 |
+| **Total** | 407 | 393 | 8 | 0 | 6 |
 
-TradingView parity alone (first five areas): 299 items, 289 ✅, 3 🟡, 1 🔧, 6 ❌.
+TradingView parity alone (first five areas): 299 items, 289 ✅, 4 🟡, 0 🔧, 6 ❌.
 
 Vela also has indicators TradingView lists under other names or not at all: chaikin-volatility, gator-oscillator, intraday-intensity, schaff-trend-cycle, ttm-squeeze, volume-flow-indicator, elder-ray.
 
@@ -228,7 +228,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Open Interest / Funding / Long-Short ratio / Liquidations (crypto) | ✅ present | Crypto derivatives panel (Binance USD-M public data) + liquidations on the order-flow heatmap |
 | Mark price / Index price / Premium / Basis | ✅ present | Crypto derivatives panel |
 | 24h volume | ✅ present | Crypto derivatives panel |
-| On-chain metrics (~70: addresses, UTXO, gas, hash rate, SOPR, realized cap, supply in profit...) | 🔧 to build | not built yet (audited 2026-12-24: no mempool.space/Etherscan/on-chain code anywhere in this repo — earlier wording overstated it); basic chain stats are free to build (mempool.space, Etherscan free tier); SOPR, realized cap, supply ratios need paid data (Glassnode etc.) |
+| On-chain metrics (~70: addresses, UTXO, gas, hash rate, SOPR, realized cap, supply in profit...) | 🟡 partial | basic BTC chain stats built 2026-12-24: BTC on-chain panel (`OnChain.tsx`, Ctrl+K / Market workspace) — block height, mempool count/size/total fees, recommended fees, hashrate, difficulty + next adjustment, from the mempool.space public API (free, no key) via engine `GET /crypto/onchain` (`onchain.py`), 60s poll while open, source/updated-at/stale shown; the rest (addresses, UTXO, SOPR, realized cap, supply in profit...) needs paid data (Glassnode etc.) and is not included or estimated |
 | Spot crypto ETF flows/balances | ❌ not possible free | TradingView/vendor data; no reliable free source |
 
 ## Chart types
@@ -522,7 +522,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | doctor check for MT5's internal MCP server and AI trading | ✅ present | `doctor.py` |
 | CI on Windows and Linux | 🟡 partial | `.github/workflows/ci.yml` written; not run on GitHub yet; branch protection is his setting |
 | Update script with backup and rollback | 🟡 partial | `scripts/update.ps1`, `update.sh`, `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows |
-| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs` (FPS/p95/heap, synthetic 10k/100k bars); to run on his GPU; no 8-hour soak, startup or tick-to-paint script exists yet (audited 2026-12-24) |
+| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs` (FPS/p95/heap, synthetic 10k/100k bars) + `tests-ui/bench_startup_tick.mjs` (startup time-to-first-paint + synthetic tick-to-paint p50/p95 via provider onBar, fail-closed paper preflight; shared stats in `tests-ui/bench_stats.mjs`, unit-tested); both to run on his GPU, numbers not yet measured there; no 8-hour soak script yet (audited 2026-12-24) |
 | BitLocker check in doctor | ✅ present | `doctor.bitlocker_check`: read-only `Get-BitLockerVolume` JSON, `manage-bde -status` fallback, on the data folder's drive; WARN only when Windows says it is not encrypted (or protection is suspended), INFO when it can't tell (no admin, localized output, tools missing), SKIP off Windows; not yet run on his PC |
 
 ## Journal (2026-12-22)
@@ -539,7 +539,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 - Breadth indicators (A/D ratio/bars/line, CVI) use a basket of your own symbols: FX and crypto have no exchange breadth, so the basket is the breadth (stated on each row).
 - 🟡 Rob Booker scripts and other TradingView library strategies: paste their open-source Pine into the Pine Editor.
 - 🟡 Pine v6: PineTS covers most built-ins; a script using a missing one shows the error in the editor.
-- 🔧 On-chain metrics: not built yet (2026-12-24 audit — no on-chain code in repo; basic chain stats free to build, SOPR/realized-cap class needs paid data). 🟡 News: free RSS only, no pro wire.
+- 🟡 On-chain metrics: basic BTC chain stats built 2026-12-24 (mempool.space panel: block height, mempool, fees, hashrate, difficulty); SOPR/realized-cap class needs paid data. 🟡 News: free RSS only, no pro wire.
 - ❌ Paid or closed data (analyst forecasts, dividends, ETF flows, invite-only scripts, TradingView social).
 - ✅ Survey ideas: all built (the look-ahead checker and prop cost ledger landed 2026-12-22).
 - 🟡 Exness Trader API, CI, update script (.ps1) and chart bench: built, not yet run against the real API, on GitHub or on his PC.
