@@ -5,7 +5,7 @@ import { App } from './App';
 import { ErrorBoundary } from './panels/ErrorBoundary';
 import { connectEngine, isRemote, reconnectEngine } from './lib/api';
 import { getState } from './lib/store';
-import { positionsToReport } from './lib/positionsReport';
+import { closeGuardReport, positionsToReport } from './lib/positionsReport';
 import './plugins';
 import './lib/journalShots'; // entry and exit chart pictures for the journal
 
@@ -78,6 +78,10 @@ if (window.tt) {
   const report = () => {
     const n = positionsToReport(getState());
     if (n !== null) window.tt?.reportPositions(n);
+    // Close-app guard: detailed exposure (symbols, missing SL/TP) for the
+    // main-process close confirmation; same connected-only freshness rule.
+    const guard = closeGuardReport(getState());
+    if (guard !== null) window.tt?.reportCloseGuard(guard);
   };
   report();
   setInterval(report, 5000);
