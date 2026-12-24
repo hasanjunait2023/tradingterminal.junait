@@ -1,7 +1,7 @@
 // Tables and statistics (Performance, Seasonality, Technical Ratings), Moon Phases, basket breadth
 // (Advance/Decline, Cumulative Volume Index) and tick-rule volume split (Up/Down Volume, Volume Delta, CVD).
-import { C, str, type Marker, type Spec } from './spec.ts';
-import { cci, closes, ema, highest, highs, lowest, lows, rsi, sma, type Bar, type Num } from './math.ts';
+import { C, num, str, type Marker, type Spec } from './spec.ts';
+import { atr, cci, closes, ema, highest, highs, lowest, lows, ma, rsi, sma, source, type Bar, type Num } from './math.ts';
 
 const DAY = 86_400_000;
 
@@ -284,4 +284,151 @@ export const cumulativeVolumeDelta: Spec = {
   },
 };
 
-export const STAT_SPECS: Spec[] = [performanceTable, seasonalityTable, technicalRatings, moonPhasesSpec, advanceDecline, cumulativeVolumeIndex, upDownVolume, volumeDelta, cumulativeVolumeDelta];
+const MA_TYPES = ['SMA', 'EMA', 'WMA', 'RMA'];
+
+/** ATR Bands: a moving-average basis with bands at basis ± multiplier × ATR (Wilder). Null
+ *  until both the MA and the ATR have warmed up; a non-finite basis/ATR stays null, never NaN. */
+export function atrBandsValues(b: readonly Bar[], maLength: number, maType: string, atrLength: number, mult: number) {
+  const basis = ma(maType, closes(b), Math.max(1, Math.round(maLength)));
+  const a = atr(b, Math.max(1, Math.round(atrLength)));
+  const band = (sign: number): Num[] => basis.map((v, k) => (v == null || a[k] == null || !Number.isFinite(v + sign * mult * a[k]!) ? null : v + sign * mult * a[k]!));
+  return { basis: basis.map((v) => (v != null && Number.isFinite(v) ? v : null)), upper: band(1), lower: band(-1) };
+}
+
+export const atrBands: Spec = {
+  type: 'tt.atr-bands', title: 'ATR Bands', short: 'ATR Bands', overlay: true, multi: true,
+  inputs: [
+    { key: 'length', title: 'MA length', type: 'int', defval: 20, min: 1 },
+    { key: 'maType', title: 'MA type', type: 'string', defval: 'EMA', options: MA_TYPES },
+    { key: 'atrLength', title: 'ATR length', type: 'int', defval: 14, min: 1 },
+    { key: 'mult', title: 'ATR multiplier', type: 'float', defval: 2, min: 0.1, step: 0.1 },
+  ],
+  compute: (b, i) => {
+    const v = atrBandsValues(b, num(i.length, 20), str(i.maType, 'EMA'), num(i.atrLength, 14), num(i.mult, 2));
+    return {
+      plots: [
+        { title: 'Upper', values: v.upper, color: C.blue },
+        { title: 'Basis', values: v.basis, color: C.orange },
+        { title: 'Lower', values: v.lower, color: C.blue },
+      ],
+      fills: [{ a: 0, b: 2, color: 'rgba(41,98,255,0.05)' }],
+    };
+  },
+};
+
+/** MA Deviation: how far the source sits from its moving average, in percent of the MA
+ *  (100 × (source − MA) / MA). Percent, not ATR units — the plot title says so. Null during
+ *  warm-up and wherever the MA is 0 or non-finite (the ratio is undefined there). */
+export function maDeviationValues(src: readonly Num[], length: number, maType: string): Num[] {
+  const m = ma(maType, src, Math.max(1, Math.round(length)));
+  return src.map((v, k) => {
+    const mv = m[k];
+    if (v == null || mv == null || mv === 0 || !Number.isFinite(v) || !Number.isFinite(mv)) return null;
+    const d = (100 * (v - mv)) / mv;
+    return Number.isFinite(d) ? d : null;
+  });
+}
+
+export const maDeviation: Spec = {
+  type: 'tt.ma-deviation', title: 'MA Deviation (%)', short: 'MA Dev %', overlay: false, multi: true,
+  inputs: [
+    { key: 'length', title: 'MA length', type: 'int', defval: 20, min: 1 },
+    { key: 'maType', title: 'MA type', type: 'string', defval: 'SMA', options: MA_TYPES },
+    { key: 'source', title: 'Source', type: 'source', defval: 'close', options: ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4'] },
+  ],
+  compute: (b, i) => {
+    const v = maDeviationValues(source(b, str(i.source, 'close')), num(i.length, 20), str(i.maType, 'SMA'));
+    return {
+      plots: [{ title: 'Deviation %', values: v, color: C.blue, kind: 'columns', colors: v.map((x) => (x == null ? null : x >= 0 ? C.green : C.red)) }],
+      levels: [{ price: 0 }],
+    };
+  },
+};
+
+/** Beta and correlation of the chart symbol against a benchmark, from simple bar returns
+ *  over the last `n` returns: beta = cov(asset, bench) / var(bench), correlation the Pearson
+ *  r of the same returns. `asset`/`bench` are closes aligned per chart bar (null = no bar at
+ *  that time); a return needs both closes finite and the previous close non-zero, and any
+ *  undefined return inside the window makes that bar null — gaps are never bridged silently.
+ *  A flat benchmark (zero variance) is undefined, not beta 0. Sliding sums with a periodic
+ *  rebuild (same pattern as linreg), so O(bars) at any length. */
+export function betaValues(asset: readonly Num[], bench: readonly Num[], n: number): { beta: Num[]; correlation: Num[] } {
+  const beta: Num[] = new Array(asset.length).fill(null);
+  const correlation: Num[] = new Array(asset.length).fill(null);
+  const len = Math.round(n);
+  if (len < 2) return { beta, correlation };
+  const ret = (s: readonly Num[]): Num[] => s.map((v, k) => {
+    const p = k > 0 ? s[k - 1] : null;
+    return v == null || p == null || p === 0 || !Number.isFinite(v) || !Number.isFinite(p) ? null : v / p - 1;
+  });
+  const ra = ret(asset), rb = ret(bench);
+  let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, nulls = 0;
+  const add = (k: number, sign: 1 | -1) => {
+    const x = ra[k], y = rb[k];
+    if (x == null || y == null) { nulls += sign; return; }
+    sa += sign * x; sb += sign * y; saa += sign * x * x; sbb += sign * y * y; sab += sign * x * y;
+  };
+  for (let i = 0; i < asset.length; i++) {
+    if (i < len) continue; // window of `len` returns ending at i starts at i-len+1 >= 1
+    if (i === len || (i - len) % 1024 === 0) {
+      sa = sb = saa = sbb = sab = nulls = 0;
+      for (let k = i - len + 1; k <= i; k++) add(k, 1);
+    } else {
+      add(i - len, -1);
+      add(i, 1);
+    }
+    if (nulls > 0) continue;
+    const cov = sab - (sa * sb) / len;
+    const varB = sbb - (sb * sb) / len;
+    const varA = saa - (sa * sa) / len;
+    if (!(varB > 0)) continue; // flat benchmark: beta undefined
+    const bt = cov / varB;
+    beta[i] = Number.isFinite(bt) ? bt : null;
+    if (varA > 0) {
+      const r = cov / Math.sqrt(varA * varB);
+      correlation[i] = Number.isFinite(r) ? Math.max(-1, Math.min(1, r)) : null;
+    }
+  }
+  return { beta, correlation };
+}
+
+/** Benchmark closes aligned to the chart's bar times (exact time match, like basketMoves);
+ *  a missing or non-finite benchmark bar is null at that chart bar. */
+export function alignedCloses(b: readonly Bar[], bench: readonly Bar[]): Num[] {
+  const at = new Map(bench.map((x) => [x.time, x.close]));
+  return b.map((x) => {
+    const v = at.get(x.time);
+    return v != null && Number.isFinite(v) ? v : null;
+  });
+}
+
+export const betaSpec: Spec = {
+  type: 'tt.beta', title: 'Beta (vs benchmark)', short: 'Beta', overlay: false, multi: true,
+  inputs: [
+    { key: 'benchmark', title: 'Benchmark symbol', type: 'symbol', defval: 'XAUUSD' },
+    { key: 'length', title: 'Length (returns)', type: 'int', defval: 60, min: 2, max: 500 },
+  ],
+  series: (i, c) => [{ symbol: str(i.benchmark, 'XAUUSD').trim().toUpperCase() || 'XAUUSD', timeframe: c.timeframe }],
+  compute: (b, i, env) => {
+    const benchSymbol = str(i.benchmark, 'XAUUSD').trim().toUpperCase() || 'XAUUSD';
+    const benchBars = Object.values(env.series)[0] ?? [];
+    // No benchmark data = all null plus a labelled table; never beta against the chart itself.
+    const v = betaValues(closes(b), alignedCloses(b, benchBars), num(i.length, 60));
+    const lastBeta = [...v.beta].reverse().find((x) => x != null) ?? null;
+    const lastCorr = [...v.correlation].reverse().find((x) => x != null) ?? null;
+    const fmt3 = (x: number | null) => (x == null ? '—' : x.toFixed(3));
+    return {
+      plots: [
+        { title: 'Beta', values: v.beta, color: C.blue, width: 2 },
+        { title: 'Correlation', values: v.correlation, color: C.gray, dashed: true },
+      ],
+      levels: [{ price: 1, style: 'dashed' }, { price: 0 }],
+      table: {
+        position: 'top_right',
+        rows: [['Beta', fmt3(lastBeta)], ['Correlation', fmt3(lastCorr)], ['Benchmark', benchBars.length ? benchSymbol : `${benchSymbol} (no data)`]],
+      },
+    };
+  },
+};
+
+export const STAT_SPECS: Spec[] = [performanceTable, seasonalityTable, technicalRatings, moonPhasesSpec, advanceDecline, cumulativeVolumeIndex, upDownVolume, volumeDelta, cumulativeVolumeDelta, atrBands, maDeviation, betaSpec];
