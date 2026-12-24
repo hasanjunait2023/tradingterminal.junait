@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, watch } from '../lib/api';
-import { useApp } from '../lib/store';
+import { useApp, warn, resolveWarn } from '../lib/store';
 import { setChartSymbol } from '../lib/chartBridge';
 import {
   FLAG_COLORS, activeList, dayChange, digitsFor, filterByFlag, formatChange, formatPct,
@@ -35,15 +35,25 @@ export function Watchlist() {
   const [ctx, setCtx] = useState<{ sym: string; x: number; y: number } | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
   const [statsErr, setStatsErr] = useState('');
-  const [symErr, setSymErr] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { localStorage.setItem('tt.watchlist.v1', JSON.stringify(st)); }, [st]);
   useEffect(() => {
     if (!acc) return;
-    api<string[]>(`/symbols/${encodeURIComponent(acc)}`)
-      .then((s) => { setAll(s); setSymErr(''); })
-      .catch((e) => { setAll(null); setSymErr(loadError('The account symbol list', e)); });
+    // Self-healing symbol list (Boss 2026-12-24: money chapter, no frontline
+    // scary error): retry with backoff forever, keep the last-good list,
+    // detail goes to the warnings centre and resolves itself on recovery.
+    let stop = false; let timer: ReturnType<typeof setTimeout>; let delay = 2000;
+    const loadSyms = () => api<string[]>(`/symbols/${encodeURIComponent(acc)}`)
+      .then((s) => { if (!stop) { setAll(s); resolveWarn(`symbols-${acc}`); } })
+      .catch((e) => {
+        if (stop) return;
+        warn('Symbol list is reconnecting — showing symbols unlocked meanwhile.',
+          'warn', { key: `symbols-${acc}`, source: 'watchlist', detail: loadError('The account symbol list', e) });
+        timer = setTimeout(loadSyms, delay); delay = Math.min(30000, delay * 2);
+      });
+    loadSyms();
+    return () => { stop = true; clearTimeout(timer); };
   }, [acc]);
 
   const list = activeList(st);
@@ -195,7 +205,6 @@ export function Watchlist() {
         </div>
       )}
 
-      {symErr && <StaleNote message={`${symErr} Symbols are shown unlocked; availability cannot be checked.`} />}
       {statsErr && <StaleNote message={`${statsErr} Prices still update; change and rating may be missing or stale.`} />}
       <div className="wl-scroll">
         <table className={st.extraCols ? 'wl-extra' : undefined}>

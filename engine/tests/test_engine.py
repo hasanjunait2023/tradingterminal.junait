@@ -250,3 +250,22 @@ def test_symbol_cooldown_after_a_stopped_out_trade():
         await eng.sync_deals("a0")  # a second sync must not count the same loss again
         assert eng.rt("a0").state.loss_streak == 1
     run(go())
+
+
+def test_dead_worker_restarts_whatever_status_and_symbols_fall_back_to_cache():
+    """Boss 2026-12-24 9:20 PM: 'account worker is not running' frontline forever.
+    Supervisor must restart a dead worker even if status still reads connected,
+    and symbols() must serve the last-good list while it recovers."""
+    async def go():
+        eng, _ = make_engine()
+        await eng.start(poll=False)
+        rt = eng.rt("a0")
+        syms = await eng.symbols("a0")
+        assert syms and rt.symbols_cache == syms
+        rt.worker.stop()  # worker dies; status deliberately left "connected"
+        assert rt.status == "connected" and not rt.worker.alive()
+        assert await eng.symbols("a0") == syms  # cache, no frontline failure
+        await eng._poll_account(rt)  # supervisor pass restarts it
+        assert rt.worker.alive() and rt.status == "connected"
+        assert await eng.symbols("a0") == syms
+    run(go())

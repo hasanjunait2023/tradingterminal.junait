@@ -85,6 +85,10 @@ class AccountRuntime:
     clock_ok: Optional[bool] = None
     instruments_refreshed_at: float = 0.0
     guard: list[dict[str, Any]] = field(default_factory=list)  # live guard levels, for the UI
+    symbols_cache: list[str] = field(default_factory=list)  # last-good symbol list (worker-down fallback)
+    reconnect_attempts: int = 0
+    next_reconnect_at: float = 0.0  # monotonic; supervisor backoff, never a spawn storm
+    connecting: bool = False
 
     def broker_symbol(self, canonical: str) -> str:
         return self.cfg.symbol_map.get(canonical, canonical)
@@ -259,15 +263,25 @@ class Engine(ResearchMixin):
             await asyncio.to_thread(rt.worker.stop)
 
     async def _connect(self, rt: AccountRuntime) -> None:
+        if rt.connecting:
+            return  # one supervisor attempt per account, ever
+        rt.connecting = True
         try:
             await asyncio.to_thread(rt.worker.start)
             rt.status, rt.error = "connected", ""
+            rt.reconnect_attempts, rt.next_reconnect_at = 0, 0.0
             self._back_online(rt)
             await self.refresh(rt.cfg.id)
         except Exception as e:  # noqa: BLE001
             rt.status, rt.error = "down", str(e)
             rt.down_since_ms = rt.down_since_ms or now_ms()
-            log.warning("account %s failed to connect: %s", rt.cfg.id, e)
+            rt.reconnect_attempts += 1
+            # bounded backoff 2,4,8,...30s: a dead terminal is retried forever
+            # (money chapter: self-heal, never wait for a human) but never spawn-stormed
+            rt.next_reconnect_at = time.monotonic() + min(30.0, 2.0 ** min(rt.reconnect_attempts, 5))
+            log.warning("account %s failed to connect (attempt %d): %s", rt.cfg.id, rt.reconnect_attempts, e)
+        finally:
+            rt.connecting = False
         self.emit({"type": "account_status", "account_id": rt.cfg.id, "status": rt.status, "error": rt.error})
 
     # ----- events ------------------------------------------------------------------
@@ -1210,7 +1224,15 @@ class Engine(ResearchMixin):
 
     async def symbols(self, account_id: str) -> list[str]:
         rt = self.rt(account_id)
-        return [rt.canonical(s) for s in await self._call(rt, "symbols")]
+        try:
+            out = [rt.canonical(s) for s in await self._call(rt, "symbols")]
+            if out:
+                rt.symbols_cache = out
+            return out
+        except Exception:
+            if rt.symbols_cache:
+                return list(rt.symbols_cache)  # last-good list; availability rechecked on recovery
+            raise
 
     # ----- journal ---------------------------------------------------------------------------
     async def sync_deals(self, account_id: str) -> int:
@@ -1301,8 +1323,13 @@ class Engine(ResearchMixin):
     POLL_ACCOUNT_WAIT_S = 5.0  # a poll pass waits this long for a newly started account refresh
 
     async def _poll_account(self, rt: AccountRuntime) -> None:
-        if rt.status == "down" and not rt.worker.alive():
-            await self._connect(rt)  # watchdog: restart the terminal worker
+        if not rt.worker.alive():
+            # Supervisor: a dead worker is restarted whatever the last status said.
+            # (Old gate required status=="down" too; a worker that died while the
+            # status still read "connected" was never restarted and every call
+            # failed frontline forever -- Boss screenshot 2026-12-24 9:20 PM.)
+            if time.monotonic() >= rt.next_reconnect_at:
+                await self._connect(rt)
             return
         try:
             await self.refresh(rt.cfg.id)
