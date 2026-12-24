@@ -19,7 +19,7 @@ is the only way to claim the top tier, and it must be backed by a PASS in `docs/
 | browser-test | Exercised by a headless-Chrome `tests-ui/` script; not on his PC | 3 |
 | pending-boss | Cannot be checked without his PC, account, demo, GPU or keys (VERIFY-ON-PC) | 6 |
 | vela | Via the external Vela 0.11.4 library, not code in this repo; spot-check pending | 191 |
-| code | Code present in this repo (unit-tested where STATUS.md says so); not yet seen on his PC | 201 |
+| code | Code present in this repo (unit-tested where STATUS.md says so); not yet seen on his PC | 200 |
 
 Honest reading: 393 ✅ = built/available, **0 individually GUI-verified on his PC yet**; the GUI
 checks in `docs/PC_SETUP_AGENT.md` (V-APP-*/V-DEMO-*) are still PENDING BOSS, and automated PC
@@ -47,7 +47,7 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | Area | Items | ✅ | 🟡 | 🔧 | ❌ |
 | --- | --- | --- | --- | --- | --- |
 | Technical indicators | 152 | 149 | 1 | 0 | 2 |
-| Crypto derivatives and on-chain data | 5 | 3 | 1 | 0 | 1 |
+| Crypto derivatives and on-chain data | 5 | 3 | 0 | 1 | 1 |
 | Chart types | 21 | 21 | 0 | 0 | 0 |
 | Drawing tools | 84 | 84 | 0 | 0 | 0 |
 | Platform features | 37 | 32 | 2 | 0 | 3 |
@@ -58,9 +58,9 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | AI assistant | 25 | 25 | 0 | 0 | 0 |
 | Operations and reliability | 10 | 7 | 3 | 0 | 0 |
 | Journal | 5 | 5 | 0 | 0 | 0 |
-| **Total** | 407 | 393 | 8 | 0 | 6 |
+| **Total** | 407 | 393 | 7 | 1 | 6 |
 
-TradingView parity alone (first five areas): 299 items, 289 ✅, 4 🟡, 6 ❌.
+TradingView parity alone (first five areas): 299 items, 289 ✅, 3 🟡, 1 🔧, 6 ❌.
 
 Vela also has indicators TradingView lists under other names or not at all: chaikin-volatility, gator-oscillator, intraday-intensity, schaff-trend-cycle, ttm-squeeze, volume-flow-indicator, elder-ray.
 
@@ -217,7 +217,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Williams Fractal | ✅ present | williams-fractal |
 | Woodies CCI | ✅ present | tt.woodies-cci |
 | Zig Zag | ✅ present | zigzag |
-| Rob Booker indicators (6) | 🟡 partial | open-source Pine: paste into the Pine Editor (PineTS); not bundled, they are the authors' scripts |
+| Rob Booker indicators (6) | 🟡 partial | open-source Pine: paste into the Pine Editor (PineTS); not bundled, they are the authors' scripts (audited 2026-12-24: none of the 6 in this repo; gap = bundling/licence, not the editor route) |
 | Analyst price forecast / Price target | ❌ not possible free | TradingView/FactSet data, stocks only |
 | Dividend Yield | ❌ not possible free | fundamental data feed; stocks only |
 
@@ -228,7 +228,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Open Interest / Funding / Long-Short ratio / Liquidations (crypto) | ✅ present | Crypto derivatives panel (Binance USD-M public data) + liquidations on the order-flow heatmap |
 | Mark price / Index price / Premium / Basis | ✅ present | Crypto derivatives panel |
 | 24h volume | ✅ present | Crypto derivatives panel |
-| On-chain metrics (~70: addresses, UTXO, gas, hash rate, SOPR, realized cap, supply in profit...) | 🟡 partial | basic chain stats free (mempool.space, Etherscan free tier); SOPR, realized cap, supply ratios need paid data (Glassnode etc.) |
+| On-chain metrics (~70: addresses, UTXO, gas, hash rate, SOPR, realized cap, supply in profit...) | 🔧 to build | not built yet (audited 2026-12-24: no mempool.space/Etherscan/on-chain code anywhere in this repo — earlier wording overstated it); basic chain stats are free to build (mempool.space, Etherscan free tier); SOPR, realized cap, supply ratios need paid data (Glassnode etc.) |
 | Spot crypto ETF flows/balances | ❌ not possible free | TradingView/vendor data; no reliable free source |
 
 ## Chart types
@@ -366,7 +366,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Pine Editor | ✅ present | CodeMirror editor + PineTS worker, Ctrl+Enter runs on the chart |
 | Pine Tiles (script table/chart tiles in bottom panel, Dec 2026) | ✅ present | Tiles bottom tab, up to 3 tiles; literal tile.table()/tile.chart() syntax expanded onto the plot channel before PineTS (display=display.none) plus the tile:chart:/tile:table: plot-title API; snapshot of last script run, re-run refreshes (not per-tick) |
 | Options P&L drawings (long/short call/put heatmap, Dec 2026) | ✅ present | Options P&L panel: Black-Scholes theoretical heatmap price x days, strike/break-even markers, PoP; manual inputs, no options feed, no orders |
-| Pine Script indicators (open-source scripts) | 🟡 partial | PineTS v5/v6; v6 experimental, some built-ins missing |
+| Pine Script indicators (open-source scripts) | 🟡 partial | PineTS v5/v6 (pinets 0.13.1, worker route in ChartPanel); v6 experimental, some built-ins missing — a script using one shows the error in the editor (audited 2026-12-24) |
 | Invite-only / protected scripts | ❌ not possible free | source is hidden by TradingView |
 | Strategy Tester (list of trades, metrics, equity) | ✅ present | Strategy tester panel: Pine strategies and engine rule backtests |
 | Deep backtesting / bar magnifier | ✅ present | engine backtester with a 1-minute bar magnifier |
@@ -376,7 +376,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Screener (forex/crypto) | ✅ present | Screener panel over your MT5 symbols |
 | Heatmaps (crypto/forex) | ✅ present | currency strength + pair heatmap |
 | Economic calendar | ✅ present | ForexFactory weekly feed; feeds the news lock |
-| News feed | 🟡 partial | 13 free RSS feeds (FX wires, Fed/ECB/BoE, broad markets, crypto, oil; each fetched and returning items 2026-12-23), dedupe across wires, currency/symbol tags, keyword importance, stale marking and filters in the News panel; still no real-time pro wire, and importance is a keyword heuristic, not a wire rating |
+| News feed | 🟡 partial | 13 free RSS feeds (FX wires, Fed/ECB/BoE, broad markets, crypto, oil; each fetched and returning items 2026-12-23), dedupe across wires, currency/symbol tags, keyword importance, stale marking and filters in the News panel (`engine/tt_engine/market.py`, audited 2026-12-24: exactly 13 feed URLs); still no real-time pro wire, and importance is a keyword heuristic, not a wire rating |
 | Trading panel: order ticket, positions, orders, history | ✅ present | this app (engine + UI) |
 | Trade from chart (drag SL/TP lines) | ✅ present | drag SL/TP lines; engine re-checks risk |
 | DOM / depth of market | ✅ present | Order flow panel DOM ladder (crypto, CME via Rithmic) |
@@ -522,7 +522,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | doctor check for MT5's internal MCP server and AI trading | ✅ present | `doctor.py` |
 | CI on Windows and Linux | 🟡 partial | `.github/workflows/ci.yml` written; not run on GitHub yet; branch protection is his setting |
 | Update script with backup and rollback | 🟡 partial | `scripts/update.ps1`, `update.sh`, `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows |
-| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs`; to run on his GPU; 8-hour soak, startup and tick-to-paint open |
+| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs` (FPS/p95/heap, synthetic 10k/100k bars); to run on his GPU; no 8-hour soak, startup or tick-to-paint script exists yet (audited 2026-12-24) |
 | BitLocker check in doctor | ✅ present | `doctor.bitlocker_check`: read-only `Get-BitLockerVolume` JSON, `manage-bde -status` fallback, on the data folder's drive; WARN only when Windows says it is not encrypted (or protection is suspended), INFO when it can't tell (no admin, localized output, tools missing), SKIP off Windows; not yet run on his PC |
 
 ## Journal (2026-12-22)
@@ -539,7 +539,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 - Breadth indicators (A/D ratio/bars/line, CVI) use a basket of your own symbols: FX and crypto have no exchange breadth, so the basket is the breadth (stated on each row).
 - 🟡 Rob Booker scripts and other TradingView library strategies: paste their open-source Pine into the Pine Editor.
 - 🟡 Pine v6: PineTS covers most built-ins; a script using a missing one shows the error in the editor.
-- 🟡 On-chain metrics and news: only free sources (basic chain stats, RSS).
+- 🔧 On-chain metrics: not built yet (2026-12-24 audit — no on-chain code in repo; basic chain stats free to build, SOPR/realized-cap class needs paid data). 🟡 News: free RSS only, no pro wire.
 - ❌ Paid or closed data (analyst forecasts, dividends, ETF flows, invite-only scripts, TradingView social).
 - ✅ Survey ideas: all built (the look-ahead checker and prop cost ledger landed 2026-12-22).
 - 🟡 Exness Trader API, CI, update script (.ps1) and chart bench: built, not yet run against the real API, on GitHub or on his PC.
