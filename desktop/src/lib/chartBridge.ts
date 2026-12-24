@@ -268,11 +268,25 @@ function followPrepTick(account: string, symbol: string, bid: number, ask: numbe
   if (!p || !p.entryFollowsTick || !p.entry || p.account !== account || p.symbol !== symbol || p.symbol !== getState().activeSymbol || !ws) return;
   const price = p.side === 'buy' ? ask : bid;
   const id = prepIds.get('entry');
-  if (!id || prepState.get('entry')?.price === price) return;
+  const prev = prepState.get('entry')?.price;
+  if (!id || prev === price) return;
   prepSyncing = true;
   try {
     chart().drawings.update(id, { anchors: [{ time: lastTime(), price }] });
     prepState.set('entry', { price, label: p.entry.label });
+    // Exness-style float (Boss 2026-12-24): SL/TP move with price keeping
+    // distance/RR (1:1 SL, 1:2 TP) — drawing only, no React state/blinking.
+    if (prev != null) {
+      const delta = price - prev;
+      for (const kind of ['sl', 'tp'] as const) {
+        const lid = prepIds.get(kind); const cur = prepState.get(kind);
+        if (!lid || !cur) continue;
+        const next = cur.price + delta;
+        chart().drawings.update(lid, { anchors: [{ time: lastTime(), price: next }] });
+        prepState.set(kind, { price: next, label: cur.label });
+        prepOnEdit?.(kind, next);
+      }
+    }
   } catch { /* chart gone */ } finally { prepSyncing = false; }
 }
 

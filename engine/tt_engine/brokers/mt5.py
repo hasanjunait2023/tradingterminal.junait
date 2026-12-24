@@ -275,6 +275,17 @@ class MT5Broker(BrokerAdapter):
 
     def _send(self, req: dict[str, Any], try_fills: Optional[list[int]] = None) -> OrderResult:
         m = self.mt5
+        # Pre-send AlgoTrading check (Boss 2026-12-24 "AutoTrading disabled by
+        # client" obstructed execution): detect before sending, plain status,
+        # Boss clicks Algo Trading in MT5 (agents never click MT5), then retry.
+        try:
+            ti = m.terminal_info()
+            if ti is not None and not getattr(ti, "trade_allowed", True):
+                return OrderResult(ok=False, retcode=10027,
+                    message="AlgoTrading is OFF in MT5 — click the Algo Trading button in the MT5 toolbar to turn it ON, then press Confirm again. Nothing was sent.",
+                    t_engine_ms=int(time.time() * 1000))
+        except Exception:
+            pass  # detection only; order_send result remains authority
         fills = try_fills or [req.get("type_filling", m.ORDER_FILLING_RETURN)]
         t0 = int(time.time() * 1000)
         res = None
@@ -292,6 +303,10 @@ class MT5Broker(BrokerAdapter):
         assert res is not None
         t1 = int(time.time() * 1000)
         ok = res.retcode in OK_CODES
+        if res.retcode in (10026, 10027):  # autotrading disabled server/client
+            return OrderResult(ok=False, retcode=res.retcode,
+                message="AlgoTrading is OFF in MT5 — click the Algo Trading button in the MT5 toolbar to turn it ON, then press Confirm again. Nothing was sent.",
+                t_engine_ms=t0)
         filled: Optional[float] = None
         partial = False
         if ok and req.get("action") == m.TRADE_ACTION_DEAL:
