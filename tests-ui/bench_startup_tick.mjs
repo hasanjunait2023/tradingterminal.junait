@@ -24,20 +24,27 @@
 // Writes the JSON result to stdout and to bench-startup-tick-<date>.json in the current folder.
 // Exit 2 = refused/invalid setup (preflight or env), 1 = page errors or a failed measurement.
 import { writeFileSync } from 'node:fs';
-import { envInt, preflightPaperEngine, summarize } from './bench_stats.mjs';
+import { envInt, localUiUrl, preflightPaperEngine, summarize } from './bench_stats.mjs';
 
-let PORT, RUNS, TICKS, BARS;
+let PORT, RUNS, TICKS, BARS, UI;
 try {
   PORT = envInt('TT_PORT', process.env.TT_PORT, 8765, { min: 1, max: 65535 });
   RUNS = envInt('RUNS', process.env.RUNS, 3, { min: 1, max: 10 });
   TICKS = envInt('TICKS', process.env.TICKS, 120, { min: 10, max: 5000 });
-  BARS = envInt('BARS', process.env.BARS, 2000, { min: 100, max: 100000 });
+  BARS = envInt('BARS', process.env.BARS, 2000, { min: 100, max: 20000 }); // capped: synthetic bars live in-page
 } catch (e) {
   console.error(e.message);
   process.exit(2);
 }
 const TOKEN = process.env.TT_TOKEN || 'dev';
-const UI = (process.env.TT_UI_URL || 'http://localhost:5173').replace(/\/$/, '');
+// localhost-only, fail closed (the page URL carries the engine token): a remote
+// TT_UI_URL is refused before preflight/browser, never silently honoured.
+try {
+  UI = localUiUrl(process.env.TT_UI_URL);
+} catch (e) {
+  console.error(e.message);
+  process.exit(2);
+}
 const headed = !!process.env.HEADED;
 
 try {
