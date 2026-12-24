@@ -12,6 +12,7 @@ import { TiltMeter } from './TiltMeter'; // small eager module; Journal2 would d
 import { latencyChip } from '../lib/latency';
 import { Icon } from './Icon';
 import { useDialogFocus } from './dialogFocus';
+import { PANEL_COMMANDS } from './navRules';
 
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
 export function DiskGuard() {
@@ -171,6 +172,7 @@ function StartupReport({ sum }: { sum: NonNullable<ReturnType<typeof startupSumm
 export function AppMenu({ onShortcuts }: { onShortcuts: () => void }) {
   const theme = useApp((s) => s.theme);
   const [open, setOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [, force] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -191,6 +193,24 @@ export function AppMenu({ onShortcuts }: { onShortcuts: () => void }) {
           <button type="button" className="menu-item" onClick={() => { sounds.set('closes', !sounds.closes); force((x) => x + 1); }}>Sound when a trade closes <span className="muted">{sounds.closes ? 'On' : 'Off'}</span></button>
           <div className="menu-sep" />
           <button type="button" className="menu-item" onClick={() => { setOpen(false); onShortcuts(); }}>Keyboard shortcuts <span className="kbd">Ctrl+/</span></button>
+          <div className="menu-sep" />
+          <button type="button" className="menu-item" aria-expanded={addOpen}
+            onClick={() => setAddOpen((v) => !v)}>Add panel <span className="muted">{addOpen ? '▴' : '▾'}</span></button>
+          {addOpen && (
+            <div className="menu-add-panel" role="group" aria-label="Add panel">
+              {PANEL_COMMANDS.map((c) => (
+                <button key={c.id} type="button" className="menu-item menu-sub"
+                  onClick={() => { setOpen(false); setAddOpen(false);
+                    window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: c.panelId, title: c.title } })); }}>
+                  {c.title}
+                </button>
+              ))}
+            </div>
+          )}
+          <button type="button" className="menu-item"
+            onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent('tt:reset-layout')); }}>
+            Restore default layout
+          </button>
           <div className="menu-sep" />
           <button type="button" className="menu-item" onClick={() => { exportWorkspace(); setOpen(false); }}>Export workspace…</button>
           <button type="button" className="menu-item" onClick={() => file.current?.click()}>Import workspace…</button>
@@ -234,8 +254,8 @@ async function importWorkspace(f: File) {
 
 // ----- keyboard shortcuts sheet ---------------------------------------------------------------
 export const SHORTCUTS: [string, [string, string][]][] = [
-  ['App', [['Command bar: symbol, timeframe, workspace, actions', 'Ctrl+K'], ['Keyboard shortcuts', 'Ctrl+/'], ['Switch theme', 'Alt+T'], ['Chart workspace', 'Alt+1'], ['Market workspace', 'Alt+2'], ['Quant workspace', 'Alt+3'], ['Order flow workspace', 'Alt+4'], ['Technicals workspace', 'Alt+5'], ['Minimize / expand Positions panel', 'Alt+B']]],
-  ['Chart', [['Change symbol', 'type any letter'], ['Change timeframe', 'type a number'], ['Indicators', '/'], ['Undo / redo', 'Ctrl+Z / Ctrl+Y'], ['Zoom in / out', 'Ctrl+↑ / Ctrl+↓'], ['Step one candle', '← / →'], ['Back to the default view', 'Alt+R'], ['Log scale', 'Alt+L'], ['Set alert', 'Alt+A'], ['Jump to a date', 'Alt+G'], ['Full-size chart in a grid', 'Alt+Enter'], ['Save chart image', 'Alt+Ctrl+S']]],
+  ['App', [['Command bar: symbol, timeframe, workspace, actions', 'Ctrl+K'], ['Keyboard shortcuts', 'Ctrl+/'], ['Switch theme', 'Alt+T'], ['Chart workspace', 'Alt+1'], ['Market workspace', 'Alt+2'], ['Quant workspace', 'Alt+3'], ['Order flow workspace', 'Alt+4'], ['Technicals workspace', 'Alt+5'], ['Minimize / expand Positions panel', 'Alt+B'], ['Minimize / expand Order (right) panel to icon rail', 'Alt+O']]],
+  ['Chart', [['Change symbol', 'type any letter'], ['Change timeframe', 'type a number'], ['Indicators', '/'], ['Undo / redo', 'Ctrl+Z / Ctrl+Y'], ['Zoom in / out', 'Ctrl+↑ / Ctrl+↓'], ['Step one candle', '← / →'], ['Back to the default view', 'Alt+R'], ['Log scale', 'Alt+L'], ['Set alert', 'Alt+A'], ['Jump to a date', 'Alt+G'], ['Full-size chart in a grid', 'Alt+Enter'], ['Save chart image', 'Alt+Ctrl+S'], ['Chart fullscreen / settings / Pine Editor / custom timeframe / session lines', 'chart tab bar buttons']]],
   ['Trading', [['Drag a SL or TP line to move it', 'drag the line'], ['Close a position', '✕ in Positions'], ['Bulk close menu', '▾ beside Close all'], ['One-click Buy / Sell on the chart', 'turn on in Order → One-click'], ['Place a limit / stop order at a chart price (confirm first)', '⊕ Place order on the chart, or Alt+click'], ['Kill switch: block orders and close all', 'Kill (top bar)']]],
   ['Replay', [['Play or pause', 'Shift+↓'], ['One candle ahead', 'Shift+→']]],
 ];

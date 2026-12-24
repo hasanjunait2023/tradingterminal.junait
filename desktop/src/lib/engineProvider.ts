@@ -5,6 +5,11 @@ import { api, contract, onEvent, watch } from './api';
 import { getState, warn } from './store';
 import { asArray } from './payload';
 import { isTransientBarsError } from './barsRetry';
+import {
+  BARS_BACKOFF_MS, BARS_CACHE_KEY, attemptBudget, barsCacheKey, isEmptyBars,
+  parseBarsCache, planBarsFetch, putBarsCache, refreshAdvanced,
+  type BarsCacheStore, type CachedSeries,
+} from './barsGuard';
 
 const MINUTES: Record<string, number> = { D: 1440, W: 10080, M: 43200 };
 
@@ -55,11 +60,50 @@ async function waitFor(accountId: () => string): Promise<string> {
   return accountId();
 }
 
-// Last good bars per account|ticker|tf: a transient engine failure returns these
-// instantly instead of a silent blank chart, while the retry loop keeps trying
-// on the next Vela request. In-flight dedupe stops 2 cells + seed racing 3 calls.
-const barsCache = new Map<string, OHLCV[]>();
+// Last-good bars per account|ticker|tf, persisted: a renderer restart or a
+// stalled MT5 pipe paints these INSTANTLY while a refresh runs behind — the
+// chart is never blank loading dots again (Boss 2026-12-24). Cold loads are
+// deadline-bound (barsGuard) and end in an honest error, never infinite dots.
+let cacheStore: BarsCacheStore | null = null;
+function loadCacheStore(): BarsCacheStore {
+  if (!cacheStore) {
+    try { cacheStore = parseBarsCache(localStorage.getItem(BARS_CACHE_KEY)); }
+    catch { cacheStore = {}; }
+  }
+  return cacheStore;
+}
+function saveCache(key: string, bars: OHLCV[]) {
+  cacheStore = putBarsCache(loadCacheStore(), key, bars, Date.now());
+  try { localStorage.setItem(BARS_CACHE_KEY, JSON.stringify(cacheStore)); }
+  catch { /* storage full: memory cache still serves this session */ }
+}
 const barsInFlight = new Map<string, Promise<OHLCV[]>>();
+
+function barsEvent(state: 'loading' | 'ok' | 'error', ticker: string, timeframe: string, detail = '') {
+  try {
+    window.dispatchEvent(new CustomEvent('tt:chart-bars', { detail: { state, ticker, timeframe, detail } }));
+  } catch { /* non-DOM test env */ }
+}
+
+async function fetchBars(params: URLSearchParams, ticker: string): Promise<OHLCV[]> {
+  const startedAt = Date.now();
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < BARS_BACKOFF_MS.length; attempt++) {
+    const budget = attemptBudget(startedAt, Date.now(), attempt);
+    if (budget <= 0) break;
+    if (BARS_BACKOFF_MS[attempt]) await new Promise((r) => setTimeout(r, BARS_BACKOFF_MS[attempt]));
+    try {
+      const rows = await api<OHLCV[]>(`/bars?${params}`, { timeoutMs: budget });
+      if (isEmptyBars(rows)) throw new Error(`bars for ${ticker} came back empty (worker not seeded yet)`);
+      rows.sort((a, b) => a.time - b.time);
+      return rows.filter((b, i) => i === 0 || b.time !== rows[i - 1].time);
+    } catch (e) {
+      lastErr = e;
+      if (!isTransientBarsError(e) && !String((e as Error)?.message || '').includes('came back empty')) throw e;
+    }
+  }
+  throw lastErr ?? new Error(`bars for ${ticker} timed out`);
+}
 
 export function createEngineProvider(accountId: () => string): DataProvider {
   return {
@@ -67,37 +111,63 @@ export function createEngineProvider(accountId: () => string): DataProvider {
 
     async getBars(ticker, timeframe, range) {
       const acc = await waitFor(accountId);
-      if (!acc) return [];
-      const cacheKey = `${acc}|${ticker}|${engineTf(timeframe)}|${range.limit ?? 1500}|${range.from ?? ''}|${range.to ?? ''}`;
-      const flying = barsInFlight.get(cacheKey);
-      if (flying) return flying;
-      const params = new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: String(range.limit ?? 1500) });
+      if (!acc) {
+        warn(`Chart bars for ${ticker} could not load: no account is connected yet. The chart will load when an account connects; use Retry on the chart if it stays blank.`,
+          'warn', { source: 'Chart', key: `bars-noacc:${ticker}` });
+        barsEvent('error', ticker, timeframe, 'no account connected');
+        throw new Error('no account connected');
+      }
+      const etf = engineTf(timeframe);
+      const key = barsCacheKey(acc, ticker, etf);
+      const isRange = range.from != null || range.to != null;
+      const cached: CachedSeries | undefined = loadCacheStore()[key];
+      const plan = planBarsFetch(cached, Date.now(), isRange);
+      const params = new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: etf, limit: String(range.limit ?? 1500) });
       if (range.from != null) params.set('from', String(range.from));
       if (range.to != null) params.set('to', String(range.to));
-      // Retry transient failures with backoff, each attempt time-boxed (20s) so a
-      // saturated pipe can never hang the chart forever; then serve last good
-      // bars if we have them, else throw so Vela shows an honest error state.
-      const run = (async (): Promise<OHLCV[]> => {
-        let lastErr: unknown = null;
-        for (const waitMs of [0, 1000, 2000, 4000, 8000, 15000]) {
-          if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
-          try {
-            const rows = await api<OHLCV[]>(`/bars?${params}`, { timeoutMs: 20_000 });
-            rows.sort((a, b) => a.time - b.time);
-            const clean = rows.filter((b, i) => i === 0 || b.time !== rows[i - 1].time);
-            if (clean.length) barsCache.set(cacheKey, clean);
-            return clean;
-          } catch (e) {
-            lastErr = e;
-            if (!isTransientBarsError(e)) throw e;
+
+      const refresh = (): Promise<OHLCV[]> => {
+        const flying = barsInFlight.get(key);
+        if (flying) return flying;
+        const run = fetchBars(params, ticker).then((clean) => {
+          if (!isRange) {
+            const advanced = refreshAdvanced(cached?.bars ?? [], clean);
+            saveCache(key, clean);
+            if (advanced && plan.kind === 'serve-cache') {
+              try {
+                window.dispatchEvent(new CustomEvent('tt:bars-refreshed', { detail: { ticker, timeframe } }));
+              } catch { /* non-DOM */ }
+            }
           }
+          barsEvent('ok', ticker, timeframe);
+          return clean;
+        });
+        barsInFlight.set(key, run);
+        const clearFlying = () => barsInFlight.delete(key);
+        run.then(clearFlying, clearFlying); // callers own the error (warn/chip); this only clears dedupe
+        return run;
+      };
+
+      if (plan.kind === 'serve-cache') {
+        // Paint last-good bars NOW; refresh behind. A failed refresh keeps the
+        // painted bars and lands in the warnings centre, never a blank chart.
+        if (plan.refreshBehind) {
+          refresh().catch((e) => warn(
+            `Chart bars for ${ticker} ${timeframe} could not refresh (${(e as Error).message}) — showing last good bars while the watchdog retries.`,
+            'warn', { source: 'Chart', key: `bars-refresh:${key}` }));
         }
-        const cached = barsCache.get(cacheKey);
-        if (cached?.length) return cached;
-        throw lastErr;
-      })();
-      barsInFlight.set(cacheKey, run);
-      try { return await run; } finally { barsInFlight.delete(cacheKey); }
+        barsEvent('ok', ticker, timeframe);
+        return cached!.bars as OHLCV[];
+      }
+      barsEvent('loading', ticker, timeframe);
+      try {
+        return await refresh();
+      } catch (e) {
+        barsEvent('error', ticker, timeframe, (e as Error).message);
+        warn(`Chart bars for ${ticker} ${timeframe} failed to load (${(e as Error).message}). Use Retry on the chart; the watchdog also retries automatically.`,
+          'warn', { source: 'Chart', key: `bars-load:${key}` });
+        throw e;
+      }
     },
 
     async listSymbols(): Promise<SymbolDescriptor[]> {
@@ -124,7 +194,11 @@ export function createEngineProvider(accountId: () => string): DataProvider {
       let lastTickAt = Date.now();
       // Seed the forming candle from history (time-boxed, retried by watchdog).
       let seedFails = 0;
-      const seed = () => api<OHLCV[]>(`/bars?${new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: '2' })}`, { timeoutMs: 15_000 })
+      const seed = () => {
+        // paint the cached forming bar instantly, then confirm from the engine
+        const cachedSeed = loadCacheStore()[barsCacheKey(acc, ticker, engineTf(timeframe))]?.bars;
+        if (alive && cachedSeed?.length && !bar) { bar = { ...cachedSeed[cachedSeed.length - 1] }; onBar(bar); }
+        return api<OHLCV[]>(`/bars?${new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: '2' })}`, { timeoutMs: 10_000 })
         .then((rows) => { const list = asArray<OHLCV>(rows);
           if (!list) throw new Error('bars answer was not a list');
           seedFails = 0;
@@ -133,6 +207,7 @@ export function createEngineProvider(accountId: () => string): DataProvider {
           if (++seedFails === 1) warn(`Chart seed for ${ticker} could not be loaded (${e.message}) — the forming candle builds from ticks until the retry lands.`,
             'warn', { source: 'Chart', key: `seed:${acc}:${ticker}` });
         });
+      };
       void seed();
       watch(acc, ticker, true, true); // visible chart: tick priority over watchlist
       // Watchdog: no tick for 20s (pipe stall, worker restart) -> re-watch + reseed

@@ -7,12 +7,13 @@ import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 import { TicketExtras } from './TicketExtras';
-import { QuoteAgeChip, useNow } from './QuoteAgeChip';
+import { useNow } from './QuoteAgeChip'; // freshness/stale logic only; live-seconds chip hidden from frontline (Boss 2026-12-24)
 import { pricesStale, quoteFreshness } from './quoteAge';
 import { DEFAULT_DEVIATION_POINTS, validateTicketExtras, type OrderPreset, type TicketExpiry } from './ticketRules';
 import { atr14, chipLabel, pipsBetween, projectedMoney, refreshAutoLevels, type AutoFilled } from './prepRules';
 import { setPrepLines, type PrepKind } from '../lib/chartBridge';
 import { StaleNote, loadError } from './PanelState';
+import { PairIcon } from './PairIcon';
 
 type Side = 'buy' | 'sell';
 type OType = 'market' | 'limit' | 'stop' | 'stop_limit';
@@ -327,9 +328,8 @@ export function OrderTicket() {
   return (
     <div className={frame}>
       <div className="ticket-head">
-        <span className="sym">{symbol}</span>
+        <span className="sym"><PairIcon symbol={symbol} size="lg" />{symbol}</span>
         <span className="acct" style={{ color: acctColor }}>{acctName ?? 'no account'} · {acctKind}</span>
-        <TicketQuoteAge />
       </div>
       <div className="seg small">
         <button className={mode === 'regular' ? 'on' : ''} onClick={() => setMode('regular')}>Regular form</button>
@@ -462,13 +462,6 @@ const QuoteButtons = memo(function QuoteButtons({ side, onSide, digits: instDigi
   );
 });
 
-/** Quote-age chip with its own subscription: the ticket body never re-renders per tick
- *  or per timer (blinking fix); only this chip and QuoteButtons move. */
-const TicketQuoteAge = memo(function TicketQuoteAge() {
-  const timeMs = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]?.time_ms);
-  const symbol = useApp((s) => s.activeSymbol);
-  return <QuoteAgeChip timeMs={timeMs} symbol={symbol} />;
-});
 
 const Field = memo(function Field({ label, value, onChange, onStep, placeholder, unit, units, onUnit, hint, onClear, unitLabel, onUnitLabel }: {
   label: string; value: string; onChange: (v: string) => void; onStep: (d: 1 | -1) => void; placeholder?: string;

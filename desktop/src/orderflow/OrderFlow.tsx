@@ -15,10 +15,14 @@ import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templ
 import { ReplayBar } from './ReplayBar';
 import { StaleNote, loadError } from '../panels/PanelState';
 import { parseTapeSettings, tapeLabel, type TapeEntry, type TapeSettings } from './smartTape';
+import {
+  PROFILE_SCOPES, parseProfileScope, profileFromBars, profileFromMap, sessionSeparatorBars,
+  sessionWindow, type ProfileScope, type VolumeProfile,
+} from './atasLayout';
 
 type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
-const AXIS_W = 66, DOM_W = 210, TAPE_W = 248, CVD_H = 60, STATS_H = 48, DEPTH_H = 46, RIGHT_PAD = 36;
+const AXIS_W = 66, DOM_W = 210, TAPE_W = 248, CVD_H = 54, DELTA_H = 42, STATS_H = 48, DEPTH_H = 46, RIGHT_PAD = 36, PROF_W = 88;
 const LUT = heatPalette();
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
@@ -32,6 +36,7 @@ export function OrderFlowPanel() {
   const [step, setStep] = useState(() => localStorage.getItem('tt.of.step') || 'auto');
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('tt.of.mode') as Mode) || 'heatmap');
   const [showDom, setShowDom] = useState(true);
+  const [profileScope, setProfileScope] = useState<ProfileScope>(() => parseProfileScope(localStorage.getItem('tt.of.profile')));
   const [showDepth, setShowDepth] = useState(() => localStorage.getItem('tt.of.depth') !== '0');
   const [showTape, setShowTape] = useState(() => localStorage.getItem('tt.of.tape.on') !== '0');
   const [tapeCfg, setTapeCfg] = useState<TapeSettings>(() => parseTapeSettings(localStorage.getItem('tt.of.tape')));
@@ -87,7 +92,7 @@ export function OrderFlowPanel() {
   const tapeProxyFor = following && resolution.kind === 'mapped' && resolution.mapping.proxy ? resolution.chart : null;
   const tapeHead = tapeLabel(effSource || source, effSymbol || symbol, tapeProxyFor);
   const ui = useRef({
-    mode, showDom, showDepth, book, showTape, tapeHead, dirty: true,
+    mode, showDom, showDepth, book, showTape, tapeHead, profileScope, dirty: true,
     hover: null as null | { x: number; y: number }, fx, cluster,
     tapeFrozen: null as TapeEntry[] | null,
     smoothSigma, rulerOn,
@@ -96,7 +101,7 @@ export function OrderFlowPanel() {
     geom: null as null | { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number },
   });
   ui.current.mode = mode; ui.current.showDom = showDom; ui.current.showDepth = showDepth; ui.current.book = book;
-  ui.current.showTape = showTape; ui.current.tapeHead = tapeHead;
+  ui.current.showTape = showTape; ui.current.tapeHead = tapeHead; ui.current.profileScope = profileScope;
   ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
   ui.current.smoothSigma = smoothSigma; ui.current.rulerOn = rulerOn;
   if (!rulerOn) ui.current.ruler = null;
@@ -125,7 +130,8 @@ export function OrderFlowPanel() {
     localStorage.setItem('tt.of.tape.on', showTape ? '1' : '0');
     localStorage.setItem('tt.of.tape', JSON.stringify(tapeCfg));
     localStorage.setItem('tt.of.smooth', String(smoothSigma));
-  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg, smoothSigma]);
+    localStorage.setItem('tt.of.profile', profileScope);
+  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg, smoothSigma, profileScope]);
 
   useEffect(() => { api('/orderflow/sources').then((s) => { setSources(s); setSrcErr(''); })
     .catch((e) => setSrcErr(loadError('Order-flow sources', e))); }, []);
@@ -177,7 +183,7 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
-    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false, stride: 1 };
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false, stride: 1, profKey: '', profSession: null, profVisible: null, profLabel: '' };
     let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
@@ -197,7 +203,7 @@ export function OrderFlowPanel() {
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster, ui.current.showTape, ui.current.tapeHead, ui.current.tapeFrozen, ui.current);
+      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster, ui.current.showTape, ui.current.tapeHead, ui.current.tapeFrozen, ui.current, ui.current.profileScope);
     };
     raf = requestAnimationFrame(loop);
 
@@ -289,6 +295,10 @@ export function OrderFlowPanel() {
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
           <button className={mode === 'tpo' ? 'on' : ''} onClick={() => setMode('tpo')} title="Market profile: one letter per 30 minutes at each price traded">TPO</button>
         </div>
+        <select value={profileScope} onChange={(e) => setProfileScope(e.target.value as ProfileScope)}
+          title="Volume profile columns (ATAS-style): left = session profile with POC/VAH/VAL lines, right = visible-range profile. London = London session (07:00-16:00 UTC)">
+          {PROFILE_SCOPES.map(([sc, l]) => <option key={sc} value={sc}>{l}</option>)}
+        </select>
         {mode === 'footprint' ? (<>
           <select aria-label="Footprint template" value={matchPreset(cluster, fx, view.current) ?? 'custom'} onChange={(e) => applyTemplate(e.target.value)}
             title="Footprint template: one-click preset cluster configuration. Tweaking cluster/analytics/row or bar size afterwards reads Custom. Display only — never orders or alerts.">
@@ -360,7 +370,8 @@ export function OrderFlowPanel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean; stride: number }
+interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean; stride: number;
+  profKey: string; profSession: VolumeProfile | null; profVisible: VolumeProfile | null; profLabel: string }
 interface HeatUi {
   smoothSigma: number; rulerOn: boolean;
   ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
@@ -372,13 +383,19 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   book: BookInfo | null, hover: { x: number; y: number } | null,
   fx: FxSettings = FX_DEFAULT, cluster: ClusterMode = 'bidask',
   showTape = false, tapeHead = '', tapeFrozen: TapeEntry[] | null = null,
-  heatUi: HeatUi = { smoothSigma: 0, rulerOn: false, ruler: null, geom: null }) {
+  heatUi: HeatUi = { smoothSigma: 0, rulerOn: false, ruler: null, geom: null },
+  profileScope: ProfileScope = 'london') {
   const domW = showDom ? DOM_W : 0;
   const tapeW = showTape && w > 760 ? TAPE_W : 0; // never squeeze the chart out for the tape
-  const mainW = w - AXIS_W - domW - tapeW;
+  // ATAS layout: session profile left, visible profile right of the chart,
+  // then price axis, DOM ladder, tape. Narrow panels drop the right profile
+  // first, then the left — the chart itself never gets squeezed out.
+  const profL = profileScope !== 'off' && w > 640 ? PROF_W : 0;
+  const profR = profileScope !== 'off' && w > 980 ? PROF_W : 0;
+  const mainW = w - AXIS_W - domW - tapeW - profL - profR;
   const statsH = mode === 'footprint' ? STATS_H : 0;
   const depthH = mode === 'heatmap' && showDepth ? DEPTH_H : 0;
-  const mainH = h - CVD_H - statsH - depthH;
+  const mainH = h - CVD_H - DELTA_H - statsH - depthH;
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
   ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
   ctx.textBaseline = 'middle';
@@ -402,7 +419,31 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   const rowPrice = (i: number) => Math.round((topRow - i * step) * 1e10) / 1e10; // i=0 is the top row
   const rowY = (p: number) => yOf(p + step); // top edge of the row whose low edge is p
 
+  // Volume profiles (cached: recomputed only when a bar lands / scope changes)
+  let profSession: VolumeProfile | null = null, profVisible: VolumeProfile | null = null, profLabel = '';
+  if (profL || profR) {
+    const win = sessionWindow(profileScope, m.nowMs());
+    const lastBar = m.bars[m.bars.length - 1];
+    const visBars = mode === 'heatmap'
+      ? m.bars.filter((b) => b.t >= m.nowMs() - v.timeOff - mainW * v.msPerPx)
+      : m.bars.slice(Math.max(0, m.bars.length - Math.ceil(mainW / Math.max(24, v.barW)) - Math.floor(v.barOff)));
+    const key = `${profileScope}|${win?.startMs}|${m.bars.length}|${lastBar?.t}|${lastBar?.volume}|${visBars.length}|${m.profile.size}`;
+    if (cache.profKey !== key) {
+      cache.profKey = key;
+      cache.profSession = win
+        ? (m.bars.length ? profileFromBars(m.bars, win.startMs, win.endMs) : profileFromMap(m.profile))
+        : null;
+      cache.profVisible = visBars.length
+        ? profileFromBars(visBars, -Infinity, Infinity)
+        : profileFromMap(m.profile);
+      cache.profLabel = win ? `${win.name} profile` : 'Profile';
+    }
+    profSession = cache.profSession; profVisible = cache.profVisible; profLabel = cache.profLabel;
+  }
+
+  if (profL && profSession) drawProfileColumn(ctx, 0, profL, mainH, profSession, rowY, v.rowH, 'left', profLabel);
   ctx.save();
+  ctx.translate(profL, 0);
   ctx.beginPath(); ctx.rect(0, 0, mainW, mainH); ctx.clip();
   // horizontal grid every few rows
   ctx.strokeStyle = C.grid; ctx.lineWidth = 1;
@@ -424,23 +465,66 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   }
   if (fx.walls && m.analytics && mode !== 'tpo') drawWalls(ctx, mainW, mainH, rowY, v.rowH, m.analytics.walls, fmtQty, 70, m.nowMs(), dec);
   if (mode === 'heatmap' && heatUi.ruler) drawRuler(ctx, mainW, mainH, m, v, yOf, heatUi.ruler, dec);
+  // session POC / VAH / VAL extended across the chart (ATAS profile levels)
+  if (profSession?.poc != null) {
+    const levels: [number, string, string][] = [
+      [profSession.poc, C.poc, 'POC'],
+      ...(profSession.vah != null && profSession.vah !== profSession.poc ? [[profSession.vah, '#7fb3ff', 'VAH'] as [number, string, string]] : []),
+      ...(profSession.val != null && profSession.val !== profSession.poc ? [[profSession.val, '#7fb3ff', 'VAL'] as [number, string, string]] : []),
+    ];
+    ctx.font = 'bold 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'right';
+    for (const [price, color, label] of levels) {
+      const y = Math.round(rowY(price) + v.rowH / 2) + 0.5;
+      if (y < 0 || y > mainH) continue;
+      ctx.strokeStyle = color; ctx.globalAlpha = label === 'POC' ? 0.85 : 0.55;
+      ctx.setLineDash(label === 'POC' ? [] : [6, 4]);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mainW, y); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      ctx.fillStyle = color;
+      ctx.fillText(`${label} ${price.toFixed(dec)}`, mainW - 4, y - 7);
+    }
+    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
+  }
+  // session-open vertical separators (footprint bars)
+  if (mode === 'footprint') {
+    const n = m.bars.length, first = Math.floor(v.barOff);
+    ctx.font = '10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left';
+    for (const sep of sessionSeparatorBars(m.bars)) {
+      const k = n - 1 - first - sep.index;
+      if (k < 0) continue;
+      const x = mainW - RIGHT_PAD / 2 - (k + 1) * v.barW + (v.barOff - first) * v.barW;
+      if (x < 0 || x > mainW) continue;
+      ctx.strokeStyle = '#8b909966'; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, mainH); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#b2b6bf';
+      ctx.fillText(sep.name, x + 4, 12);
+    }
+    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
+  }
   // last price line
   const ly = Math.round(yOf(m.last)) + 0.5;
   ctx.strokeStyle = C.last; ctx.setLineDash([4, 3]);
   ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(mainW, ly); ctx.stroke(); ctx.setLineDash([]);
   ctx.restore();
 
-  drawAxis(ctx, mainW, mainH, m, v, nRows, rowPrice, rowY, yOf, dec, every);
-  if (showDom) drawDom(ctx, mainW + AXIS_W, domW, mainH, m, v, nRows, rowPrice, rowY);
+  if (profR && profVisible) drawProfileColumn(ctx, profL + mainW, profR, mainH, profVisible, rowY, v.rowH, 'right', 'Visible');
+  drawAxis(ctx, profL + mainW + profR, mainH, m, v, nRows, rowPrice, rowY, yOf, dec, every);
+  if (showDom) drawDom(ctx, profL + mainW + profR + AXIS_W, domW, mainH, m, v, nRows, rowPrice, rowY);
   if (tapeW) drawTape(ctx, w - tapeW, tapeW, h, m, tapeHead, tapeFrozen);
-  if (mode === 'footprint') drawStats(ctx, mainW, mainH, m, v);
-  if (depthH) drawDepthHistory(ctx, mainW, mainH, depthH, m, v, book);
-  drawCvd(ctx, mainW, mainH + statsH + depthH, m, v, mode);
+  ctx.save();
+  ctx.translate(profL, 0);
+  if (mode === 'footprint') drawStats(ctx, mainW + profR, mainH, m, v);
+  if (depthH) drawDepthHistory(ctx, mainW + profR, mainH, depthH, m, v, book);
+  drawCvd(ctx, mainW + profR, mainH + statsH + depthH, m, v, mode);
+  drawDeltaPanel(ctx, mainW + profR, mainH + statsH + depthH + CVD_H, m, v, mode);
+  ctx.restore();
 
-  if (hover && hover.x < mainW && hover.y < mainH) {
+  if (hover && hover.x >= profL && hover.x < profL + mainW && hover.y < mainH) {
+    hover = { x: hover.x - profL, y: hover.y };
     const p = m.rowOf(v.center + ((mainH / 2 - hover.y) / v.rowH) * step);
     ctx.strokeStyle = '#ffffff30';
-    ctx.beginPath(); ctx.moveTo(0, hover.y + 0.5); ctx.lineTo(mainW, hover.y + 0.5); ctx.moveTo(hover.x + 0.5, 0); ctx.lineTo(hover.x + 0.5, mainH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(profL, hover.y + 0.5); ctx.lineTo(profL + mainW, hover.y + 0.5); ctx.moveTo(profL + hover.x + 0.5, 0); ctx.lineTo(profL + hover.x + 0.5, mainH); ctx.stroke();
     const vol = m.profile.get(p);
     const g = m.groupedBook();
     let txt = `${p.toFixed(dec)}  book ${fmtQty(g.bids.get(p) || g.asks.get(p) || 0)}  traded ${vol ? fmtQty(vol[0] + vol[1]) : '0'}`;
@@ -466,9 +550,9 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
       }
     }
     const boxW = Math.max(ctx.measureText(txt).width, ctx.measureText(txt2).width) + 12;
-    ctx.fillStyle = '#000000b0'; ctx.fillRect(6, 6, boxW, txt2 ? 36 : 20);
-    ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.fillText(txt, 12, 16);
-    if (txt2) { ctx.fillStyle = book?.kind === 'real' ? '#7ee2a8' : '#ffd479'; ctx.fillText(txt2, 12, 32); }
+    ctx.fillStyle = '#000000b0'; ctx.fillRect(profL + 6, 6, boxW, txt2 ? 36 : 20);
+    ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.fillText(txt, profL + 12, 16);
+    if (txt2) { ctx.fillStyle = book?.kind === 'real' ? '#7ee2a8' : '#ffd479'; ctx.fillText(txt2, profL + 12, 32); }
   }
 }
 
@@ -969,4 +1053,100 @@ function drawTape(ctx: CanvasRenderingContext2D, x0: number, w: number, h: numbe
     }
   });
   ctx.restore();
+}
+
+/** ATAS-style volume-profile column: bid/ask split bars per price row, POC row
+ *  gold, value-area rows brighter. Left column grows rightward from the edge,
+ *  right column grows leftward toward the chart. Canvas only. */
+function drawProfileColumn(ctx: CanvasRenderingContext2D, x0: number, w: number, mainH: number,
+  prof: VolumeProfile, rowY: (p: number) => number, rowH: number, side: 'left' | 'right', label: string) {
+  ctx.save();
+  ctx.fillStyle = '#17181b'; ctx.fillRect(x0, 0, w, mainH);
+  ctx.strokeStyle = '#27292e';
+  ctx.beginPath();
+  ctx.moveTo(side === 'left' ? x0 + w - 0.5 : x0 + 0.5, 0);
+  ctx.lineTo(side === 'left' ? x0 + w - 0.5 : x0 + 0.5, mainH);
+  ctx.stroke();
+  ctx.fillStyle = '#1d1e22'; ctx.fillRect(x0, 0, w, 16);
+  ctx.font = 'bold 10px Inter, system-ui, sans-serif'; ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+  ctx.fillText(label, x0 + w / 2, 8);
+  if (!prof.rows.length || prof.maxRow <= 0) {
+    ctx.font = '10px Inter, system-ui, sans-serif';
+    ctx.fillText('no volume', x0 + w / 2, 30);
+    ctx.fillText('yet', x0 + w / 2, 43);
+    ctx.restore();
+    return;
+  }
+  const inner = w - 8;
+  for (const r of prof.rows) {
+    const y = rowY(r.price);
+    if (y + rowH < 0 || y > mainH) continue;
+    const hh = Math.max(1, rowH - 1);
+    const inVa = prof.vah != null && prof.val != null && r.price >= prof.val && r.price <= prof.vah;
+    const isPoc = r.price === prof.poc;
+    const totW = Math.max(1, (r.total / prof.maxRow) * inner);
+    const bidW = r.total > 0 ? totW * (r.bid / r.total) : 0;
+    const askW = totW - bidW;
+    const baseX = side === 'left' ? x0 + 4 : x0 + w - 4 - totW;
+    const a = isPoc ? 0.95 : inVa ? 0.75 : 0.38;
+    ctx.fillStyle = `rgba(239,83,80,${a})`;
+    ctx.fillRect(baseX, y + 0.5, bidW, hh);
+    ctx.fillStyle = `rgba(38,166,154,${a})`;
+    ctx.fillRect(baseX + bidW, y + 0.5, askW, hh);
+    if (isPoc) {
+      ctx.strokeStyle = C.poc; ctx.lineWidth = 1.5;
+      ctx.strokeRect(baseX + 0.5, y + 1, totW - 1, Math.max(1, rowH - 2));
+      ctx.lineWidth = 1;
+    }
+  }
+  // footer: total volume in profile
+  ctx.fillStyle = '#1d1e22'; ctx.fillRect(x0, mainH - 16, w, 16);
+  ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+  ctx.fillText(`Σ ${fmtQty(prof.total)}`, x0 + w / 2, mainH - 8);
+  ctx.restore();
+}
+
+/** Delta subpanel under CVD (ATAS): per-bar delta histogram, green/red bars
+ *  around a zero line; heatmap mode buckets CVD diffs into time columns. */
+function drawDeltaPanel(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View, mode: Mode) {
+  ctx.fillStyle = '#151619'; ctx.fillRect(0, y0, mainW + AXIS_W, DELTA_H);
+  ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
+  const bars: { x: number; w: number; d: number }[] = [];
+  if (mode === 'heatmap') {
+    const now = m.nowMs() - v.timeOff;
+    const bucketMs = Math.max(1000, v.msPerPx * 14);
+    const buckets = new Map<number, number>();
+    for (let i = 1; i < m.cvdLine.length; i++) {
+      const [t, c] = m.cvdLine[i];
+      const x = mainW - RIGHT_PAD - (now - t) / v.msPerPx;
+      if (x < -20 || x > mainW) continue;
+      const b = Math.floor(t / bucketMs);
+      buckets.set(b, (buckets.get(b) || 0) + (c - m.cvdLine[i - 1][1]));
+    }
+    for (const [b, d] of buckets) {
+      const x = mainW - RIGHT_PAD - (now - b * bucketMs) / v.msPerPx;
+      bars.push({ x: x - 6, w: 12, d });
+    }
+  } else {
+    const n = m.bars.length, first = Math.floor(v.barOff);
+    for (let k = 0; ; k++) {
+      const i = n - 1 - first - k;
+      if (i < 0) break;
+      const x = mainW - RIGHT_PAD / 2 - (k + 1) * v.barW + (v.barOff - first) * v.barW;
+      if (x + v.barW < 0) break;
+      bars.push({ x: x + 6, w: Math.max(3, v.barW - 12), d: m.bars[i].delta });
+    }
+  }
+  ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.font = '10px Inter, system-ui, sans-serif';
+  ctx.fillText('Delta', mainW + 6, y0 + 10);
+  if (!bars.length) return;
+  const max = Math.max(1e-9, ...bars.map((b) => Math.abs(b.d)));
+  const midY = y0 + DELTA_H / 2;
+  ctx.strokeStyle = '#33363d';
+  ctx.beginPath(); ctx.moveTo(0, midY + 0.5); ctx.lineTo(mainW, midY + 0.5); ctx.stroke();
+  for (const b of bars) {
+    const hgt = Math.max(1, (Math.abs(b.d) / max) * (DELTA_H / 2 - 4));
+    ctx.fillStyle = b.d >= 0 ? C.buy : C.sell;
+    ctx.fillRect(b.x, b.d >= 0 ? midY - hgt : midY + 1, b.w, hgt);
+  }
 }

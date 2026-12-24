@@ -37,8 +37,10 @@ import { OnboardingTour } from './panels/OnboardingTour';
 import { CommandBar } from './panels/CommandBar';
 import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
-import { dismissToast, answerRemote, useApp } from './lib/store';
+import { actionToast, dismissToast, answerRemote, useApp } from './lib/store';
 import { BottomChevron, BottomPanelBar } from './panels/BottomPanelBar';
+import { RightRail } from './panels/RightRail';
+import { clampRightWidth, parseRightPanel, rightTargetWidth, serializeRightPanel, toggleRightPanel, RIGHT_RAIL_WIDTH, type RightPanelState } from './panels/rightPanel';
 import { ErrorBoundary } from './panels/ErrorBoundary';
 import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, tilesMigrationRef, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
 
@@ -56,7 +58,7 @@ const PANEL_NAMES: Record<string, string> = {
   news: 'News', backtest: 'Strategy tester', alerts: 'Alerts', screener: 'Screener',
   strength: 'Strength', orderflow: 'Order flow', venues: 'Multi-venue',
   derivs: 'Crypto derivatives', technicals: 'Technicals', calculator: 'Calculator',
-  prop: 'Prop firm', copier: 'Copier', data: 'Data manager', tiles: 'Tiles', options: 'Options P&L',
+  prop: 'Prop firm', copier: 'Copier', data: 'Data manager', tiles: 'Tiles', options: 'Options P&L', pine: 'Pine Editor',
 };
 const guarded = (id: string, C: React.FC<IDockviewPanelProps>): React.FC<IDockviewPanelProps> =>
   (props) => <ErrorBoundary name={PANEL_NAMES[id] ?? id}><C {...props} /></ErrorBoundary>;
@@ -86,6 +88,7 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   copier: guarded('copier', split(Copier)),
   data: guarded('data', split(DataManager)),
   tiles: guarded('tiles', split(PineTiles)),
+  pine: guarded('pine', split(StrategyTester)),
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -152,13 +155,33 @@ function preset(api: DockviewApi, ws: string) {
   api.getPanel('positions')?.api.setActive();
 }
 
+/** The dock "Chart" tab is redundant beside the pair tabs (Boss 2026-12-24):
+ *  when the chart group holds only the chart, tag it so CSS hides its dock
+ *  tab strip; the pair-tab bar (symbol tabs + chart tools) is the chart's
+ *  own header. If another panel joins the group the strip returns. */
+function markSoloChartGroup(api: DockviewApi) {
+  try {
+    const panel: any = api.getPanel('chart');
+    const group = panel?.group;
+    const el: HTMLElement | undefined = group?.element ?? group?.api?.element;
+    if (!el?.classList) return;
+    const ids: string[] = (group.panels ?? group.model?.panels ?? []).map((p: any) => p.id);
+    el.classList.toggle('tt-solo-chart', ids.length === 1 && ids[0] === 'chart');
+  } catch { /* dockview internals moved: tab strip simply stays */ }
+}
+
 export function App() {
   const [workspace, setWorkspace] = useState(() => new URLSearchParams(location.search).get('workspace') || localStorage.getItem('tt.ws') || 'chart');
   // bottom panel (Positions/Journal/Strategy tester) minimize: Boss's order 2026-12-22
   const [bottom, setBottom] = useState<BottomPanelState>(() => parseBottomPanel(localStorage.getItem('tt.bottomPanel')));
   const bottomRef = useRef(bottom);
   const [hasBottom, setHasBottom] = useState(false);
+  // right panel (Order/Watchlist/…) minimize to an icon rail (Boss 2026-12-24)
+  const [right, setRight] = useState<RightPanelState>(() => parseRightPanel(localStorage.getItem('tt.rightPanel')));
+  const rightRef = useRef(right);
+  const [hasRight, setHasRight] = useState(false);
   const animatingRef = useRef(false);
+  const suppressRemoveRef = useRef(true); // layout load/preset removes panels silently; user closes get Undo
   const apiRef = useRef<DockviewApi | null>(null);
   const toasts = useApp((s) => s.toasts);
   const remotePending = useApp((s) => s.remotePending);
@@ -168,6 +191,7 @@ export function App() {
   const load = useCallback((ws: string) => {
     const api = apiRef.current;
     if (!api) return;
+    suppressRemoveRef.current = true;
     const saved = localStorage.getItem(`tt.layout.${ws}`);
     let restored = false;
     try {
@@ -185,6 +209,8 @@ export function App() {
       if (ref) api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: ref, direction: 'within' }, inactive: true });
       if (ref || api.getPanel('tiles')) localStorage.setItem(`tt.layout.tilesMigrated.${ws}`, '1');
     }
+    // user panel closes from here on offer Undo (deleted panels recoverable)
+    setTimeout(() => { suppressRemoveRef.current = false; }, 600);
   }, []);
 
   const bottomGroup = useCallback(() => {
@@ -228,6 +254,37 @@ export function App() {
     applyBottom(next, true);
   }, [applyBottom, bottomGroup, saveBottom]);
 
+  const rightGroup = useCallback(() => {
+    const api = apiRef.current;
+    const panel = api?.getPanel('ticket') || api?.getPanel('watchlist');
+    return panel ? { api: api!, panel, group: (panel as any).group } : null;
+  }, []);
+
+  const applyRight = useCallback((st: RightPanelState) => {
+    const found = rightGroup();
+    setHasRight(!!found);
+    // instant width change (one chart relayout), never an animated width
+    found?.group?.api?.setSize?.({ width: rightTargetWidth(st) });
+  }, [rightGroup]);
+
+  const saveRight = useCallback((st: RightPanelState) => {
+    rightRef.current = st;
+    setRight(st);
+    localStorage.setItem('tt.rightPanel', serializeRightPanel(st));
+    window.dispatchEvent(new CustomEvent('tt:right-state', { detail: { collapsed: st.collapsed } }));
+  }, []);
+
+  const toggleRight = useCallback((tab?: string) => {
+    const found = rightGroup();
+    const live = found?.group?.api?.boundingBox?.width ?? (found?.panel.api as any)?.width;
+    const next = tab && rightRef.current.collapsed
+      ? { ...rightRef.current, collapsed: false }
+      : toggleRightPanel(rightRef.current, live);
+    saveRight(next);
+    applyRight(next);
+    if (tab) found?.api.getPanel(tab)?.api.setActive();
+  }, [applyRight, rightGroup, saveRight]);
+
   useEffect(() => {
     const f = () => toggleBottom();
     window.addEventListener('tt:toggle-bottom', f);
@@ -235,20 +292,42 @@ export function App() {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleBottom(); }
+      if (e.altKey && e.key.toLowerCase() === 'o') { e.preventDefault(); toggleRight(); }
     };
+    const fr = () => toggleRight();
+    window.addEventListener('tt:toggle-right', fr);
     window.addEventListener('keydown', k);
-    return () => { window.removeEventListener('tt:toggle-bottom', f); window.removeEventListener('keydown', k); };
-  }, [toggleBottom]);
+    return () => { window.removeEventListener('tt:toggle-bottom', f); window.removeEventListener('tt:toggle-right', fr); window.removeEventListener('keydown', k); };
+  }, [toggleBottom, toggleRight]);
 
   const onReady = (e: DockviewReadyEvent) => {
     apiRef.current = e.api;
     // open a panel that a saved layout does not have yet (command bar: "Open …")
-    window.addEventListener('tt:open-panel', (ev: any) => { const { id, title } = ev.detail || {}; if (id === 'ai') { setAi((a) => (a.open ? a : { ...a, open: true })); return; } if (!components[id]) return; const p = e.api.getPanel(id); if (p) p.api.setActive(); else e.api.addPanel({ id, component: id, title }); });
+    window.addEventListener('tt:open-panel', (ev: any) => { const { id, title } = ev.detail || {}; if (id === 'ai') { setAi((a) => (a.open ? a : { ...a, open: true })); return; } if (!components[id]) return; const p = e.api.getPanel(id); if (p) { p.api.setActive(); if (id === 'pine' && bottomRef.current.collapsed) toggleBottom(); } else { const ref = id === 'pine' ? (e.api.getPanel('positions') || e.api.getPanel('backtest')) : null; e.api.addPanel({ id, component: id, title, ...(ref ? { position: { referencePanel: ref.id, direction: 'within' as const } } : {}) }); if (id === 'pine' && bottomRef.current.collapsed) toggleBottom(); } });
+    e.api.onDidRemovePanel((panel: any) => {
+      const id = panel?.id as string;
+      if (suppressRemoveRef.current || !id || !components[id] || id === 'ai') return;
+      const title = PANEL_NAMES[id] ?? id;
+      actionToast(`${title} panel closed`, 'Undo', () => {
+        if (e.api.getPanel(id)) return;
+        const bottomIds = ['positions', 'journal', 'backtest', 'prop', 'copier', 'tiles', 'pine'];
+        const rightIds = ['ticket', 'watchlist', 'alerts', 'calculator', 'options'];
+        const ref = bottomIds.includes(id)
+          ? (e.api.getPanel('positions') || e.api.getPanel('journal'))
+          : rightIds.includes(id)
+            ? (e.api.getPanel('ticket') || e.api.getPanel('watchlist'))
+            : null;
+        e.api.addPanel({ id, component: id, title, ...(ref ? { position: { referencePanel: ref.id, direction: 'within' as const } } : {}) });
+        e.api.getPanel(id)?.api.setActive();
+      });
+    });
     load(workspace);
     requestAnimationFrame(() => {
       const st = bottomRef.current;
       e.api.getPanel(st.tab)?.api.setActive();
       applyBottom(st, false);
+      applyRight(rightRef.current);
+      markSoloChartGroup(e.api);
     });
     let layoutTimer: ReturnType<typeof setTimeout> | undefined;
     e.api.onDidLayoutChange(() => {
@@ -265,6 +344,15 @@ export function App() {
             saveBottom({ ...bottomRef.current, height: clampBottomHeight(h) });
           }
           setHasBottom((prev) => (prev === !!found ? prev : !!found));
+          const rfound = rightGroup();
+          setHasRight((prev) => (prev === !!rfound ? prev : !!rfound));
+          if (rfound && !rightRef.current.collapsed) {
+            const w = rfound.group?.api?.boundingBox?.width;
+            if (w && w > RIGHT_RAIL_WIDTH + 40 && clampRightWidth(w) !== rightRef.current.width) {
+              saveRight({ ...rightRef.current, width: clampRightWidth(w) });
+            }
+          }
+          markSoloChartGroup(e.api);
         }
       }, 250);
     });
@@ -285,7 +373,22 @@ export function App() {
   useEffect(() => { if (ai.open) setAiMounted(true); const t = setTimeout(() => localStorage.setItem(AI_PANEL_KEY, serializeAiPanel(ai)), 250); return () => clearTimeout(t); }, [ai]); // debounced: resize drag must not write per frame
   const openShortcuts = useCallback(() => setShortcuts(true), []);
   useGlobalKeys(switchWs, openShortcuts);
-  const resetLayout = () => { localStorage.removeItem(`tt.layout.${workspace}`); if (apiRef.current) preset(apiRef.current, workspace); };
+  const resetLayout = useCallback(() => {
+    if (!confirm('Restore the default layout for this workspace? Your current panel arrangement for this workspace is replaced. Panels and data are not deleted — closed panels can be re-added from Menu → Add panel.')) return;
+    suppressRemoveRef.current = true;
+    localStorage.removeItem(`tt.layout.${workspaceRef.current}`);
+    localStorage.removeItem(`tt.layout.tilesMigrated.${workspaceRef.current}`);
+    saveRight({ ...rightRef.current, collapsed: false });
+    saveBottom({ ...bottomRef.current, collapsed: false });
+    if (apiRef.current) preset(apiRef.current, workspaceRef.current);
+    requestAnimationFrame(() => { applyBottom(bottomRef.current, false); applyRight(rightRef.current); if (apiRef.current) markSoloChartGroup(apiRef.current); });
+    setTimeout(() => { suppressRemoveRef.current = false; }, 600);
+  }, [applyBottom, applyRight, saveBottom, saveRight]);
+  useEffect(() => {
+    const f = () => resetLayout();
+    window.addEventListener('tt:reset-layout', f);
+    return () => window.removeEventListener('tt:reset-layout', f);
+  }, [resetLayout]);
 
   return (
     <div className={`app ${narrow ? 'narrow' : ''}`}>
@@ -295,8 +398,9 @@ export function App() {
         <div className="shell">
           <LeftAiPanel state={ai} mounted={aiMounted} onToggle={() => setAi(toggleAiPanel)}
             onResize={(w) => setAi((a) => ({ ...a, width: w }))} />
-          <div className="dock">
+          <div className={`dock${right.collapsed && hasRight ? ' right-collapsed' : ''}`}>
             <DockviewReact className={theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} components={components} onReady={onReady} rightHeaderActionsComponent={BottomChevron} />
+            {right.collapsed && hasRight && <RightRail onOpen={(tab) => toggleRight(tab)} />}
           </div>
         </div>
       )}
@@ -317,7 +421,8 @@ export function App() {
       <div className="toasts">{toasts.map((t) => (
         <div key={t.id} className={`toast ${t.tone}${t.critical ? ' critical' : ''}`} role={t.critical ? 'alert' : 'status'}>
           <span>{t.text}</span>
-          {t.critical && <button className="x toast-x" aria-label="Dismiss" title="Dismiss" onClick={() => dismissToast(t.id)}>×</button>}
+          {t.action && <button className="toast-action" onClick={() => { t.action!.run(); dismissToast(t.id); }}>{t.action.label}</button>}
+          {(t.critical || t.action) && <button className="x toast-x" aria-label="Dismiss" title="Dismiss" onClick={() => dismissToast(t.id)}>×</button>}
         </div>))}</div>
       {narrow && <a className="vela-mark" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a>}
     </div>

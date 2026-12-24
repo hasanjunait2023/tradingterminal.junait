@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { VelaWorkspace, registerLayout } from '@luxalgo/vela/workspace';
 import { createEngineProvider } from '../lib/engineProvider';
 import { attachWorkspace, detachWorkspace, syncOrderLines } from '../lib/chartBridge';
-import { getState, setState, toast } from '../lib/store';
+import { getState, setState, toast, warn } from '../lib/store';
+import { onEvent } from '../lib/api';
+import { staleDecision } from '../lib/barsGuard';
 import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
 import { ScreenshotMenu } from './ScreenshotMenu';
@@ -151,6 +153,127 @@ export function ChartPanel({ layout = false as false | string }) {
     } catch { /* older Vela */ }
   }, [guard]);
   const readGridRef = useRef<() => void>(() => {});
+  // Chart tools (Boss 2026-12-24): fullscreen, chart settings, Pine entry,
+  // custom timeframe, session-break lines. Session lines default ON (his
+  // order); the toggle is remembered and the indicator itself persists in
+  // the chart document, so re-applying is a present-check, never a duplicate.
+  const colRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [sessionLines, setSessionLines] = useState(() => localStorage.getItem('tt.sessionBreaks') !== '0');
+  const sessionLinesRef = useRef(sessionLines); sessionLinesRef.current = sessionLines;
+  useEffect(() => {
+    const f = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', f);
+    return () => document.removeEventListener('fullscreenchange', f);
+  }, []);
+  const applySessionLines = useCallback((on: boolean) => {
+    const chart: any = wsRef.current?.chart;
+    if (!chart?.addNativeIndicator) return;
+    try {
+      const present = (chart.presentNativeIndicators?.() ?? []).includes('tt.session-breaks');
+      if (on && !present) chart.addNativeIndicator('tt.session-breaks');
+      if (!on && present) {
+        for (const h of chart.indicators?.() ?? []) {
+          if (h.nativeType === 'tt.session-breaks') h.remove?.();
+        }
+      }
+    } catch { /* older Vela: lines simply do not draw */ }
+  }, []);
+  const toggleSessionLines = useCallback(() => {
+    setSessionLines((v) => {
+      localStorage.setItem('tt.sessionBreaks', v ? '0' : '1');
+      applySessionLines(!v);
+      return !v;
+    });
+  }, [applySessionLines]);
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => toast('Could not exit fullscreen — press Esc', 'bad'));
+    else colRef.current?.requestFullscreen?.().catch(() =>
+      toast('Fullscreen was refused by the window — the chart stays as it is', 'bad'));
+  }, []);
+  const openChartSettings = useCallback(() => {
+    const chart: any = wsRef.current?.chart;
+    if (chart?.openSettings) chart.openSettings();
+    else toast('Chart settings are not available in this chart build', 'bad');
+  }, []);
+  const openPine = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'pine', title: 'Pine Editor' } }));
+  }, []);
+  const applyCustomTf = useCallback((tf: string) => {
+    const ws: any = wsRef.current;
+    const sym = stripPrefix(ws?.active?.symbol || getState().activeSymbol);
+    setState({ activeTimeframe: tf });
+    try { ws?.chart?.setMarket?.({ symbol: sym, timeframe: tf })?.catch?.(() => toast(`Timeframe ${tf} could not be loaded`, 'bad')); } catch { toast(`Timeframe ${tf} could not be loaded`, 'bad'); }
+    reflectActive(sym, tf);
+  }, []);
+
+  // Blank-chart guard (Boss 2026-12-24 TOP PRIORITY): never infinite loading
+  // dots. The provider paints last-good bars instantly and reports load state;
+  // this panel shows a small honest chip only if loading drags or fails
+  // (detail in the warnings centre, not a frontline banner), auto-reseeds on
+  // a stale tick stream, and repaints when a background refresh advances.
+  const [barsChip, setBarsChip] = useState<null | { kind: 'loading' | 'error'; text: string }>(null);
+  const lastTickAtRef = useRef<number | null>(null);
+  const lastReseedAtRef = useRef(0);
+  const reseedChart = useCallback((why: string) => {
+    const ws: any = wsRef.current;
+    const sym = stripPrefix(ws?.active?.symbol || getState().activeSymbol);
+    const tf = ws?.active?.timeframe || getState().activeTimeframe;
+    lastReseedAtRef.current = Date.now();
+    try {
+      ws?.chart?.setMarket?.({ symbol: sym, timeframe: tf })?.catch?.(() => {
+        warn(`Chart reseed for ${sym} ${tf} (${why}) was refused — bars may be stale. Use Retry on the chart.`,
+          'warn', { source: 'Chart', key: `reseed:${sym}:${tf}` });
+      });
+    } catch { /* workspace gone */ }
+  }, []);
+  useEffect(() => {
+    let loadingTimer: ReturnType<typeof setTimeout> | null = null;
+    const onBars = (e: Event) => {
+      const d = (e as CustomEvent).detail || {};
+      if (d.state === 'loading') {
+        if (loadingTimer) clearTimeout(loadingTimer);
+        loadingTimer = setTimeout(() => setBarsChip({
+          kind: 'loading',
+          text: `Loading ${d.ticker} ${d.timeframe} bars… retrying automatically`,
+        }), 6_000);
+      } else if (d.state === 'ok') {
+        if (loadingTimer) clearTimeout(loadingTimer);
+        setBarsChip(null);
+      } else if (d.state === 'error') {
+        if (loadingTimer) clearTimeout(loadingTimer);
+        setBarsChip({ kind: 'error', text: `Bars failed to load${d.detail ? ` (${d.detail})` : ''} — watchdog retrying` });
+      }
+    };
+    const onRefreshed = (e: Event) => {
+      const d = (e as CustomEvent).detail || {};
+      const sym = stripPrefix((wsRef.current as any)?.active?.symbol || getState().activeSymbol);
+      if (d.ticker === sym && Date.now() - lastReseedAtRef.current > 30_000) reseedChart('fresh bars arrived');
+    };
+    window.addEventListener('tt:chart-bars', onBars);
+    window.addEventListener('tt:bars-refreshed', onRefreshed);
+    const offTick = onEvent((e) => {
+      if (e.type === 'tick' && e.symbol === getState().activeSymbol) lastTickAtRef.current = Date.now();
+    });
+    const watchdog = setInterval(() => {
+      const decision = staleDecision({
+        now: Date.now(), lastTickAt: lastTickAtRef.current, lastReseedAt: lastReseedAtRef.current,
+      });
+      if (decision === 'warn-reseed') {
+        const sym = getState().activeSymbol;
+        warn(`Chart ticks for ${sym} went stale (no tick for over 45s) — reseeding bars and re-watching the stream automatically.`,
+          'warn', { source: 'Chart', key: `stale:${sym}` });
+        reseedChart('stale ticks');
+      }
+    }, 10_000);
+    return () => {
+      if (loadingTimer) clearTimeout(loadingTimer);
+      window.removeEventListener('tt:chart-bars', onBars);
+      window.removeEventListener('tt:bars-refreshed', onRefreshed);
+      offTick();
+      clearInterval(watchdog);
+    };
+  }, [reseedChart]);
 
   const droppedToasted = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -340,6 +463,7 @@ export function ChartPanel({ layout = false as false | string }) {
       });
     } catch { /* older Vela */ }
     setWsObj(ws);
+    if (tabsEnabled) queueMicrotask(() => applySessionLines(sessionLinesRef.current));
     if (plan.useSavedTab) {
       const start = activeTab(tabsRef.current);
       if (start.doc) { try { (ws as any).applyState(start.doc); } catch { /* keep seeded chart */ } }
@@ -472,6 +596,12 @@ export function ChartPanel({ layout = false as false | string }) {
     <div className="chart-wrap" ref={wrap}>
       <div ref={host} className="chart-host" />
       <ScreenshotMenu ws={wsObj} wrap={wrap} />
+      {barsChip && (
+        <div className={`chart-bars-chip ${barsChip.kind}`} role="status">
+          <span>{barsChip.text}</span>
+          <button onClick={() => reseedChart('manual retry')}>Retry</button>
+        </div>
+      )}
       {!tabsEnabled && favs.length > 0 && (
         <div className="fav-tools" aria-label="Favourite drawing tools">
           <span className="fav-star" aria-hidden>★</span>
@@ -505,11 +635,14 @@ export function ChartPanel({ layout = false as false | string }) {
   // grid4 (Charts workspace): pre-tabs shape exactly — no tab bar, no wrapper.
   if (!tabsEnabled) return chart;
   return (
-    <div className="chart-col">
+    <div className="chart-col" ref={colRef}>
       <ChartTabsBar tabs={tabs} layoutId={layoutId} links={links}
         onActivate={onActivate} onClose={onClose} onAdd={onAdd} onMove={onMove}
         onLayout={onLayout} onLinks={onLinks} favs={favs} onFavs={applyFavs}
         crosshairMode={crosshairMode} onCrosshairMode={onCrosshairMode}
+        fullscreen={fullscreen} onFullscreen={toggleFullscreen}
+        onChartSettings={openChartSettings} onPine={openPine} onCustomTf={applyCustomTf}
+        sessionLines={sessionLines} onSessionLines={toggleSessionLines}
         onFavArm={(t) => { try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ } }} />
       {chart}
     </div>
