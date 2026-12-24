@@ -41,6 +41,7 @@ import { CommandBar } from './panels/CommandBar';
 import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
 import { actionToast, dismissToast, answerRemote, useApp } from './lib/store';
+import { registerAutosaveFlush } from './lib/autosave';
 import { BottomChevron, BottomPanelBar } from './panels/BottomPanelBar';
 import { RightRail } from './panels/RightRail';
 import { clampRightWidth, parseRightPanel, rightTargetWidth, serializeRightPanel, toggleRightPanel, RIGHT_RAIL_WIDTH, type RightPanelState } from './panels/rightPanel';
@@ -371,6 +372,7 @@ export function App() {
       markSoloChartGroup(e.api);
     });
     let layoutTimer: ReturnType<typeof setTimeout> | undefined;
+    registerAutosaveFlush(() => { try { localStorage.setItem(`tt.layout.${workspaceRef.current}`, JSON.stringify(e.api.toJSON())); } catch { /* storage full: keep app alive */ } });
     e.api.onDidLayoutChange(() => {
       // Debounced: drag-resize fires per frame; persisting + setState each frame
       // re-renders App and writes localStorage continuously (Boss no-lag rule).
