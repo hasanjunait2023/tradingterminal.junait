@@ -15,7 +15,7 @@ export function RightRail({ onOpen }: { onOpen: (tab: string) => void }) {
   return (
     <nav className="right-rail" aria-label="Right panel (minimized)">
       <button type="button" className="right-rail-btn expand" title="Expand right panel (Alt+O)"
-        aria-label="Expand right panel" onClick={() => onOpen('ticket')}>
+        aria-label="Expand right panel" onClick={() => onOpen('')}>
         <Icon name="panelRight" size={18} />
       </button>
       {RAIL.map((r) => (

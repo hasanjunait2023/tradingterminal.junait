@@ -78,6 +78,9 @@ function saveCache(key: string, bars: OHLCV[]) {
   catch { /* storage full: memory cache still serves this session */ }
 }
 const barsInFlight = new Map<string, Promise<OHLCV[]>>();
+// Full last fetch per series (persisted cache keeps only the newest 500):
+// a refresh-reseed must repaint the full history, never truncate to 500.
+const fullBars = new Map<string, OHLCV[]>();
 
 function barsEvent(state: 'loading' | 'ok' | 'error', ticker: string, timeframe: string, detail = '') {
   try {
@@ -110,6 +113,24 @@ export function createEngineProvider(accountId: () => string): DataProvider {
     info: () => ({ name: 'MT5', description: 'MetaTrader 5 via the local engine' }) as any,
 
     async getBars(ticker, timeframe, range) {
+      // Instant paint first: if the account list has not arrived yet, the
+      // remembered account's persisted bars still paint NOW (refresh behind
+      // confirms); only a cold series waits for the account + network.
+      const etf0 = engineTf(timeframe);
+      const remembered = accountId() || (() => { try { return localStorage.getItem('tt.account') || ''; } catch { return ''; } })();
+      const isRange0 = range.from != null || range.to != null;
+      if (remembered && !isRange0) {
+        const k0 = barsCacheKey(remembered, ticker, etf0);
+        const c0 = loadCacheStore()[k0];
+        if (c0?.bars.length && !accountId()) {
+          barsEvent('ok', ticker, timeframe);
+          // refresh behind once the real account lands (fire-and-forget)
+          void waitFor(accountId).then((real) => {
+            if (real) window.dispatchEvent(new CustomEvent('tt:bars-refreshed', { detail: { ticker, timeframe } }));
+          }).catch(() => { /* chip/watchdog own failures */ });
+          return (fullBars.get(k0) ?? c0.bars) as OHLCV[];
+        }
+      }
       const acc = await waitFor(accountId);
       if (!acc) {
         warn(`Chart bars for ${ticker} could not load: no account is connected yet. The chart will load when an account connects; use Retry on the chart if it stays blank.`,
@@ -127,11 +148,15 @@ export function createEngineProvider(accountId: () => string): DataProvider {
       if (range.to != null) params.set('to', String(range.to));
 
       const refresh = (): Promise<OHLCV[]> => {
-        const flying = barsInFlight.get(key);
+        // dedupe identical requests only: a range/limit variant must never
+        // join (and receive) another window's bars
+        const flightKey = params.toString();
+        const flying = barsInFlight.get(flightKey);
         if (flying) return flying;
         const run = fetchBars(params, ticker).then((clean) => {
           if (!isRange) {
             const advanced = refreshAdvanced(cached?.bars ?? [], clean);
+            fullBars.set(key, clean);
             saveCache(key, clean);
             if (advanced && plan.kind === 'serve-cache') {
               try {
@@ -142,8 +167,8 @@ export function createEngineProvider(accountId: () => string): DataProvider {
           barsEvent('ok', ticker, timeframe);
           return clean;
         });
-        barsInFlight.set(key, run);
-        const clearFlying = () => barsInFlight.delete(key);
+        barsInFlight.set(flightKey, run);
+        const clearFlying = () => barsInFlight.delete(flightKey);
         run.then(clearFlying, clearFlying); // callers own the error (warn/chip); this only clears dedupe
         return run;
       };
@@ -157,7 +182,7 @@ export function createEngineProvider(accountId: () => string): DataProvider {
             'warn', { source: 'Chart', key: `bars-refresh:${key}` }));
         }
         barsEvent('ok', ticker, timeframe);
-        return cached!.bars as OHLCV[];
+        return (fullBars.get(key) ?? cached!.bars) as OHLCV[];
       }
       barsEvent('loading', ticker, timeframe);
       try {

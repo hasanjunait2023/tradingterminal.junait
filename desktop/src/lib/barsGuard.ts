@@ -32,6 +32,9 @@ export const BARS_CACHE_KEY = 'tt.barsCache.v1';
 export const STALE_TICK_MS = 45_000;
 /** Minimum gap between watchdog reseeds for one symbol/timeframe. */
 export const RESEED_THROTTLE_MS = 90_000;
+/** No tick for this long = quiet/closed market, not a stall: stop reseeding
+ *  (the provider's own re-watch keeps the stream armed for the reopen). */
+export const STALE_QUIET_MS = 600_000;
 
 /** Cache identity ignores limit/range: last-good bars for the series are the
  *  same bars whatever window Vela asked for. */
@@ -101,6 +104,7 @@ export function staleDecision(input: {
 }): 'ok' | 'warn-reseed' | 'wait-throttle' {
   if (input.lastTickAt == null) return 'ok';
   if (input.now - input.lastTickAt < STALE_TICK_MS) return 'ok';
+  if (input.now - input.lastTickAt > STALE_QUIET_MS) return 'ok'; // closed/quiet: no reseed loop
   if (input.now - input.lastReseedAt < RESEED_THROTTLE_MS) return 'wait-throttle';
   return 'warn-reseed';
 }

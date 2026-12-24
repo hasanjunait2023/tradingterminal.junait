@@ -213,7 +213,7 @@ export function ChartPanel({ layout = false as false | string }) {
   // (detail in the warnings centre, not a frontline banner), auto-reseeds on
   // a stale tick stream, and repaints when a background refresh advances.
   const [barsChip, setBarsChip] = useState<null | { kind: 'loading' | 'error'; text: string }>(null);
-  const lastTickAtRef = useRef<number | null>(null);
+  const lastTickRef = useRef<{ sym: string; at: number } | null>(null);
   const lastReseedAtRef = useRef(0);
   const reseedChart = useCallback((why: string) => {
     const ws: any = wsRef.current;
@@ -229,6 +229,7 @@ export function ChartPanel({ layout = false as false | string }) {
   }, []);
   useEffect(() => {
     let loadingTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const onBars = (e: Event) => {
       const d = (e as CustomEvent).detail || {};
       if (d.state === 'loading') {
@@ -239,10 +240,13 @@ export function ChartPanel({ layout = false as false | string }) {
         }), 6_000);
       } else if (d.state === 'ok') {
         if (loadingTimer) clearTimeout(loadingTimer);
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
         setBarsChip(null);
       } else if (d.state === 'error') {
         if (loadingTimer) clearTimeout(loadingTimer);
         setBarsChip({ kind: 'error', text: `Bars failed to load${d.detail ? ` (${d.detail})` : ''} — watchdog retrying` });
+        // the watchdog really retries: reseed in 15s (throttled by reseedChart's stamp)
+        if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; reseedChart('bars load failed'); }, 15_000);
       }
     };
     const onRefreshed = (e: Event) => {
@@ -253,11 +257,15 @@ export function ChartPanel({ layout = false as false | string }) {
     window.addEventListener('tt:chart-bars', onBars);
     window.addEventListener('tt:bars-refreshed', onRefreshed);
     const offTick = onEvent((e) => {
-      if (e.type === 'tick' && e.symbol === getState().activeSymbol) lastTickAtRef.current = Date.now();
+      if (e.type === 'tick') lastTickRef.current = { sym: e.symbol, at: Date.now() };
     });
     const watchdog = setInterval(() => {
+      const lt = lastTickRef.current;
       const decision = staleDecision({
-        now: Date.now(), lastTickAt: lastTickAtRef.current, lastReseedAt: lastReseedAtRef.current,
+        now: Date.now(),
+        // ticks of a previous symbol never judge the current chart
+        lastTickAt: lt && lt.sym === getState().activeSymbol ? lt.at : null,
+        lastReseedAt: lastReseedAtRef.current,
       });
       if (decision === 'warn-reseed') {
         const sym = getState().activeSymbol;
@@ -268,6 +276,7 @@ export function ChartPanel({ layout = false as false | string }) {
     }, 10_000);
     return () => {
       if (loadingTimer) clearTimeout(loadingTimer);
+      if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener('tt:chart-bars', onBars);
       window.removeEventListener('tt:bars-refreshed', onRefreshed);
       offTick();
@@ -340,7 +349,9 @@ export function ChartPanel({ layout = false as false | string }) {
     }
     reflectActive(tab.symbol, tab.timeframe);
     readGridRef.current();
-  }, [reflectActive]);
+    // a restored tab document may predate session lines: re-apply the toggle
+    queueMicrotask(() => applySessionLines(sessionLinesRef.current));
+  }, [reflectActive, applySessionLines]);
 
   const onActivate = useCallback((id: string) => {
     const s = tabsRef.current;

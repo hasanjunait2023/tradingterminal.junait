@@ -45,6 +45,8 @@ describe('blank-chart guard: stall simulation (Boss screenshot regression)', () 
     assert.equal(staleDecision({ now: 100_000, lastTickAt: 90_000, lastReseedAt: 0 }), 'ok');
     assert.equal(staleDecision({ now: 200_000, lastTickAt: 100_000, lastReseedAt: 0 }), 'warn-reseed');
     assert.equal(staleDecision({ now: 200_000, lastTickAt: 100_000, lastReseedAt: 180_000 }), 'wait-throttle');
+    // quiet/closed market (>10m no tick): never a reseed/warn loop
+    assert.equal(staleDecision({ now: 2_000_000, lastTickAt: 100_000, lastReseedAt: 0 }), 'ok');
   });
 });
 

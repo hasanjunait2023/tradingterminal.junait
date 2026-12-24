@@ -98,7 +98,7 @@ export function OrderFlowPanel() {
     smoothSigma, rulerOn,
     // ruler endpoints + last drawn geometry live in refs: mouse-move never touches React state
     ruler: null as null | { a: RulerPoint; b: RulerPoint; dragging: boolean },
-    geom: null as null | { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number },
+    geom: null as null | { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number; profL?: number },
   });
   ui.current.mode = mode; ui.current.showDom = showDom; ui.current.showDepth = showDepth; ui.current.book = book;
   ui.current.showTape = showTape; ui.current.tapeHead = tapeHead; ui.current.profileScope = profileScope;
@@ -222,7 +222,7 @@ export function OrderFlowPanel() {
       const g = ui.current.geom;
       if (!g) return null;
       const r = cv.getBoundingClientRect();
-      const x = e.clientX - r.left, y = e.clientY - r.top;
+      const x = e.clientX - r.left - (g.profL ?? 0), y = e.clientY - r.top;
       if (x < 0 || x >= g.mainW || y < 0 || y >= g.mainH) return null;
       return {
         t: g.now - (g.mainW - RIGHT_PAD - x) * g.msPerPx,
@@ -375,7 +375,7 @@ interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | n
 interface HeatUi {
   smoothSigma: number; rulerOn: boolean;
   ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
-  geom: { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number } | null;
+  geom: { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number; profL?: number } | null;
 }
 
 function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D, cache: HeatCache,
@@ -427,7 +427,9 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     const visBars = mode === 'heatmap'
       ? m.bars.filter((b) => b.t >= m.nowMs() - v.timeOff - mainW * v.msPerPx)
       : m.bars.slice(Math.max(0, m.bars.length - Math.ceil(mainW / Math.max(24, v.barW)) - Math.floor(v.barOff)));
-    const key = `${profileScope}|${win?.startMs}|${m.bars.length}|${lastBar?.t}|${lastBar?.volume}|${visBars.length}|${m.profile.size}`;
+    // developing-bar volume changes per tick: bucket to 2s so the profile
+    // aggregation never runs per frame (no-lag rule)
+    const key = `${profileScope}|${win?.startMs}|${m.bars.length}|${lastBar?.t}|${Math.floor(m.nowMs() / 2000)}|${visBars.length}|${m.profile.size}`;
     if (cache.profKey !== key) {
       cache.profKey = key;
       cache.profSession = win
@@ -454,7 +456,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     const y = Math.round(rowY(p)) + 0.5;
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mainW, y); ctx.stroke();
   }
-  heatUi.geom = { mainW, mainH, center: v.center, rowH: v.rowH, step, now: m.nowMs() - v.timeOff, msPerPx: v.msPerPx };
+  heatUi.geom = { mainW, mainH, center: v.center, rowH: v.rowH, step, now: m.nowMs() - v.timeOff, msPerPx: v.msPerPx, profL };
   if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, cache, mainW, mainH, m, v, topRow, nRows, rowY, book, heatUi.smoothSigma);
   else if (mode === 'tpo') drawTpo(ctx, mainW, mainH, m, v, rowY);
   else drawFootprint(ctx, mainW, mainH, m, v, rowY, cluster, fx.ratio);
