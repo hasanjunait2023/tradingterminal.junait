@@ -130,9 +130,10 @@ export function PineTiles() {
       <div className="pine-tiles-empty">
         <p><b>No tiles yet.</b> A Pine script can draw up to 3 tiles here, outside the chart.</p>
         <p className="muted">
-          Title a plot <code>tile:chart:RSI</code> for a chart tile or <code>tile:table:ATR</code> for a
-          table row (latest value). Group with <code>tile:chart:Momentum:MACD</code>. Then run the script
-          from the Strategy tester — tiles are a snapshot of that run; re-run to refresh.
+          In Pine: <code>tile.chart("Momentum", "MACD", macdLine)</code> for a chart tile,{' '}
+          <code>tile.table("Levels", "ATR", ta.atr(14))</code> for a table row (latest value).
+          Titling a plot <code>tile:chart:RSI</code> / <code>tile:table:ATR</code> works too.
+          Then run the script from the Strategy tester — tiles are a snapshot of that run; re-run to refresh.
         </p>
       </div>
     );

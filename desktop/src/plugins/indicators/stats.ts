@@ -152,20 +152,53 @@ const basketOf = (v: unknown) => String(v || BASKET).split(',').map((s) => s.tri
 /** Align basket series to the chart's bar times: per chart bar, each symbol's bar change sign and volume.
  *  One time->index map per series (built once), so alignment is O(bars * symbols) map hits instead of a
  *  binary search per bar per symbol. A symbol with no bar at that time (holiday, gap) is simply absent
- *  from that bar's count; unchanged symbols are counted separately and join neither side. */
+ *  from that bar's count; unchanged symbols are counted separately and join neither side.
+ *  `upVolN`/`dnVolN` are the same volumes normalised by each symbol's own mean bar volume, so a
+ *  high-tick-volume symbol (XAUUSD beside the FX majors) cannot swamp the basket sum.
+ *  Junk bars never poison the sums: a non-finite close makes the symbol absent for that bar (not
+ *  "unchanged"), and a missing/non-finite/negative volume contributes 0 — one NaN volume used to
+ *  turn the cumulative CVI NaN for every later bar. */
 export function basketMoves(b: readonly Bar[], series: Bar[][]) {
-  const indexed = series.map((s) => ({ s, at: new Map(s.map((x, i) => [x.time, i])) }));
+  const indexed = series.map((s) => {
+    let volSum = 0, volN = 0;
+    for (const x of s) if (Number.isFinite(x.volume) && x.volume! > 0) { volSum += x.volume!; volN++; }
+    return { s, at: new Map(s.map((x, i) => [x.time, i])), meanVol: volN ? volSum / volN : 0 };
+  });
   return b.map((x) => {
-    let adv = 0, dec = 0, unch = 0, upVol = 0, dnVol = 0;
-    for (const { s, at } of indexed) {
+    let adv = 0, dec = 0, unch = 0, upVol = 0, dnVol = 0, upVolN = 0, dnVolN = 0;
+    for (const { s, at, meanVol } of indexed) {
       const i = at.get(x.time);
       if (i == null || i <= 0) continue;
       const d = s[i]!.close - s[i - 1]!.close;
-      if (d > 0) { adv++; upVol += s[i]!.volume ?? 0; }
-      else if (d < 0) { dec++; dnVol += s[i]!.volume ?? 0; }
+      if (!Number.isFinite(d)) continue;
+      const raw = s[i]!.volume;
+      const vol = Number.isFinite(raw) && raw! > 0 ? raw! : 0;
+      const volN = meanVol > 0 ? vol / meanVol : 0;
+      if (d > 0) { adv++; upVol += vol; upVolN += volN; }
+      else if (d < 0) { dec++; dnVol += vol; dnVolN += volN; }
       else unch++;
     }
-    return { adv, dec, unch, upVol, dnVol };
+    return { adv, dec, unch, upVol, dnVol, upVolN, dnVolN };
+  });
+}
+
+/**
+ * Cumulative Volume Index over a basket: cumulative (advancing volume − declining volume),
+ * TradingView's breadth formula with the basket standing in for the exchange (FX/crypto have
+ * no exchange breadth — same basis as the A/D rows). `Normalised` sums each symbol's volume
+ * relative to its own mean, so basket members weigh comparably despite different tick-volume
+ * scales. Null until the first bar that actually contributes volume: a flat 0 before any data
+ * (or with volume-less bars only) would read as a real, balanced CVI.
+ */
+export function cumulativeVolumeIndexValues(b: readonly Bar[], series: Bar[][], mode: string): Num[] {
+  const norm = mode === 'Normalised';
+  let run = 0, started = false;
+  return basketMoves(b, series).map((m) => {
+    const up = norm ? m.upVolN : m.upVol, dn = norm ? m.dnVolN : m.dnVol;
+    if (!started && up + dn <= 0) return null;
+    started = true;
+    run += up - dn;
+    return run;
   });
 }
 
@@ -191,13 +224,12 @@ export const advanceDecline: Spec = {
 
 export const cumulativeVolumeIndex: Spec = {
   type: 'tt.cumulative-volume-index', title: 'Cumulative Volume Index (basket)', short: 'CVI', overlay: false,
-  inputs: basketInputs,
+  inputs: [...basketInputs, { key: 'mode', title: 'Volume', type: 'string', defval: 'Raw', options: ['Raw', 'Normalised'] }],
   series: (i, c) => basketOf(i.basket).map((symbol) => ({ symbol, timeframe: c.timeframe })),
-  compute: (b, _i, env) => {
-    let run = 0;
-    const v = basketMoves(b, Object.values(env.series)).map((m) => (run += m.upVol - m.dnVol));
-    return { plots: [{ title: 'CVI', values: v, color: C.blue }] };
-  },
+  compute: (b, i, env) => ({
+    plots: [{ title: 'CVI', values: cumulativeVolumeIndexValues(b, Object.values(env.series), str(i.mode, 'Raw')), color: C.blue }],
+    levels: [{ price: 0, style: 'dashed' }],
+  }),
 };
 
 /**
