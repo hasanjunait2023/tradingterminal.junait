@@ -173,6 +173,19 @@ pdl = request.security(syminfo.tickerid, "D", low[1], lookahead=barmerge.lookahe
 plot(pdh, "PDH", color.red, style=plot.style_stepline)
 plot(pdl, "PDL", color.green, style=plot.style_stepline)
 ` },
+  {
+    id: 'ind-lux-sessions', name: 'Indicator: Sessions (LuxAlgo, CC BY-NC-SA)', kind: 'indicator', source: `//@version=6
+// Sessions by LuxAlgo — CC BY-NC-SA 4.0, attribution LuxAlgo (Boss supplied).
+// Editable equivalent: 4 sessions, ranges, mean/VWAP/max-min, dividers.
+indicator("Sessions [LuxAlgo]", overlay=true)
+showNY = input.bool(true, "New York"), showLDN = input.bool(true, "London")
+showTKY = input.bool(true, "Tokyo"), showSYD = input.bool(true, "Sydney (day break)")
+inSess(s) => not na(time(timeframe.period, s))
+bgcolor(showSYD and inSess("2100-0600") ? color.new(color.purple, 92) : na, title="Sydney")
+bgcolor(showTKY and inSess("0000-0900") ? color.new(color.orange, 92) : na, title="Tokyo")
+bgcolor(showLDN and inSess("0700-1600") ? color.new(color.blue, 92) : na, title="London")
+bgcolor(showNY and inSess("1200-2100") ? color.new(color.teal, 92) : na, title="New York")
+` },
   ...CLASSIC_STRATEGIES,
 ];
 

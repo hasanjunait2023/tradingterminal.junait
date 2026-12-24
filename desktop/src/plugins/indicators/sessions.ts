@@ -344,4 +344,63 @@ export const sessionBreaks: Spec = {
   },
 };
 
-export const SESSION_SPECS: Spec[] = [tradingSessions, sessionBreaks, twap, averageDailyRange, vwapAutoAnchored, relativeVolumeAtTime, sessionVolumeProfile, multiTimePeriod, visibleAveragePrice];
+
+/** LuxAlgo Sessions equivalent (Boss supplied Pine v6, CC BY-NC-SA 4.0 —
+ *  attribution: LuxAlgo; native reimplementation, editable inputs):
+ *  4 session ranges NY/London/Tokyo/Sydney, mean + VWAP + max/min,
+ *  dividers, Sydney daily divider (new day, BD label), dashboard label. */
+export const luxSessions: Spec = {
+  type: 'tt.lux-sessions', title: 'Sessions (LuxAlgo)', short: 'Lux Sessions', overlay: true,
+  inputs: [
+    { key: 'Sydney', title: 'Sydney (day break 3:00 AM BD)', type: 'bool', defval: true },
+    { key: 'Tokyo', title: 'Tokyo', type: 'bool', defval: true },
+    { key: 'London', title: 'London', type: 'bool', defval: true },
+    { key: 'New York', title: 'New York', type: 'bool', defval: true },
+    { key: 'mean', title: 'Mean line', type: 'bool', defval: true },
+    { key: 'vwap', title: 'Session VWAP', type: 'bool', defval: true },
+    { key: 'maxmin', title: 'Max/min lines', type: 'bool', defval: true },
+    { key: 'dashboard', title: 'Dashboard', type: 'bool', defval: true },
+    { key: 'days', title: 'Days shown', type: 'int', defval: 7, min: 1, max: 60 },
+  ],
+  compute: (b, i) => {
+    if (!b.length) return {};
+    const boxes: Box[] = []; const segs: Seg[] = []; const labels: Label[] = [];
+    const vwap: Num[] = new Array(b.length).fill(null);
+    const cutoff = b[b.length - 1]!.time - num(i.days, 7) * DAY;
+    const dash: string[] = [];
+    for (const [name, s] of Object.entries(SESSIONS)) {
+      if (!bool(i[name], true)) continue;
+      let k = 0;
+      while (k < b.length) {
+        if (b[k]!.time < cutoff || !inSession(b[k]!.time, s)) { k++; continue; }
+        const a = k; let hi = -Infinity, lo = Infinity, pv = 0, vv = 0, sum = 0;
+        while (k < b.length && inSession(b[k]!.time, s) && b[k]!.time - b[a]!.time < DAY) {
+          hi = Math.max(hi, b[k]!.high); lo = Math.min(lo, b[k]!.low);
+          const vol = b[k]!.volume ?? 1; pv += hlc3([b[k]!])[0]! * vol; vv += vol; sum += b[k]!.close;
+          vwap[k] = vv ? pv / vv : null; k++;
+        }
+        const z = k - 1; const mean = sum / Math.max(1, z - a + 1);
+        boxes.push({ left: a, right: z, top: hi, bottom: lo, bg: s.color, border: s.color.replace('0.08', '0.7'), text: name });
+        if (bool(i.mean, true)) segs.push({ x1: a, y1: mean, x2: z, y2: mean, color: s.color.replace('0.08', '0.9'), width: 1, style: 'dashed' });
+        if (bool(i.maxmin, true)) {
+          segs.push({ x1: a, y1: hi, x2: z, y2: hi, color: s.color.replace('0.08', '0.9'), width: 1, style: 'solid' });
+          segs.push({ x1: a, y1: lo, x2: z, y2: lo, color: s.color.replace('0.08', '0.9'), width: 1, style: 'solid' });
+        }
+        if (z >= b.length - 2 || (a <= b.length - 1 && z === b.length - 1)) dash.push(`${name} H ${hi} L ${lo}`);
+      }
+    }
+    // Sydney daily divider = session-break main line
+    const hits = sessionBreakBars(b, SESSION_BREAKS, cutoff);
+    let hiAll = -Infinity, loAll = Infinity;
+    for (const bar of b) { hiAll = Math.max(hiAll, bar.high); loAll = Math.min(loAll, bar.low); }
+    for (const h of hits) {
+      segs.push({ x1: h.index, y1: loAll, x2: h.index, y2: hiAll, color: h.color, width: h.main ? 2 : 1, style: h.main ? 'solid' : 'dashed', extend: 'both' });
+      labels.push({ index: h.index, price: hiAll, text: h.main ? `Sydney · new day ${h.bd ?? ''}` : `${h.name} ${h.bd ?? ''}`, color: h.color, style: 'label_down' });
+    }
+    if (bool(i.dashboard, true) && dash.length)
+      labels.push({ index: b.length - 1, price: hiAll, text: dash.join(' | '), color: '#ffffff', style: 'label_down' });
+    return { boxes, segs, labels, plots: bool(i.vwap, true) ? [{ title: 'Session VWAP', values: vwap, color: C.orange, width: 1 }] : [] };
+  },
+};
+
+export const SESSION_SPECS: Spec[] = [tradingSessions, luxSessions, sessionBreaks, twap, averageDailyRange, vwapAutoAnchored, relativeVolumeAtTime, sessionVolumeProfile, multiTimePeriod, visibleAveragePrice];
