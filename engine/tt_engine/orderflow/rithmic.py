@@ -34,6 +34,20 @@ DEFAULT_EXCHANGE = {
 }
 _MONTH = re.compile(r"^([A-Z0-9]{1,4}?)([FGHJKMNQUVXZ]\d{1,2})$")
 
+# Exchange minimum price increment per root. The footprint/DOM/heatmap row step defaults to
+# this (ATAS-style one row per tick) instead of the generic price/1000 auto step, so a Rithmic
+# GC stream rows at 0.10 exactly like the same feed in ATAS. Boss can still override the row
+# size in the Order flow panel; the calculation path is identical either way.
+TICK_SIZE = {
+    "GC": 0.1, "MGC": 0.1, "SI": 0.005, "SIL": 0.005, "HG": 0.0005,
+    "CL": 0.01, "MCL": 0.01, "NG": 0.001, "QM": 0.01,
+    "ES": 0.25, "MES": 0.25, "NQ": 0.25, "MNQ": 0.25, "RTY": 0.1, "M2K": 0.1,
+    "YM": 1.0, "MYM": 1.0, "ZB": 0.03125, "ZN": 0.015625, "ZF": 0.0078125,
+    "ZC": 0.25, "ZS": 0.25, "ZW": 0.25,
+    "6E": 0.00005, "M6E": 0.0001, "6B": 0.0001, "6J": 0.0000005,
+    "6A": 0.0001, "6C": 0.0001, "6S": 0.0001,
+}
+
 
 def parse_symbol(text: str) -> tuple[str, str, bool]:
     """'GC' -> ('GC','COMEX',front=True); 'GCG7.COMEX' -> ('GCG7','COMEX',False); 'ES' -> ('ES','CME',True)."""
@@ -112,6 +126,8 @@ def parse_book(d: dict) -> tuple[list[tuple[float, float]], list[tuple[float, fl
 class RithmicSource:
     def __init__(self, symbol: str, cfg: Any, get_secret: Callable[[str], Optional[str]]) -> None:
         self.symbol, self.exchange, self.front = parse_symbol(symbol)
+        m = _MONTH.match(self.symbol)
+        self.tick_size: Optional[float] = TICK_SIZE.get(m.group(1) if m else self.symbol)
         self.name = "rithmic"
         self.cfg = cfg
         self.get_secret = get_secret

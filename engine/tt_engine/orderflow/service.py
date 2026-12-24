@@ -62,7 +62,11 @@ class Stream:
 
     def ensure_agg(self, price: float) -> FootprintAggregator:
         if self.agg is None:
-            step = self.step or auto_step(price)
+            # Feed-agnostic: every source normalizes to Trade/Book and runs this same
+            # aggregator/analytics. Row step precedence: Boss's explicit step, then the
+            # source's exchange tick (Rithmic GC = 0.10, ATAS-style), then generic auto.
+            tick = getattr(self.source, "tick_size", None)
+            step = self.step or (tick if tick and tick > 0 else auto_step(price))
             self.agg = FootprintAggregator(self.bar_ms, step)
         return self.agg
 
@@ -89,6 +93,7 @@ class Stream:
         b, a = self.book.best()
         out = {
             "key": self.key, "source": self.source.name, "symbol": self.source.symbol,
+            "tick_size": getattr(self.source, "tick_size", None),
             "status": self.status, "detail": self.detail,
             "footprint": agg.snapshot() if agg else None,
             "big_trade": agg.big_trade if agg else 0,

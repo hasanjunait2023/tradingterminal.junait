@@ -130,6 +130,54 @@ def test_rithmic_without_setup_reports_error():
     assert st and st[0][0] == "error"
 
 
+def test_feed_agnostic_binance_vs_rithmic_identical():
+    """Boss 2026-12-24: Rithmic feed connect করলে ATAS-style indicators একই কাজ করবে।
+    Same prints through Binance parse and Rithmic parse must give byte-identical
+    footprint/CVD/profile/analytics/book — one calculation path for every feed."""
+    from tt_engine.orderflow import analytics
+    from tt_engine.orderflow.rithmic import parse_book, parse_trade
+    t0 = 1_700_000_040_000
+    prints = [  # (offset_ms, price, qty, aggressor_buy)
+        (1_000, 2650.1, 3, True), (2_000, 2650.2, 5, True), (3_000, 2650.1, 2, False),
+        (4_000, 2650.3, 7, True), (5_000, 2650.2, 4, False), (61_000, 2650.4, 6, True),
+        (62_000, 2650.3, 1, False), (63_000, 2650.5, 8, True),
+    ]
+    binance = [parse_agg_trade({"T": t0 + o, "p": str(p), "q": str(q), "m": not buy})
+               for o, p, q, buy in prints]
+    rithmic = [parse_trade({"trade_price": p, "trade_size": q, "aggressor": 1 if buy else 2,
+                            "ssboe": (t0 + o) // 1000, "usecs": ((t0 + o) % 1000) * 1000})
+               for o, p, q, buy in prints]
+    assert binance == rithmic  # normalized Trade identical
+    snaps, anas = [], []
+    for trades in (binance, rithmic):
+        agg = FootprintAggregator(60_000, 0.1)
+        agg.extend(trades)
+        book = Book()
+        book.reset([(2650.4, 12), (2650.3, 9)], [(2650.5, 11), (2650.6, 20)])
+        snaps.append((agg.snapshot(), book.top(80)))
+        anas.append(analytics.compute(list(agg.bars), 0.1, book))
+    assert snaps[0] == snaps[1] and anas[0] == anas[1]
+    bids, asks, clear = parse_book({"update_type": "SNAPSHOT_IMAGE", "bid_price": [2650.4, 2650.3],
+                                    "bid_size": [12, 9], "ask_price": [2650.5, 2650.6], "ask_size": [11, 20]})
+    book2 = Book()
+    book2.reset(bids, asks)
+    assert not clear and book2.top(80) == snaps[0][1]
+
+
+def test_rithmic_tick_size_rows_like_atas():
+    from tt_engine.config import RithmicConfig
+    from tt_engine.orderflow.rithmic import RithmicSource
+    from tt_engine.orderflow.service import Stream
+    src = RithmicSource("GC", RithmicConfig(), lambda ref: None)
+    assert src.tick_size == 0.1
+    assert RithmicSource("MGCG7.COMEX", RithmicConfig(), lambda ref: None).tick_size == 0.1
+    assert RithmicSource("ES", RithmicConfig(), lambda ref: None).tick_size == 0.25
+    st = Stream(key="rithmic:GC:60000:auto", source=src, bar_ms=60_000, step=None)
+    assert st.ensure_agg(2650.0).step == 0.1  # not auto_step(2650) == 2
+    st2 = Stream(key="rithmic:GC:60000:0.5", source=src, bar_ms=60_000, step=0.5)
+    assert st2.ensure_agg(2650.0).step == 0.5  # Boss explicit step wins
+
+
 def test_bench_refuses_non_demo(tmp_path):
     from types import SimpleNamespace
     from tt_engine import bench

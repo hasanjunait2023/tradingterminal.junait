@@ -34,6 +34,28 @@ prints "rithmic first tick fields: [...]" once. If PASS fails with trades = 0 wh
 those field names with `parse_trade` / `parse_book` in `engine/tt_engine/orderflow/rithmic.py`, add the missing
 name to the `_g(...)` lists, add a case to `tests/test_orderflow.py::test_rithmic_parsing`, run pytest, re-run the check.
 
+## Same indicators on every feed (Boss order 2026-12-24)
+The order-flow engine is feed-agnostic by construction: every source (Binance spot/futures,
+Bybit, OKX, Rithmic, replay, simulator) normalizes its prints into the same `Trade`
+(time, price, qty, aggressor-buy) and book levels, and one shared path
+(`FootprintAggregator` + `Book` + `analytics`) computes footprint/cluster, delta/CVD,
+volume profile/POC/HVN, DOM, heatmap, imbalances, absorption hints and walls.
+So when the Rithmic feed is connected, the ATAS-style indicators work exactly as they do
+on Binance — only the data changes (real CME trades/book instead of crypto), never the
+calculation. Proven by `test_feed_agnostic_binance_vs_rithmic_identical`: identical prints
+through the Binance and Rithmic parsers give byte-identical footprint/CVD/profile/
+analytics/book output.
+
+Row size: with step = auto, a Rithmic stream rows at the exchange tick (GC/MGC 0.10,
+ES/NQ 0.25, CL 0.01, SI 0.005, …) like ATAS one-row-per-tick, instead of the generic
+price/1000 step. Type a number in the Order flow row-size box to override.
+
+MT5 note: an MT5 FX/gold CFD feed carries quote ticks, not exchange trades or a central
+book, so there is no honest MT5 aggressor/DOM to feed this engine — MT5 symbols follow
+their mapped venue instead (XAUUSD → Rithmic GC, BTCUSD → Binance, see the Mapping table),
+labelled proxy. If a real trade/book source is ever added, it plugs into the same
+`Trade`/`Book` contract and inherits every indicator unchanged.
+
 ## Limits
 - Live data only for now: the footprint starts when the stream starts (Rithmic history needs its history plant).
 - Rithmic allows a login in a limited number of places at once; if R|Trader or another platform uses the same
