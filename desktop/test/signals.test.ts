@@ -67,3 +67,13 @@ test('scorePct clamps to a bar width', () => {
   assert.equal(scorePct(-5), 0);
   assert.equal(scorePct(null), null);
 });
+
+test('chart symbol normalization: every pair form opens (Boss USD/JPY click)', async () => {
+  const { normalizeChartSymbol } = await import('../src/panels/signals.ts');
+  for (const [raw, want] of [['USD/JPY','USDJPY'],['eur-usd','EURUSD'],['GBP/USD','GBPUSD'],
+    ['XAU/USD','XAUUSD'],['Gold','XAUUSD'],['Silver','XAGUSD'],['BTC/USD','BTCUSD'],
+    ['USOIL','USOIL'],['WTI','USOIL'],['nzd/jpy','NZDJPY']] as const)
+    assert.equal(normalizeChartSymbol(raw), want, raw);
+  const s = normalizeSignal({ go: [{ symbol: 'USD/JPY', chart_symbol: 'USD/JPY', side: 'buy', score: 80 }] })!;
+  assert.equal(s.go[0].chart_symbol, 'USDJPY');
+});

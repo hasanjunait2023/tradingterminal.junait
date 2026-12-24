@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BARS_DEADLINE_MS, attemptBudget, barsCacheKey, isEmptyBars, parseBarsCache,
@@ -71,4 +71,13 @@ describe('blank-chart guard: persisted cache survives renderer restart', () => {
     assert.equal(refreshAdvanced([], [bar(1)]), true);
     assert.equal(refreshAdvanced([bar(1)], []), false);
   });
+});
+
+test('live-edge stall: ticks flowing, bar frozen (BTCUSD 1m freeze)', async () => {
+  const { liveEdgeStalled } = await import('../src/lib/barsGuard.ts');
+  const now = 1_700_000_000_000;
+  assert.equal(liveEdgeStalled({ now, barTime: now - 5 * 60_000, lastTickAt: now - 2_000, tfMs: 60_000 }), true);
+  assert.equal(liveEdgeStalled({ now, barTime: now - 60_000, lastTickAt: now - 2_000, tfMs: 60_000 }), false);
+  assert.equal(liveEdgeStalled({ now, barTime: now - 5 * 60_000, lastTickAt: now - 5 * 60_000, tfMs: 60_000 }), false); // quiet
+  assert.equal(liveEdgeStalled({ now, barTime: null, lastTickAt: now, tfMs: 60_000 }), false);
 });

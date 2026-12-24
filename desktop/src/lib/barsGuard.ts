@@ -109,6 +109,21 @@ export function staleDecision(input: {
   return 'warn-reseed';
 }
 
+/** Live-edge stall (Boss 2026-12-24 BTCUSD 1m: candles stopped, price label
+ *  kept moving): ticks flow but the forming bar never advances — e.g. tick
+ *  buckets older than the seeded bar (broker clock skew) are ignored forever,
+ *  and the no-tick watchdog never fires because ticks ARE arriving. Decision:
+ *  bar older than 2 timeframes while ticks arrived within the last timeframe
+ *  = stall -> full reseed + re-watch. Quiet market (no recent tick) is not
+ *  this; the no-tick watchdog owns that. */
+export function liveEdgeStalled(input: {
+  now: number; barTime: number | null; lastTickAt: number; tfMs: number;
+}): boolean {
+  if (input.barTime == null || input.tfMs <= 0) return false;
+  return input.now - input.barTime > 2 * input.tfMs
+    && input.now - input.lastTickAt < input.tfMs;
+}
+
 /** A background refresh only needs a chart reseed when it actually moved the
  *  series forward (newer last bar) — otherwise reseeding would loop. */
 export function refreshAdvanced(cached: GuardBar[], fresh: GuardBar[]): boolean {

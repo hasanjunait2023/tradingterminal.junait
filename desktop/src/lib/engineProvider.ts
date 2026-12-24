@@ -7,7 +7,7 @@ import { asArray } from './payload';
 import { isTransientBarsError } from './barsRetry';
 import {
   BARS_BACKOFF_MS, BARS_CACHE_KEY, attemptBudget, barsCacheKey, isEmptyBars,
-  parseBarsCache, planBarsFetch, putBarsCache, refreshAdvanced,
+  liveEdgeStalled, parseBarsCache, planBarsFetch, putBarsCache, refreshAdvanced,
   type BarsCacheStore, type CachedSeries,
 } from './barsGuard';
 
@@ -238,14 +238,30 @@ export function createEngineProvider(accountId: () => string): DataProvider {
       watch(acc, ticker, true, true); // visible chart: tick priority over watchlist
       // Watchdog: no tick for 20s (pipe stall, worker restart) -> re-watch + reseed
       // so the chart recovers itself instead of hanging blank (2026-12-22 night).
+      let lastStallFixAt = 0;
       const watchdog = setInterval(() => {
-        if (!alive || Date.now() - lastTickAt < 20_000) return;
-        lastTickAt = Date.now();
+        if (!alive) return;
+        const now = Date.now();
+        // Live-edge stall: ticks flowing but bar not advancing (BTCUSD 1m
+        // freeze) — full history reseed + re-watch, throttled, never silent.
+        if (liveEdgeStalled({ now, barTime: bar?.time ?? null, lastTickAt, tfMs: minutes * 60_000 })
+            && now - lastStallFixAt > 60_000) {
+          lastStallFixAt = now;
+          watch(acc, ticker, true, true);
+          void seed();
+          try { window.dispatchEvent(new CustomEvent('tt:bars-refreshed', { detail: { ticker, timeframe } })); } catch { /* non-DOM */ }
+          return;
+        }
+        if (now - lastTickAt < 20_000) return;
+        lastTickAt = now;
         watch(acc, ticker, true, true);
         void seed();
       }, 10_000);
       const off = onEvent((e) => {
-        if (e.type !== 'tick' || e.account_id !== acc || e.symbol !== ticker) return;
+        if (e.type !== 'tick' || e.account_id !== acc) return;
+        const tickSym = String(e.symbol || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        const wantSym = ticker.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        if (tickSym !== wantSym && !tickSym.startsWith(wantSym)) return;
         const price: number = e.bid;
         const sig = `${e.time_ms}|${e.bid}`;
         if (sig === lastTick) return; // the engine polls; count each tick once (tick charts depend on it)

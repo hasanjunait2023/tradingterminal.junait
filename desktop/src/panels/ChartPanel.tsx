@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { VelaWorkspace, registerLayout } from '@luxalgo/vela/workspace';
 import { createEngineProvider } from '../lib/engineProvider';
 import { attachWorkspace, detachWorkspace, syncOrderLines } from '../lib/chartBridge';
-import { getState, setState, toast, warn } from '../lib/store';
-import { onEvent } from '../lib/api';
+import { EMPTY, getState, setState, toast, useApp, warn } from '../lib/store';
+import { contract, onEvent } from '../lib/api';
 import { staleDecision } from '../lib/barsGuard';
 import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
@@ -11,7 +11,7 @@ import { ScreenshotMenu } from './ScreenshotMenu';
 import { gridTradeTarget, overlayRect, type RectLike } from './gridTrade';
 import { PersistGuard, VELA_PERSIST_KEY, persistWriterId } from '../lib/persistGuard';
 import { ChartTabsBar } from './ChartTabsBar';
-import { TOOL_GROUPS, FAV_KEY, parseFavourites, toggleFavourite, moveFavourite, toolLabel } from './drawingTools';
+import { TOOL_GROUPS, FAV_KEY, parseFavourites, toggleFavourite, moveFavourite, toolIcon, toolLabel } from './drawingTools';
 import {
   CROSSHAIR_MODE_EVENT, CROSSHAIR_MODE_KEY, applyCrosshairMode, parseCrosshairMode,
   type CrosshairMode,
@@ -604,9 +604,10 @@ export function ChartPanel({ layout = false as false | string }) {
   }, [tabsEnabled, onOpenPair]);
 
   const chart = (
-    <div className="chart-wrap" ref={wrap}>
+    <div className="chart-wrap" ref={wrap} onContextMenu={(e) => { e.preventDefault(); window.dispatchEvent(new CustomEvent('tt:open-alert', { detail: {} })); }} title="Right-click: add alert">
       <div ref={host} className="chart-host" />
       <ScreenshotMenu ws={wsObj} wrap={wrap} />
+      <ChartPositionChips />
       {barsChip && (
         <div className={`chart-bars-chip ${barsChip.kind}`} role="status">
           <span>{barsChip.text}</span>
@@ -623,7 +624,7 @@ export function ChartPanel({ layout = false as false | string }) {
               onDrop={(e) => { e.preventDefault(); applyFavs(moveFavourite(favs, e.dataTransfer.getData('text/plain'), i)); }}>
               <button title={toolLabel(t)} onClick={() => {
                 try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ }
-              }}>{toolLabel(t)}</button>
+              } aria-label={toolLabel(t)}><span aria-hidden>{toolIcon(t)}</span></button>
               <button className="fav-x" title={`Remove ${toolLabel(t)} from favourites`}
                 onClick={() => applyFavs(toggleFavourite(favs, t))}>×</button>
             </span>
@@ -656,6 +657,32 @@ export function ChartPanel({ layout = false as false | string }) {
         sessionLines={sessionLines} onSessionLines={toggleSessionLines}
         onFavArm={(t) => { try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ } }} />
       {chart}
+    </div>
+  );
+}
+
+/** Close from chart (Boss 2026-12-24): position chips on the chart, confirm first. */
+export function ChartPositionChips() {
+  const acc = useApp((st) => st.activeAccount);
+  const sym = useApp((st) => st.activeSymbol);
+  const list = useApp((st) => st.positions[st.activeAccount] || EMPTY);
+  const mine = list.filter((p: any) => p.symbol === sym);
+  if (!mine.length) return null;
+  return (
+    <div className="chart-pos-chips" aria-label="Open positions on this chart">
+      {mine.map((p: any) => (
+        <span key={p.ticket} className="chart-pos-chip">
+          {p.side === 'buy' ? 'Buy' : 'Sell'} {p.volume} · {p.profit >= 0 ? '+' : ''}{Number(p.profit).toFixed(2)}
+          <button type="button" aria-label={`Close ${p.symbol} position`} title="Close position"
+            onClick={async () => {
+              if (!confirm(`Close ${p.side} ${p.volume} ${p.symbol} at market?`)) return;
+              try { const r: any = await contract.closePosition(acc, p.ticket);
+                if (r?.ok === false) throw new Error(r.message || 'refused');
+                toast(`Closed ${p.symbol}`, 'good');
+              } catch (e: any) { toast(`Close failed: ${e.message}`, 'bad'); }
+            }}>✕</button>
+        </span>
+      ))}
     </div>
   );
 }

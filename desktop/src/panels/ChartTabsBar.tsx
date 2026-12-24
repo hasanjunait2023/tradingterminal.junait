@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { getState } from '../lib/store';
 import { StaleNote, loadError } from './PanelState';
 import { LAYOUT_ROWS, type ChartTab, type LinkState, type TabsState } from './chartTabs';
-import { moveFavourite, toggleFavourite, toolLabel, toolShortLabel } from './drawingTools';
+import { moveFavourite, toggleFavourite, toolLabel, toolIcon } from './drawingTools';
 import { CROSSHAIR_MODES, type CrosshairMode } from './crosshairMode';
 import { PairIcon } from './PairIcon';
 import { Icon } from './Icon';
@@ -116,7 +116,7 @@ export function ChartTabsBar(p: Props) {
               onDragStart={(e) => e.dataTransfer.setData('text/plain', t)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => { e.preventDefault(); p.onFavs?.(moveFavourite(p.favs!, e.dataTransfer.getData('text/plain'), i)); }}>
-              <button title={toolLabel(t)} onClick={() => p.onFavArm?.(t)}>{toolShortLabel(t)}</button>
+              <button title={toolLabel(t)} aria-label={toolLabel(t)} onClick={() => p.onFavArm?.(t)}><span aria-hidden>{toolIcon(t)}</span></button>
               <button className="fav-x" title={`Remove ${toolLabel(t)} from favourites`}
                 onClick={() => p.onFavs?.(toggleFavourite(p.favs!, t))}>×</button>
             </span>

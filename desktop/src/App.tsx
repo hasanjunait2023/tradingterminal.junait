@@ -228,6 +228,15 @@ export function App() {
     const found = bottomGroup();
     setHasBottom(!!found);
     if (!found) return;
+    // Fully minimized (Boss 2026-12-24): hide the dock group entirely so no
+    // empty space remains — chart takes the height, slim bar reopens it.
+    // (setSize to 38px left dockview minimum-height empty content behind.)
+    const groupPanels: any[] = found.group?.panels ?? found.group?.model?.panels ?? [found.panel];
+    if (st.collapsed) {
+      for (const gp of groupPanels) gp.api?.setVisible?.(false);
+      return;
+    }
+    for (const gp of groupPanels) gp.api?.setVisible?.(true);
     const target = bottomTargetHeight(st);
     const gapi = found.group?.api;
     if (!gapi?.setSize) return;

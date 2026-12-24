@@ -71,7 +71,7 @@ export function syncOrderLines() {
     const want = new Map<string, { ticket: number; kind: 'entry' | 'sl' | 'tp'; price: number; label: string; color: string }>();
     for (const p of list) {
       const side = p.side === 'buy' ? 'Buy' : 'Sell';
-      want.set(`${p.ticket}:entry`, { ticket: p.ticket, kind: 'entry', price: p.open_price, label: `${side} ${p.volume}`, color: p.side === 'buy' ? '#3d8bfd' : '#f0a020' });
+      want.set(`${p.ticket}:entry`, { ticket: p.ticket, kind: 'entry', price: p.open_price, label: `${side} ${p.volume} · P/L ${p.profit >= 0 ? '+' : ''}${p.profit.toFixed(2)}`, color: p.side === 'buy' ? '#3d8bfd' : '#f0a020' });
       if (p.sl != null) want.set(`${p.ticket}:sl`, { ticket: p.ticket, kind: 'sl', price: p.sl, label: 'SL (drag)', color: '#ef5350' });
       if (p.tp != null) want.set(`${p.ticket}:tp`, { ticket: p.ticket, kind: 'tp', price: p.tp, label: 'TP (drag)', color: '#26a69a' });
     }
@@ -132,6 +132,14 @@ async function onDrawingEdited(e: any) {
     const activeAccount = line.account;
     const p = (positions[activeAccount] || []).find((x) => x.ticket === line.ticket);
     if (!p) continue;
+    // Safety: SL/TP must stay on the correct side of entry (server re-checks).
+    const wrongSide = line.kind === 'sl'
+      ? (p.side === 'buy' ? price >= p.open_price : price <= p.open_price)
+      : (p.side === 'buy' ? price <= p.open_price : price >= p.open_price);
+    if (!(price > 0) || wrongSide) {
+      toast(`${line.kind.toUpperCase()} must stay ${line.kind === 'sl' ? 'beyond' : 'past'} entry on the correct side — line snapped back`, 'bad');
+      syncOrderLines(); continue;
+    }
     const sl = price;
     const tp = price;
     try {

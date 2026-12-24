@@ -54,3 +54,12 @@ const SHORT_LABELS: Record<string, string> = {
 };
 /** Compact label for the favourites bar in the tabs row (full name stays in the title). */
 export const toolShortLabel = (t: string) => SHORT_LABELS[t] ?? toolLabel(t);
+
+const TOOL_ICONS: Record<string, string> = {
+  trendline: '╱', ray: '↗', extendedline: '⟷', hline: '─', hray: '→', vline: '│', crossline: '✛',
+  fibretracement: '☰', fibextension: '☷', parallelchannel: '⫽', pitchfork: 'Ψ', box: '▭',
+  ellipse: '◯', text: 'T', note: '🗒', position: '⇅', anchoredvwap: '⌁', arrow: '➤',
+  brush: '✎', highlighter: '🖍', measure: '📏', ruler: '📐',
+};
+/** Icon for favourites bar (Boss 2026-12-24: icon enough, name in tooltip). */
+export const toolIcon = (t: string) => TOOL_ICONS[t] ?? '✦';

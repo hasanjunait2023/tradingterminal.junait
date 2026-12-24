@@ -4,6 +4,7 @@ import { resolveWarn, setState, toast, warn } from '../lib/store';
 import { StaleNote, loadError } from './PanelState';
 import { useDialogFocus } from './dialogFocus';
 import { PairIcon } from './PairIcon';
+import { setChartSymbol } from '../lib/chartBridge';
 import { pairLabel } from './pairIconModel';
 import {
   ageLabel, isStale, normalizeSignal as normalize, scorePct, stripSummary, topGo,
@@ -153,13 +154,13 @@ function SignalsPanel({ signal, status, now, onClose, onSignal }: {
 
   function openChart(i: SignalItem) {
     if (!i.chart_symbol) return;
-    setState({ activeSymbol: i.chart_symbol });
+    setChartSymbol(i.chart_symbol); // state + ws.chart.setMarket: actually opens the chart
     onClose();
   }
 
   function prepare(i: SignalItem) {
     if (!i.chart_symbol || !i.side) return;
-    setState({ activeSymbol: i.chart_symbol });
+    setChartSymbol(i.chart_symbol);
     // OrderTicket listens and prefills side only; Boss sets SL/TP and confirms. Never auto-order.
     window.dispatchEvent(new CustomEvent('tt-signal-prep', { detail: { symbol: i.chart_symbol, side: i.side } }));
     onClose();

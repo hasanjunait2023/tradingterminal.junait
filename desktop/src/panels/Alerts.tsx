@@ -54,6 +54,15 @@ export function Alerts() {
       .catch((e) => setLogErr(loadError('Alert log', e)));
   };
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
+  // Create from chart (right-click / price line): open builder, price prefilled.
+  useEffect(() => {
+    const f = (e: Event) => { const price = (e as CustomEvent).detail?.price;
+      setFormErr(''); setEditing(null); setKind('builder');
+      setConds([{ ...emptyRow(), rightValue: price != null ? String(price) : '' }]);
+      setF(blankForm()); setOpen(true); };
+    window.addEventListener('tt:open-alert', f);
+    return () => window.removeEventListener('tt:open-alert', f);
+  }, []);
   const editorRef = useRef<HTMLDivElement>(null);
   useDialogFocus(editorRef, () => setOpen(false), { active: open });
 
@@ -84,9 +93,11 @@ export function Alerts() {
         trigger: kind === 'price' || kind === 'drawing' ? 'tick' : f.trigger, frequency: f.frequency, delivery,
         name: f.name, telegram_chat_id: f.chat, webhook_url: f.url, expires_ms: expiryMs(f.expiry) };
       if (editing) rule.id = editing.id; // save upserts: same alert, edited in place
-      await api('/alerts', { json: rule });
+      const saved: any = await api('/alerts', { json: rule });
+      // Alerts default OFF (Boss): new alerts start paused, Boss resumes to enable.
+      if (!editing && saved?.id) await api(`/alerts/${saved.id}/active`, { json: { active: false } });
       if (editing && !editing.active) await api(`/alerts/${editing.id}/active`, { json: { active: false } }); // keep it paused
-      toast(editing ? 'Alert updated' : 'Alert created', 'good'); setOpen(false); setEditing(null); load();
+      toast(editing ? 'Alert updated' : 'Alert created paused — Resume to enable', 'good'); setOpen(false); setEditing(null); load();
     } catch (e) { setFormErr((e as Error).message); }
   };
 

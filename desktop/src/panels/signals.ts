@@ -29,6 +29,20 @@ export interface SignalStatus {
   last_error: string;
 }
 
+const ALIASES: Record<string, string> = {
+  SILVER: 'XAGUSD', GOLD: 'XAUUSD', OIL: 'USOIL', WTI: 'USOIL', WTIOIL: 'USOIL',
+  OILUSD: 'USOIL', CRUDEOIL: 'USOIL', BRENT: 'UKOIL', BRENTOIL: 'UKOIL',
+  BITCOIN: 'BTCUSD', ETHEREUM: 'ETHUSD',
+};
+
+/** USD/JPY -> USDJPY, eur-usd -> EURUSD, Gold -> XAUUSD. Applied to BOTH the
+ *  raw symbol and any chart_symbol the engine sent (Boss 2026-12-24: clicking
+ *  USD/JPY did nothing because the slash form reached the chart). */
+export function normalizeChartSymbol(raw: string): string {
+  const s = String(raw || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  return ALIASES[s] ?? s;
+}
+
 const item = (x: any): SignalItem | null => {
   if (!x || typeof x !== 'object') return null;
   const symbol = String(x.symbol || '');
@@ -36,7 +50,7 @@ const item = (x: any): SignalItem | null => {
   if (!symbol && !note) return null;
   return {
     symbol,
-    chart_symbol: String(x.chart_symbol || symbol.replace(/[^A-Za-z]/g, '').toUpperCase()),
+    chart_symbol: normalizeChartSymbol(String(x.chart_symbol || symbol)),
     side: x.side === 'buy' || x.side === 'sell' ? x.side : '',
     score: typeof x.score === 'number' ? x.score : null,
     note,
