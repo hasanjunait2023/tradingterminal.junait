@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pairIconModel, pairLabel } from '../src/panels/pairIcon.ts';
+import { pairIconModel, pairLabel } from '../src/panels/pairIconModel.ts';
 
 test('fx pair: two flag discs', () => {
   const m = pairIconModel('AUD/USD');

@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { pairIconModel } from './pairIcon';
+import { pairIconModel } from './pairIconModel';
 
 /** Overlapping currency discs (TradingView-style, clean-room): base disc in
  *  front, quote disc tucked behind it. Pure CSS + emoji/glyph text — no image
