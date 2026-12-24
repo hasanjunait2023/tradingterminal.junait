@@ -522,7 +522,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | doctor check for MT5's internal MCP server and AI trading | ✅ present | `doctor.py` |
 | CI on Windows and Linux | 🟡 partial | `.github/workflows/ci.yml` written; not run on GitHub yet; branch protection is his setting |
 | Update script with backup and rollback | 🟡 partial | `scripts/update.ps1`, `update.sh`, `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows |
-| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs` (FPS/p95/heap, synthetic 10k/100k bars); to run on his GPU; no 8-hour soak, startup or tick-to-paint script exists yet (audited 2026-12-24) |
+| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs` (FPS/p95/heap, synthetic 10k/100k bars) + `tests-ui/bench_startup_tick.mjs` (startup time-to-first-paint + synthetic tick-to-paint p50/p95 via provider onBar, fail-closed paper preflight; shared stats in `tests-ui/bench_stats.mjs`, unit-tested); both to run on his GPU, numbers not yet measured there; no 8-hour soak script yet (audited 2026-12-24) |
 | BitLocker check in doctor | ✅ present | `doctor.bitlocker_check`: read-only `Get-BitLockerVolume` JSON, `manage-bde -status` fallback, on the data folder's drive; WARN only when Windows says it is not encrypted (or protection is suspended), INFO when it can't tell (no admin, localized output, tools missing), SKIP off Windows; not yet run on his PC |
 
 ## Journal (2026-12-22)
