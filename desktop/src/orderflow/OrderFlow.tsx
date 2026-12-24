@@ -10,7 +10,7 @@ import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percenti
 import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
-import { SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, heatCellAt, heatHoverLines, heatRuns, heatScale, newHeatScratch, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
+import { DIM_LEVELS, SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, dimmedLut, fmtExactQty, heatCellAt, heatHoverLines, heatRuns, heatScale, legendStops, newHeatScratch, parseDim, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
 import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templates';
 import { flowStaleness, heatCacheKey, heatScaleKey } from './heatStaleModel';
 import { ReplayBar } from './ReplayBar';
@@ -26,6 +26,21 @@ type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
 const AXIS_W = 66, DOM_W = 210, TAPE_W = 248, CVD_H = 54, DELTA_H = 42, STATS_H = 48, DEPTH_H = 46, RIGHT_PAD = 36, PROF_W = 88;
 const LUT = heatPalette();
+// Dimmed palettes cached per known dim level (at most DIM_LEVELS.length entries): a dim
+// change re-rasters once from the cached LUT, never allocates per frame.
+const DIM_LUTS = new Map<number, Uint8ClampedArray>();
+const lutForDim = (dim: number): Uint8ClampedArray => {
+  let lut = DIM_LUTS.get(dim);
+  if (!lut) { lut = dimmedLut(LUT, dim); if (DIM_LUTS.size < 8) DIM_LUTS.set(dim, lut); }
+  return lut;
+};
+// Legend stops cached per dim level too: draw runs per frame, so no string/array churn there.
+const LEGEND_STOPS = new Map<number, string[]>();
+const stopsForDim = (dim: number): string[] => {
+  let stops = LEGEND_STOPS.get(dim);
+  if (!stops) { stops = legendStops(LUT, dim, 8); if (LEGEND_STOPS.size < 8) LEGEND_STOPS.set(dim, stops); }
+  return stops;
+};
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
 interface View { rowH: number; center: number; follow: boolean; msPerPx: number; timeOff: number; barW: number; barOff: number }
@@ -55,6 +70,9 @@ export function OrderFlowPanel() {
   // Heatmap display aids (both off by default): Gaussian smoothing is display-only (hover reads
   // the exact cell), the ruler only measures. Neither can place an order or arm an alert.
   const [smoothSigma, setSmoothSigma] = useState(() => parseSmoothSigma(localStorage.getItem('tt.of.smooth')));
+  // Background dimming (off by default): one value feeds raster palette + cache key, hover
+  // label and legend, so a change re-rasters once and all three stay in sync. Display only.
+  const [dim, setDim] = useState(() => parseDim(localStorage.getItem('tt.of.dim')));
   const [rulerOn, setRulerOn] = useState(false);
   // UX-04: follow the chart symbol by default (XAUUSD -> GC futures proxy, bannered as a proxy).
   // Manual source/symbol above are kept for when Follow is off; replay overrides follow while it runs.
@@ -99,7 +117,7 @@ export function OrderFlowPanel() {
     mode, showDom, showDepth, book, showTape, tapeHead, profileScope, cvdAnchor, dirty: true,
     hover: null as null | { x: number; y: number }, fx, cluster,
     tapeFrozen: null as TapeEntry[] | null,
-    smoothSigma, rulerOn,
+    smoothSigma, rulerOn, dim,
     // ruler endpoints + last drawn geometry live in refs: mouse-move never touches React state
     ruler: null as null | { a: RulerPoint; b: RulerPoint; dragging: boolean },
     geom: null as null | { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number; profL?: number },
@@ -107,7 +125,7 @@ export function OrderFlowPanel() {
   ui.current.mode = mode; ui.current.showDom = showDom; ui.current.showDepth = showDepth; ui.current.book = book;
   ui.current.showTape = showTape; ui.current.tapeHead = tapeHead; ui.current.profileScope = profileScope; ui.current.cvdAnchor = cvdAnchor;
   ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
-  ui.current.smoothSigma = smoothSigma; ui.current.rulerOn = rulerOn;
+  ui.current.smoothSigma = smoothSigma; ui.current.rulerOn = rulerOn; ui.current.dim = dim;
   if (!rulerOn) ui.current.ruler = null;
   model.current.tape.settings = tapeCfg;
   const toggleTapePause = () => {
@@ -134,9 +152,10 @@ export function OrderFlowPanel() {
     localStorage.setItem('tt.of.tape.on', showTape ? '1' : '0');
     localStorage.setItem('tt.of.tape', JSON.stringify(tapeCfg));
     localStorage.setItem('tt.of.smooth', String(smoothSigma));
+    localStorage.setItem('tt.of.dim', String(dim));
     localStorage.setItem('tt.of.profile', profileScope);
     localStorage.setItem('tt.of.cvd', cvdAnchor);
-  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg, smoothSigma, profileScope, cvdAnchor]);
+  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg, smoothSigma, dim, profileScope, cvdAnchor]);
 
   useEffect(() => { api('/orderflow/sources').then((s) => { setSources(s); setSrcErr(''); })
     .catch((e) => setSrcErr(loadError('Order-flow sources', e))); }, []);
@@ -335,6 +354,10 @@ export function OrderFlowPanel() {
               {SMOOTH_SIGMAS.map((sg) => <option key={sg} value={sg}>σ {sg.toFixed(1)}</option>)}
             </select>
           ) : null}
+          <select aria-label="Heatmap background dimming" value={dim} onChange={(e) => setDim(Number(e.target.value))}
+            title="Dim the heatmap background so bubbles, walls and the last-price line read first (Bookmap-style). Display only: hover always shows the exact resting size, and the legend dims with the raster.">
+            {DIM_LEVELS.map((d) => <option key={d} value={d}>Dim {Math.round(d * 100)}%</option>)}
+          </select>
           <button className={rulerOn ? 'on' : ''} aria-pressed={rulerOn} onClick={() => setRulerOn(!rulerOn)}
             title="Ruler: drag on the heatmap to measure price, % , rows and time between two points. Esc or double-click clears. Display only.">Ruler</button>
         </>) : null}
@@ -412,7 +435,7 @@ function staleOf(m: OrderFlowModel) {
 interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: string; scratch: HeatScratch; smoothed: boolean; stride: number;
   profKey: string; profSession: VolumeProfile | null; profVisible: VolumeProfile | null; profLabel: string }
 interface HeatUi {
-  smoothSigma: number; rulerOn: boolean;
+  smoothSigma: number; rulerOn: boolean; dim?: number;
   ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
   geom: { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number; profL?: number } | null;
 }
@@ -422,7 +445,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   book: BookInfo | null, hover: { x: number; y: number } | null,
   fx: FxSettings = FX_DEFAULT, cluster: ClusterMode = 'bidask',
   showTape = false, tapeHead = '', tapeFrozen: TapeEntry[] | null = null,
-  heatUi: HeatUi = { smoothSigma: 0, rulerOn: false, ruler: null, geom: null },
+  heatUi: HeatUi = { smoothSigma: 0, rulerOn: false, ruler: null, geom: null, dim: 0 },
   profileScope: ProfileScope = 'london', cvdAnchor: CvdAnchor = 'utc-day') {
   const domW = showDom ? DOM_W : 0;
   const tapeW = showTape && w > 760 ? TAPE_W : 0; // never squeeze the chart out for the tape
@@ -496,7 +519,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mainW, y); ctx.stroke();
   }
   heatUi.geom = { mainW, mainH, center: v.center, rowH: v.rowH, step, now: m.nowMs() - v.timeOff, msPerPx: v.msPerPx, profL };
-  if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, cache, mainW, mainH, m, v, topRow, nRows, rowY, book, heatUi.smoothSigma);
+  if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, cache, mainW, mainH, m, v, topRow, nRows, rowY, book, heatUi.smoothSigma, heatUi.dim ?? 0);
   else if (mode === 'tpo') drawTpo(ctx, mainW, mainH, m, v, rowY);
   else drawFootprint(ctx, mainW, mainH, m, v, rowY, cluster, fx.ratio);
   if (mode === 'footprint') {
@@ -584,7 +607,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
       const now = m.nowMs() - v.timeOff;
       const t = now - (mainW - RIGHT_PAD - hover.x) * v.msPerPx;
       const cell = heatCellAt(m.heat, t, p, m.heatEveryMs);
-      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma, cache.smoothed, cache.stride);
+      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma, cache.smoothed, cache.stride, heatUi.dim ?? 0);
       const traded = vol ? ` · traded here ${fmtQty(vol[0] + vol[1])}` : '';
       txt += traded;
     }
@@ -609,7 +632,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
 
 function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
   cache: HeatCache, mainW: number, mainH: number, m: OrderFlowModel, v: View, topRow: number, nRows: number,
-  rowY: (p: number) => number, book: BookInfo | null, smoothSigma = 0) {
+  rowY: (p: number) => number, book: BookInfo | null, smoothSigma = 0, dim = 0) {
   const now = m.nowMs() - v.timeOff;
   const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
   const step = m.step;
@@ -632,10 +655,10 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     const key = heatCacheKey({
       streamKey: m.key, generation: m.generation, heatRev: m.heatRev, heatEveryMs: m.heatEveryMs,
       firstT: m.heat[i0].t, lastT, count: i1 - i0, topRow, step, nRows,
-      scale: cache.scale, smoothSigma,
+      scale: cache.scale, smoothSigma, dim,
     });
     if (cache.key !== key) {
-      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster,
+      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, lutForDim(dim), cache.raster,
         { smoothSigma, scratch: cache.scratch, everyMs: m.heatEveryMs });
       if (off.width !== cache.raster.width || off.height !== cache.raster.height) {
         off.width = cache.raster.width; off.height = cache.raster.height; cache.img = null;
@@ -671,6 +694,22 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     ctx.fillRect(6, 6, tw + 12, 18);
     ctx.fillStyle = book.kind === 'real' ? '#7ee2a8' : '#ffd479';
     ctx.fillText(book.badge, 12, 15);
+    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
+  }
+  // Legend: gradient from the SAME dimmed palette + colour scale the raster used, so a dim
+  // change moves raster, hover label and legend together — never a bright legend over a
+  // dimmed raster. Top stop = the scale (p97) size; hover remains the exact cell value.
+  if (i1 > i0 && mainW > 220 && mainH > 60) {
+    const stops = stopsForDim(dim);
+    const lw = 96, lx = 6, ly = mainH - 22;
+    const label = `0 → ${fmtExactQty(cache.scale)} (p97, saturates above; hover = exact)${dim > 0 ? ` · dim ${Math.round(dim * 100)}%` : ''}`;
+    ctx.font = '10px Inter, system-ui, sans-serif';
+    // background sized to the measured label: a large exact scale never spills past it
+    ctx.fillStyle = '#000000a8'; ctx.fillRect(lx, ly - 4, lw + 16 + ctx.measureText(label).width, 20);
+    const seg = lw / stops.length;
+    for (let i = 0; i < stops.length; i++) { ctx.fillStyle = stops[i]; ctx.fillRect(lx + 4 + i * seg, ly, seg, 8); }
+    ctx.fillStyle = C.muted; ctx.textAlign = 'left';
+    ctx.fillText(label, lx + lw + 8, ly + 4);
     ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
   }
   // trade bubbles (visible window only, newest 800)
