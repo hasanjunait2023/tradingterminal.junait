@@ -60,8 +60,13 @@ export function isPaperAccount(account) {
   if (!account || typeof account !== 'object') return false;
   if (account.live === true) return false;
   if (String(account.environment ?? '').toLowerCase() === 'live') return false;
-  const kind = String(account.platform ?? account.kind ?? account.type ?? '').toLowerCase();
-  return PAPER_KINDS.some((k) => kind.includes(k));
+  // platform (mt5/sim/...) and kind (live/demo/prop) are separate contract
+  // fields: an explicit live/prop kind refuses even on a sim platform, and a
+  // demo kind passes even on a real platform (MT5 demo). Review P2 2026-12-24.
+  const kind = String(account.kind ?? account.type ?? '').toLowerCase();
+  if (kind.includes('live') || kind.includes('prop')) return false;
+  const platform = String(account.platform ?? '').toLowerCase();
+  return PAPER_KINDS.some((k) => kind.includes(k) || platform.includes(k));
 }
 
 /** Validate a GET /accounts body; returns the account list or throws saying why.

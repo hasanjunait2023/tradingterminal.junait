@@ -40,10 +40,10 @@ test('envInt: unset/blank falls back, typos and out-of-range are loud errors', (
 });
 
 test('isPaperAccount: only positively-identified simulator/demo/paper passes', () => {
-  for (const a of [{ platform: 'simulator' }, { kind: 'demo' }, { type: 'Paper' }, { platform: 'mt5-demo' }])
+  for (const a of [{ platform: 'simulator' }, { kind: 'demo' }, { type: 'Paper' }, { platform: 'mt5-demo' }, { platform: 'mt5', kind: 'demo' }])
     assert.equal(isPaperAccount(a), true, JSON.stringify(a));
   for (const a of [{ platform: 'mt5' }, { kind: 'live' }, { kind: 'prop' }, {}, null, 'demo',
-    { platform: 'demo', live: true }, { platform: 'demo', environment: 'live' }])
+    { platform: 'sim', kind: 'live' }, { platform: 'demo', live: true }, { platform: 'demo', environment: 'live' }])
     assert.equal(isPaperAccount(a), false, JSON.stringify(a));
 });
 

@@ -60,7 +60,7 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | Journal | 5 | 5 | 0 | 0 | 0 |
 | **Total** | 407 | 393 | 8 | 0 | 6 |
 
-TradingView parity alone (first five areas): 299 items, 289 ✅, 3 🟡, 1 🔧, 6 ❌.
+TradingView parity alone (first five areas): 299 items, 289 ✅, 4 🟡, 0 🔧, 6 ❌.
 
 Vela also has indicators TradingView lists under other names or not at all: chaikin-volatility, gator-oscillator, intraday-intensity, schaff-trend-cycle, ttm-squeeze, volume-flow-indicator, elder-ray.
 

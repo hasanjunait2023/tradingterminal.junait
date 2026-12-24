@@ -151,6 +151,7 @@ export class OrderFlowModel {
    *  the raster cache cannot keep painting the pre-flush column); an older column
    *  is dropped, never inserted. Returns true when the column was kept. */
   ingestCol(col: HeatCol): boolean {
+    if (!Number.isFinite(col.t)) return false; // NaN time would break the sorted window
     const last = this.heat[this.heat.length - 1];
     if (last && col.t < last.t) return false;
     if (last && col.t === last.t) this.heat[this.heat.length - 1] = col;
