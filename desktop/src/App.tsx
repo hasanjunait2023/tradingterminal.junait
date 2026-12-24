@@ -39,7 +39,9 @@ import { Watchlist } from './panels/Watchlist';
 // First-run tour only: never on the first-paint path for returning users
 // (2026-12-25 perf: entry chunk was 400.6/400 KiB budget).
 const OnboardingTour = lazyPanel(() => import('./panels/OnboardingTour'), 'OnboardingTour');
-import { CommandBar } from './panels/CommandBar';
+// Ctrl+K only: chunk loads on first open; the eager key host below keeps
+// the shortcut live from first paint (2026-12-25 perf: entry over budget).
+const CommandBar = lazyPanel(() => import('./panels/CommandBar'), 'CommandBar');
 import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
 import { actionToast, dismissToast, answerRemote, useApp } from './lib/store';
@@ -413,6 +415,17 @@ export function App() {
 
   const switchWs = useCallback((w: string) => { if (w !== workspaceRef.current) { setWorkspace(w); queueMicrotask(() => { load(w); requestAnimationFrame(() => applyBottom(bottomRef.current, false)); }); } }, [load, applyBottom]);
   const [shortcuts, setShortcuts] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdMounted, setCmdMounted] = useState(false); // lazy: first Ctrl+K mounts (and code-splits) the command bar
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault(); setCmdMounted(true); setCmdOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [ai, setAi] = useState<AiPanelState>(() => parseAiPanel(localStorage.getItem(AI_PANEL_KEY)));
   const [aiMounted, setAiMounted] = useState(false); // lazy: first open mounts (and code-splits) the chat
   // Sara panel shares the left column, button below AI (Boss 2026-12-24); one open at a time
@@ -457,7 +470,7 @@ export function App() {
       )}
       {!narrow && hasBottom && bottom.collapsed && <BottomPanelBar onExpand={toggleBottom} />}
       {!narrow && <StatusBar />}
-      <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
+      {cmdMounted && <Suspense fallback={null}><CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} open={cmdOpen} onClose={() => setCmdOpen(false)} /></Suspense>}
       <TradeHotkeysHost />
       {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
       <Suspense fallback={null}><OnboardingTour /></Suspense>

@@ -14,7 +14,7 @@ test('chunk split: heavy panels are lazy, critical path is eager', () => {
   for (const mod of ['./panels/Journal', './panels/StrategyTester', './panels/MarketPanels',
     './panels/Technicals', './panels/Calculator', './orderflow/OrderFlow',
     './orderflow/MultiVenue', './panels/PropTracker', './panels/Copier',
-    './panels/DataManager', './panels/Alerts', './panels/AIChat', './panels/OnboardingTour']) {
+    './panels/DataManager', './panels/Alerts', './panels/AIChat', './panels/OnboardingTour', './panels/CommandBar']) {
     assert.ok(app.includes(`import('${mod}')`), `${mod} must be dynamically imported`);
     assert.ok(!new RegExp(`^import .* from '${mod.replace('/', '\\/')}'`, 'm').test(app),
       `${mod} must not be statically imported in App.tsx`);

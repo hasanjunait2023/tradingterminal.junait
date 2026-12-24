@@ -7,8 +7,7 @@ import { buildCommands, moveSelection, parseSymbolQuery, rankCommands, symbolCom
 
 // Ctrl+K command bar, Bloomberg style: "XAUUSD 5", "eurusd h1", "cop" + arrows + Enter,
 // panels, account switch, settings sections, alert on the active symbol. Mouse never required.
-export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: string) => void; onResetLayout: () => void }) {
-  const [open, setOpen] = useState(false);
+export function CommandBar({ onWorkspace, onResetLayout, open, onClose }: { onWorkspace: (w: string) => void; onResetLayout: () => void; open: boolean; onClose: () => void }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const [symbols, setSymbols] = useState<string[]>([]);
@@ -19,15 +18,8 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
   const list = useRef<HTMLDivElement>(null);
 
   const cardRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(cardRef, () => setOpen(false), { active: open }); // trap + Escape + return focus
+  useDialogFocus(cardRef, onClose, { active: open }); // trap + Escape + return focus
   const [symErr, setSymErr] = useState(false);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOpen((o) => !o); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
   useEffect(() => { if (open) { setQ(''); setSel(0); setTimeout(() => input.current?.focus(), 0); } }, [open]);
   useEffect(() => { if (acc && open && !symbols.length) contract.symbols(acc).then((s) => { setSymbols(s); setSymErr(false); }).catch(() => setSymErr(true)); }, [acc, open, symbols.length]);
   useEffect(() => { setSel(0); }, [q]);
@@ -50,7 +42,7 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
   }, [q, symbols, accounts, acc, activeSymbol]);
 
   const run = (c: Command) => {
-    setOpen(false);
+    onClose();
     switch (c.kind) {
       case 'symbol': setChartSymbol(c.symbol!, c.tf); break;
       case 'panel': window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: c.panelId, title: c.title } })); break;
@@ -73,7 +65,7 @@ export function CommandBar({ onWorkspace, onResetLayout }: { onWorkspace: (w: st
   if (!open) return null;
   const clamped = items.length ? Math.min(sel, items.length - 1) : 0;
   return (
-    <div className="cmdk" onClick={() => setOpen(false)}>
+    <div className="cmdk" onClick={onClose}>
       <div ref={cardRef} tabIndex={-1} className="cmdk-card" role="dialog" aria-modal="true" aria-label="Command bar" onClick={(e) => e.stopPropagation()}>
         <input ref={input} value={q} placeholder="XAUUSD M5 · copier · account · settings news" aria-label="Command bar"
           role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={items.length ? `cmdk-${clamped}` : undefined}
