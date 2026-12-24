@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCondition, parseCondition, emptyRow, expiryMs, expiryInput } from '../src/panels/alertBuilder.ts';
+import { buildCondition, parseCondition, emptyRow, expiryMs, expiryInput, shortcutCondition } from '../src/panels/alertBuilder.ts';
 
 test('two-condition alert builds without JSON: price cross AND RSI below 30', () => {
   const rows = [
@@ -72,4 +72,15 @@ test('expiry: empty means never, past is refused, input round-trips', () => {
   const ms = expiryMs('2026-12-25T17:30', now)!;
   assert.equal(expiryInput(ms), '2026-12-25T17:30');
   assert.equal(expiryInput(null), '');
+});
+
+test('alert catalog shortcuts', () => {
+  assert.deepEqual(shortcutCondition('channel', { upper: '105', lower: '95', mode: 'exit' }),
+    { channel: { upper: { value: 105 }, lower: { value: 95 } }, mode: 'exit' });
+  assert.throws(() => shortcutCondition('channel', { upper: '90', lower: '95' }));
+  assert.deepEqual(shortcutCondition('move', { pct: '0.5', bars: '5', dir: 'up' }), { move: { pct: 0.5, bars: 5, dir: 'up' } });
+  assert.deepEqual(shortcutCondition('session-event', { session: 'London', edge: 'close' }), { session_event: { session: 'London', edge: 'close' } });
+  assert.deepEqual(shortcutCondition('event', { eventKind: 'signals_go', symbol: 'USDJPY' }), { event: { kind: 'signals_go', symbol: 'USDJPY' } });
+  assert.deepEqual(shortcutCondition('drawing', { line: [0, 100, 1, 100], touch: true, tol: 0.05 }),
+    { touch: { line: [0, 100, 1, 100], tol_pct: 0.05 } });
 });

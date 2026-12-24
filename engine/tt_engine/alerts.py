@@ -84,11 +84,13 @@ class AlertRule(BaseModel):
 
 class AlertService:
     def __init__(self, store: Store, fetch_bars: Callable[[str, str, str, int], Awaitable[list[dict[str, Any]]]],
-                 emit: Callable[[dict[str, Any]], None], http: Optional[httpx.AsyncClient] = None) -> None:
+                 emit: Callable[[dict[str, Any]], None], http: Optional[httpx.AsyncClient] = None,
+                 context_provider: Optional[Callable[[str, str], dict[str, Any]]] = None) -> None:
         self.store = store
         self.fetch_bars = fetch_bars
         self.emit = emit
         self.http = http
+        self.context_provider = context_provider
         self._state: dict[str, dict[str, Any]] = {}  # per rule: last truth, last bar time fired
         store.executescript(SCHEMA)
 
@@ -154,6 +156,12 @@ class AlertService:
                     self.set_active(r.id, False)
         return fired
 
+    def _context(self, r: AlertRule) -> dict[str, Any]:
+        if not self.context_provider: return {}
+        try: return self.context_provider(r.account_id, r.symbol) or {}
+        except Exception as e:  # context is best-effort; bar conditions still evaluate
+            log.warning("alert context %s: %s", r.id, e); return {}
+
     async def _check(self, r: AlertRule, bars: list[dict[str, Any]], now: int) -> bool:
         st = self._state.setdefault(r.id, {"prev": None, "fired_bar": None})
         if r.trigger == "bar_close":
@@ -164,11 +172,11 @@ class AlertService:
             if st.get("seen_bar") == bar_t:
                 return False
             st["seen_bar"] = bar_t
-            truth = cnd.evaluate(closed, r.condition)
+            truth = cnd.evaluate(closed, r.condition, context=self._context(r))
             now_true, was_true = bool(truth[-1]), bool(truth[-2])
             price = float(closed[-1]["close"])
         else:
-            truth = cnd.evaluate(bars, r.condition)
+            truth = cnd.evaluate(bars, r.condition, context=self._context(r))
             now_true = bool(truth[-1])
             was_true = st["prev"] if st["prev"] is not None else now_true  # first pass only arms the rule
             bar_t = int(bars[-1]["time"])

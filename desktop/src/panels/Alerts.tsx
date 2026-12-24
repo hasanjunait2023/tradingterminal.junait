@@ -12,7 +12,7 @@ import { asArray, unreadable } from '../lib/payload';
 import { OPS, SESSIONS, buildCondition as buildRows, parseCondition, emptyRow, expiryMs, expiryInput, shortcutCondition, validateDelivery, type AlertKind, type CondRow, type LeftKind, type RightKind } from './alertBuilder';
 
 type Kind = AlertKind;
-const KIND_LABEL: Record<Kind, string> = { builder: 'Conditions', price: 'Price', rsi: 'RSI', 'ema-cross': 'EMA cross', drawing: 'Drawing', custom: 'Advanced JSON' };
+const KIND_LABEL: Record<Kind, string> = { builder: 'Conditions', price: 'Price', rsi: 'RSI', 'ema-cross': 'EMA cross', drawing: 'Drawing / trendline', channel: 'Channel', move: '% move', volume: 'Volume spike', 'session-event': 'Session open/close', time: 'Time', event: 'Spread / news / position / signals / orderflow', custom: 'Advanced JSON' };
 
 /** The selected (or newest) line-like drawing on the chart, as [t1, p1, t2, p2]. */
 function pickLine(): [number, number, number, number] | null {
@@ -26,7 +26,7 @@ function pickLine(): [number, number, number, number] | null {
   return b ? [a.time, a.price, b.time, b.price] : [a.time, a.price, a.time + 1, a.price];
 }
 
-const blankForm = () => ({ op: 'crosses_above', price: '', len: 14, level: 70, fast: 20, slow: 50, json: '', timeframe: '5', trigger: 'bar_close', frequency: 'once', name: '', app: true, telegram: false, webhook: false, chat: '', url: '', expiry: '' });
+const blankForm = () => ({ op: 'crosses_above', price: '', len: 14, level: 70, fast: 20, slow: 50, json: '', timeframe: '5', trigger: 'bar_close', frequency: 'once', name: '', app: true, telegram: false, webhook: false, chat: '', url: '', expiry: '', upper: '', lower: '', mode: 'enter', pct: '', bars: 5, dir: 'either', mult: 2, session: 'London', edge: 'open', utc: '07:00', eventKind: 'signals_go', value: '', metric: 'absorption', touch: false, tol: 0.05 });
 
 export function Alerts() {
   const acc = useApp((s) => s.activeAccount);
@@ -56,8 +56,8 @@ export function Alerts() {
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
   // Create from chart (right-click / price line): open builder, price prefilled.
   useEffect(() => {
-    const f = (e: Event) => { const price = (e as CustomEvent).detail?.price;
-      setFormErr(''); setEditing(null); setKind('builder');
+    const f = (e: Event) => { const detail = (e as CustomEvent).detail || {}; const price = detail.price;
+      setFormErr(''); setEditing(null); setKind(detail.kind === 'drawing' ? 'drawing' : 'builder');
       setConds([{ ...emptyRow(), rightValue: price != null ? String(price) : '' }]);
       setF(blankForm()); setOpen(true); };
     window.addEventListener('tt:open-alert', f);
@@ -81,7 +81,7 @@ export function Alerts() {
 
   const create = async () => {
     try {
-      const fields = { ...f };
+      const fields = { ...f, symbol };
       if (kind === 'drawing') {
         const line = pickLine();
         if (!line) { setFormErr('Draw or select a trend line / horizontal line on the chart first'); return; }
@@ -90,7 +90,7 @@ export function Alerts() {
       const condition = kind === 'builder' ? buildRows(conds) : shortcutCondition(kind, fields);
       const delivery = validateDelivery(f);
       const rule: any = { account_id: editing?.account_id || acc, symbol: editing?.symbol || symbol, timeframe: f.timeframe, condition,
-        trigger: kind === 'price' || kind === 'drawing' ? 'tick' : f.trigger, frequency: f.frequency, delivery,
+        trigger: ['price','drawing','channel','event','time','session-event'].includes(kind) ? 'tick' : f.trigger, frequency: f.frequency, delivery,
         name: f.name, telegram_chat_id: f.chat, webhook_url: f.url, expires_ms: expiryMs(f.expiry) };
       if (editing) rule.id = editing.id; // save upserts: same alert, edited in place
       const saved: any = await api('/alerts', { json: rule });
@@ -165,13 +165,22 @@ export function Alerts() {
                   <button onClick={() => setConds((cs) => [...cs, emptyRow('and')])}>+ Add condition</button>
                 </div>
               )}
-              {kind !== 'custom' && kind !== 'builder' && <label>When<select value={f.op} onChange={(e) => set('op', e.target.value)}>{OPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
+              {['price','rsi','ema-cross','drawing'].includes(kind) && <label>When<select value={f.op} onChange={(e) => set('op', e.target.value)}>{OPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
               {kind === 'price' && <label>Price<input inputMode="decimal" value={f.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 2650.50" /></label>}
               {kind === 'rsi' && <><label>RSI length<input inputMode="numeric" value={f.len} onChange={(e) => set('len', e.target.value)} /></label><label>Level<input inputMode="decimal" value={f.level} onChange={(e) => set('level', e.target.value)} /></label></>}
               {kind === 'ema-cross' && <><label>Fast EMA<input inputMode="numeric" value={f.fast} onChange={(e) => set('fast', e.target.value)} /></label><label>Slow EMA<input inputMode="numeric" value={f.slow} onChange={(e) => set('slow', e.target.value)} /></label></>}
-              {kind === 'drawing' && <div className="span2 muted">Uses the selected trend line or horizontal line on the chart (or the newest one).</div>}
+              {kind === 'drawing' && <><div className="span2 muted">Uses the selected trend line or horizontal line on the chart (or the newest one). Cross, or tick Touch for near-line.</div><label className="inline"><input type="checkbox" checked={!!f.touch} onChange={(e) => set('touch', e.target.checked)} /> Touch (within tolerance)</label>{f.touch && <label>Tolerance %<input value={f.tol} onChange={(e) => set('tol', e.target.value)} /></label>}</>}
+              {kind === 'channel' && <><label>Upper<input value={f.upper} onChange={(e) => set('upper', e.target.value)} /></label><label>Lower<input value={f.lower} onChange={(e) => set('lower', e.target.value)} /></label><label>Mode<select value={f.mode} onChange={(e) => set('mode', e.target.value)}><option value="enter">Entering</option><option value="exit">Exiting</option><option value="inside">Inside</option><option value="outside">Outside</option></select></label></>}
+              {kind === 'move' && <><label>Move %<input value={f.pct} onChange={(e) => set('pct', e.target.value)} /></label><label>Bars<input value={f.bars} onChange={(e) => set('bars', e.target.value)} /></label><label>Direction<select value={f.dir} onChange={(e) => set('dir', e.target.value)}><option value="either">Either</option><option value="up">Up</option><option value="down">Down</option></select></label></>}
+              {kind === 'volume' && <><label>Multiple of average<input value={f.mult} onChange={(e) => set('mult', e.target.value)} /></label><label>Average length<input value={f.len} onChange={(e) => set('len', e.target.value)} /></label></>}
+              {kind === 'session-event' && <><label>Session<select value={f.session} onChange={(e) => set('session', e.target.value)}>{SESSIONS.map((x) => <option key={x}>{x}</option>)}</select></label><label>Edge<select value={f.edge} onChange={(e) => set('edge', e.target.value)}><option value="open">Open</option><option value="close">Close</option></select></label></>}
+              {kind === 'time' && <label>Time (UTC HH:MM)<input value={f.utc} onChange={(e) => set('utc', e.target.value)} /></label>}
+              {kind === 'event' && <><label>Event<select value={f.eventKind} onChange={(e) => set('eventKind', e.target.value)}><option value="signals_go">Seating signal GO (this symbol)</option><option value="spread">Spread at/above (pips)</option><option value="news">High-impact news within (minutes)</option><option value="position_near">Position near SL/TP (within %)</option><option value="orderflow">Orderflow metric at/above</option></select></label>
+                {f.eventKind === 'position_near' && <label>Level<select value={f.level || 'sl'} onChange={(e) => set('level', e.target.value)}><option value="sl">Stop loss</option><option value="tp">Take profit</option></select></label>}
+                {f.eventKind === 'orderflow' && <label>Metric<select value={f.metric} onChange={(e) => set('metric', e.target.value)}><option value="absorption">Absorption</option><option value="hvn">HVN</option><option value="dom_wall">DOM wall</option><option value="delta">Delta</option><option value="cvd">CVD</option></select></label>}
+                {f.eventKind !== 'signals_go' && <label>Value<input value={f.value} onChange={(e) => set('value', e.target.value)} /></label>}</>}
               {kind === 'custom' && <label className="span2">Condition (JSON condition language, see README)<textarea rows={6} value={f.json} onChange={(e) => set('json', e.target.value)} placeholder='{"all":[{"left":{"ind":"rsi","len":14},"op":"<","right":30},{"session":"London"}]}' /></label>}
-              {kind !== 'price' && kind !== 'drawing' && <>
+              {!['price','drawing','channel','event','time','session-event'].includes(kind) && <>
                 <label>Timeframe<select value={f.timeframe} onChange={(e) => set('timeframe', e.target.value)}>{['1', '5', '15', '30', '60', '240', '1D'].map((t) => <option key={t}>{t}</option>)}</select></label>
                 <label>Check<select value={f.trigger} onChange={(e) => set('trigger', e.target.value)}><option value="bar_close">On bar close</option><option value="tick">As it happens</option></select></label></>}
               <label>Repeat<select value={f.frequency} onChange={(e) => set('frequency', e.target.value)}><option value="once">Once</option><option value="once_per_bar">Once per bar</option><option value="every_time">Every time</option></select></label>

@@ -144,7 +144,7 @@ export function expiryInput(ms: number | null | undefined): string {
 
 /** Shortcut editors (price / RSI / EMA cross / drawing / advanced JSON) share the
  *  builder's refusal to guess numbers: an empty price used to become an alert at 0. */
-export type AlertKind = 'builder' | 'price' | 'rsi' | 'ema-cross' | 'drawing' | 'custom';
+export type AlertKind = 'builder' | 'price' | 'rsi' | 'ema-cross' | 'drawing' | 'channel' | 'move' | 'volume' | 'session-event' | 'time' | 'event' | 'custom';
 export function shortcutCondition(kind: Exclude<AlertKind, 'builder'>, f: Record<string, any>): any {
   switch (kind) {
     case 'price': return { left: { src: 'close' }, op: f.op, right: { value: num(String(f.price ?? ''), 'Price') } };
@@ -154,10 +154,30 @@ export function shortcutCondition(kind: Exclude<AlertKind, 'builder'>, f: Record
       if (fast >= slow) throw new Error('fast EMA length must be below the slow EMA length');
       return { left: { ind: 'ema', len: fast }, op: f.op, right: { ind: 'ema', len: slow } };
     }
+    case 'channel': {
+      const up = num(String(f.upper ?? ''), 'Upper'), lo = num(String(f.lower ?? ''), 'Lower');
+      if (up <= lo) throw new Error('channel upper must be above lower');
+      return { channel: { upper: { value: up }, lower: { value: lo } }, mode: f.mode || 'enter' };
+    }
+    case 'move': return { move: { pct: num(String(f.pct ?? ''), 'Move %'), bars: len(String(f.bars ?? ''), 'Bars'), dir: f.dir || 'either' } };
+    case 'volume': return { volume_spike: { mult: num(String(f.mult ?? ''), 'Volume multiple'), len: len(String(f.len ?? 20), 'Volume length') } };
+    case 'session-event': return { session_event: { session: f.session || 'London', edge: f.edge || 'open' } };
+    case 'time': {
+      const t = String(f.utc ?? ''); if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) throw new Error('time must be HH:MM UTC');
+      return { time_alert: { utc: t } };
+    }
+    case 'event': {
+      const kind = String(f.eventKind || 'signals_go');
+      if (kind === 'spread') return { event: { kind, min_pips: num(String(f.value ?? ''), 'Spread pips') } };
+      if (kind === 'news') return { event: { kind, within_min: num(String(f.value ?? 30), 'News minutes') } };
+      if (kind === 'position_near') return { event: { kind, level: f.level || 'sl', within_pct: num(String(f.value ?? ''), 'Within %') } };
+      if (kind === 'orderflow') return { event: { kind, metric: f.metric || 'absorption', min: num(String(f.value ?? ''), 'Metric minimum') } };
+      return { event: { kind: 'signals_go', symbol: String(f.symbol ?? '') } };
+    }
     case 'drawing':
       if (!Array.isArray(f.line) || f.line.length !== 4 || !f.line.every((v: unknown) => typeof v === 'number' && Number.isFinite(v)))
         throw new Error('draw or select a trend line / horizontal line on the chart first');
-      return { left: { src: 'close' }, op: f.op, right: { line: f.line } };
+      return f.touch ? { touch: { line: f.line, tol_pct: num(String(f.tol ?? 0.05), 'Touch tolerance %') } } : { left: { src: 'close' }, op: f.op, right: { line: f.line } };
     default: {
       const parsed = JSON.parse(f.json || '{}');
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.keys(parsed).length)

@@ -604,7 +604,7 @@ export function ChartPanel({ layout = false as false | string }) {
   }, [tabsEnabled, onOpenPair]);
 
   const chart = (
-    <div className="chart-wrap" ref={wrap} onContextMenu={(e) => { e.preventDefault(); window.dispatchEvent(new CustomEvent('tt:open-alert', { detail: {} })); }} title="Right-click: add alert">
+    <div className="chart-wrap" ref={wrap} onContextMenu={(e) => { e.preventDefault(); const sel = (wsRef.current as any)?.chart?.drawings?.selected?.() ?? []; window.dispatchEvent(new CustomEvent('tt:open-alert', { detail: { kind: sel.length ? 'drawing' : 'builder' } })); }} title="Right-click: add alert (on selected drawing if any)">
       <div ref={host} className="chart-host" />
       <ScreenshotMenu ws={wsObj} wrap={wrap} />
       <ChartPositionChips />

@@ -20,6 +20,16 @@ A *condition* is:
     {"all": [<condition>, ...]}   {"any": [<condition>, ...]}   {"not": <condition>}
     {"session": "London"}         bar opens inside a session (UTC): Sydney, Tokyo, London, New York
     {"hours": [7, 16]}            bar opens between these UTC hours (end exclusive, wraps past midnight)
+    {"channel": {"upper": <series>, "lower": <series>}, "mode": "enter|exit|inside|outside"}
+    {"move": {"pct": 0.5, "bars": 5, "dir": "up|down|either"}}   % move over N bars
+    {"volume_spike": {"mult": 2, "len": 20}}                     volume vs its SMA
+    {"session_event": {"session": "London", "edge": "open|close"}}
+    {"time_alert": {"utc": "07:00"}}                             first bar of that UTC minute
+    {"touch": {"line": [t1,p1,t2,p2], "tol_pct": 0.05}}          price within tolerance of a drawing
+    {"event": {"kind": "spread|signals_go|news|position_near|orderflow", ...}}
+        context events (alerts only): evaluated against a context dict the engine supplies
+        (spread_pips, signals_go symbols, news_minutes, position_near_sl/tp pct, orderflow metrics);
+        with no context they are False, never a guess.
 
 Evaluation returns one boolean per bar (numpy array); warm-up bars are False.
 """
@@ -249,7 +259,7 @@ def _in_window(minutes: np.ndarray, start: int, end: int) -> np.ndarray:
     return (minutes >= start) & (minutes < end) if start <= end else (minutes >= start) | (minutes < end)
 
 
-def evaluate(bars: Bars, cond: Any, _depth: int = 0) -> np.ndarray:
+def evaluate(bars: Bars, cond: Any, _depth: int = 0, context: Any = None) -> np.ndarray:
     n = len(bars)
     if _depth > 12:
         raise ConditionError("condition nested too deep")
@@ -258,15 +268,15 @@ def evaluate(bars: Bars, cond: Any, _depth: int = 0) -> np.ndarray:
     if "all" in cond:
         out = np.ones(n, dtype=bool)
         for c in cond["all"]:
-            out &= evaluate(bars, c, _depth + 1)
+            out &= evaluate(bars, c, _depth + 1, context)
         return out
     if "any" in cond:
         out = np.zeros(n, dtype=bool)
         for c in cond["any"]:
-            out |= evaluate(bars, c, _depth + 1)
+            out |= evaluate(bars, c, _depth + 1, context)
         return out
     if "not" in cond:
-        return ~evaluate(bars, cond["not"], _depth + 1)
+        return ~evaluate(bars, cond["not"], _depth + 1, context)
     if "session" in cond or "hours" in cond:
         minutes = np.fromiter(((int(b["time"]) % 86_400_000) // 60_000 for b in bars), dtype=np.int64, count=n)
         if "session" in cond:
@@ -275,6 +285,88 @@ def evaluate(bars: Bars, cond: Any, _depth: int = 0) -> np.ndarray:
             return _in_window(minutes, *SESSIONS[cond["session"]])
         a, z = cond["hours"]
         return _in_window(minutes, int(a) % 24 * 60, int(z) % 24 * 60)
+
+    if "channel" in cond:
+        ch = cond["channel"] or {}
+        up, lo = series(bars, ch.get("upper")), series(bars, ch.get("lower"))
+        hi, lw = np.maximum(up, lo), np.minimum(up, lo)
+        c = _arr(bars, "close")
+        inside = (c <= hi) & (c >= lw)
+        mode = cond.get("mode", "enter")
+        prev = np.roll(inside, 1)
+        if mode == "inside": out = inside
+        elif mode == "outside": out = ~inside
+        elif mode == "enter": out = inside & ~prev
+        elif mode == "exit": out = ~inside & prev
+        else: raise ConditionError(f"unknown channel mode {mode!r}")
+        if n and mode in ("enter", "exit"): out[0] = False
+        return np.where(np.isnan(hi) | np.isnan(lw), False, out)
+    if "move" in cond:
+        m = cond["move"] or {}
+        pct, k = float(m.get("pct", 0)), int(m.get("bars", 1))
+        if pct <= 0 or not 1 <= k <= MAX_LEN: raise ConditionError("move needs pct>0 and bars 1..2000")
+        c = _arr(bars, "close")
+        prev = np.concatenate([np.full(k, np.nan), c[:-k]]) if k < n else np.full(n, np.nan)
+        with np.errstate(divide="ignore", invalid="ignore"): chg = 100 * (c - prev) / prev
+        d = m.get("dir", "either")
+        out = chg >= pct if d == "up" else chg <= -pct if d == "down" else np.abs(chg) >= pct
+        if d not in ("up", "down", "either"): raise ConditionError(f"unknown move dir {d!r}")
+        return np.where(np.isnan(chg), False, out)
+    if "volume_spike" in cond:
+        v = cond["volume_spike"] or {}
+        mult, k = float(v.get("mult", 2)), int(v.get("len", 20))
+        if mult <= 0 or not 1 <= k <= MAX_LEN: raise ConditionError("volume_spike needs mult>0, len 1..2000")
+        vol = _arr(bars, "volume"); base = sma(vol, k)
+        return np.where(np.isnan(base) | (base <= 0), False, vol >= mult * base)
+    if "session_event" in cond:
+        e = cond["session_event"] or {}
+        if e.get("session") not in SESSIONS: raise ConditionError(f"unknown session {e.get('session')!r}")
+        minutes = np.fromiter(((int(b["time"]) % 86_400_000) // 60_000 for b in bars), dtype=np.int64, count=n)
+        inside = _in_window(minutes, *SESSIONS[e["session"]])
+        prev = np.roll(inside, 1)
+        edge = e.get("edge", "open")
+        if edge not in ("open", "close"): raise ConditionError(f"unknown session edge {edge!r}")
+        out = inside & ~prev if edge == "open" else ~inside & prev
+        if n: out[0] = False
+        return out
+    if "time_alert" in cond:
+        t = str((cond["time_alert"] or {}).get("utc", ""))
+        try: hh, mm = (int(x) for x in t.split(":"))
+        except Exception: raise ConditionError("time_alert utc must be HH:MM")
+        if not (0 <= hh < 24 and 0 <= mm < 60): raise ConditionError("time_alert utc must be HH:MM")
+        minutes = np.fromiter(((int(b["time"]) % 86_400_000) // 60_000 for b in bars), dtype=np.int64, count=n)
+        hit = minutes == hh * 60 + mm
+        out = hit & ~np.roll(hit, 1)
+        if n: out[0] = bool(hit[0])
+        return out
+    if "touch" in cond:
+        t = cond["touch"] or {}
+        tol = float(t.get("tol_pct", 0.05))
+        if tol < 0: raise ConditionError("touch tol_pct must be >= 0")
+        target = series(bars, {"line": t["line"]}) if "line" in t else series(bars, t.get("series", {"value": 0}))
+        c = _arr(bars, "close")
+        return np.where(np.isnan(target), False, np.abs(c - target) <= np.abs(target) * tol / 100.0)
+    if "event" in cond:
+        e = cond["event"] or {}; ctx = context or {}
+        kind = e.get("kind")
+        def truth(v): return np.full(n, bool(v))
+        if kind == "spread":
+            v = ctx.get("spread_pips"); return truth(v is not None and float(v) >= float(e.get("min_pips", 0)))
+        if kind == "signals_go":
+            syms = ctx.get("signals_go") or []
+            want = str(e.get("symbol", "")).replace("/", "").upper()
+            return truth(any(str(x).replace("/", "").upper() == want for x in syms) if want else bool(syms))
+        if kind == "news":
+            v = ctx.get("news_minutes"); return truth(v is not None and 0 <= float(v) <= float(e.get("within_min", 30)))
+        if kind == "position_near":
+            key = "position_near_tp_pct" if e.get("level") == "tp" else "position_near_sl_pct"
+            v = ctx.get(key); return truth(v is not None and float(v) <= float(e.get("within_pct", 0.1)))
+        if kind == "orderflow":
+            metric = str(e.get("metric", "absorption"))
+            if metric not in ("absorption", "hvn", "dom_wall", "delta", "cvd"): raise ConditionError(f"unknown orderflow metric {metric!r}")
+            v = (ctx.get("orderflow") or {}).get(metric)
+            return truth(v is not None and float(v) >= float(e.get("min", 0)))
+        raise ConditionError(f"unknown event kind {kind!r}")
     op = cond.get("op")
     left = series(bars, cond.get("left"))
     right = series(bars, cond.get("right", {"value": 0}))
@@ -327,4 +419,11 @@ def describe(cond: Any) -> str:
         return f"in {cond['session']} session"
     if "hours" in cond:
         return f"between {cond['hours'][0]}:00 and {cond['hours'][1]}:00 UTC"
+    if "channel" in cond: return f"price {cond.get('mode','enter')} channel"
+    if "move" in cond: m=cond["move"]; return f"move {m.get('dir','either')} {m.get('pct')}% in {m.get('bars')} bars"
+    if "volume_spike" in cond: return f"volume >= {cond['volume_spike'].get('mult')}x average"
+    if "session_event" in cond: e=cond["session_event"]; return f"{e.get('session')} session {e.get('edge','open')}"
+    if "time_alert" in cond: return f"time {cond['time_alert'].get('utc')} UTC"
+    if "touch" in cond: return "price touches drawn line"
+    if "event" in cond: return f"event: {cond['event'].get('kind')}"
     return f"{s(cond.get('left'))} {cond.get('op', '').replace('_', ' ')} {s(cond.get('right', 0))}"

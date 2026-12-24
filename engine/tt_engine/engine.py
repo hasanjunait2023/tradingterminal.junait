@@ -160,7 +160,7 @@ class Engine(ResearchMixin):
         # calendar events for the news locks; None = calendar not available (yet): the own news lock fails open
         # with a warning (tt_engine/news_lock.py), the prop lock has nothing to lock on
         self.news: Optional[list[risk.NewsEvent]] = None
-        self.alerts = AlertService(store, self._alert_bars, self.emit)
+        self.alerts = AlertService(store, self._alert_bars, self.emit, context_provider=self._alert_context)
         self.notifier = AccountNotifier(store, self.emit, self.alerts._post)
         from .trade_manager import TradeManager
         self.manager = TradeManager(self)
@@ -212,6 +212,31 @@ class Engine(ResearchMixin):
                 {"t_click_ms": r["t_ui"], "t_engine_ms": r["t_engine"], "t_preview_ms": r["t_preview"],
                  "t_risk_ms": r["t_risk"], "t_send_ms": r["t_send"], "t_ack_ms": r["t_broker_ack"],
                  "t_refresh_ms": r["t_refresh"]}, status=r["status"])
+
+
+    def _alert_context(self, account_id: str, symbol: str) -> dict[str, Any]:
+        """Live context for event alerts (notify-only): position SL/TP proximity, next high-impact
+        news, Seating GO symbols. Spread/orderflow metrics join when a feed supplies them."""
+        ctx: dict[str, Any] = {}
+        rt = self.accounts.get(account_id)
+        now = now_ms()
+        if rt:
+            for pos in rt.positions:
+                if rt.canonical(pos.symbol) != symbol: continue
+                # proximity measured against open price distance still to travel, % of price
+                for key, level in (("position_near_sl_pct", pos.sl), ("position_near_tp_pct", pos.tp)):
+                    if level:
+                        pct = abs(level - pos.open_price) / pos.open_price * 100 if pos.open_price else None
+                        if pct is not None: ctx[key] = min(ctx.get(key, pct), pct)
+        if self.news:
+            soon = [e.time_ms for e in self.news if e.impact == "high" and e.time_ms >= now]
+            if soon: ctx["news_minutes"] = (min(soon) - now) / 60_000
+        try:
+            latest = self.signals.latest() or {}
+            ctx["signals_go"] = [(r.get("chart_symbol") or r.get("symbol")) if isinstance(r, dict) else r for r in (latest.get("go") or [])]
+        except Exception:
+            pass
+        return ctx
 
     def latency_summary(self, account_id: str) -> dict[str, Any]:
         return {"account_id": account_id, **self.rt(account_id).latency_tracker.summary()}
