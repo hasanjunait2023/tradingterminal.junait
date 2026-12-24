@@ -6,6 +6,34 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
+# Memory caps for state that grows per tick / per price level in a long session. The desktop
+# model caps its copies at the same profile/bar numbers (desktop/src/orderflow/model.ts);
+# the book cap is larger here because the engine holds the real book: a Binance spot snapshot
+# legitimately carries 5000 levels a side and the recorder may keep 2000, while the desktop
+# only ever receives top(80). Within a cap nothing changes; over it, the least useful entries
+# go (lowest-volume rows, farthest-from-touch levels) and the drop is counted and labelled in
+# the JSON the UI receives (rows_dropped / profile_dropped / dropped_levels, present only
+# when something was actually dropped, so within-cap output is byte-identical).
+MAX_PROFILE_ROWS = 8192   # session volume-at-price rows
+MAX_BAR_ROWS = 4096       # footprint rows in one bar
+MAX_BOOK_LEVELS = 5000    # book levels per side (Binance spot snapshot limit)
+MAX_HEAT_ROWS = 400       # heatmap rows each side of mid (routes cap venues at 400; sizes <= 801)
+MAX_HEAT_COLS = 3600      # heatmap columns kept (desktop MAX_HEAT)
+
+
+def _trim_volume_rows(rows: dict[float, list[float]], limit: int, last_price: float) -> int:
+    """Evict lowest-volume rows down to `limit` (ties: farthest from `last_price` first).
+    Returns how many rows went. Only called on overflow, and callers batch down to 90% of
+    the cap, so the sort is amortised over hundreds of new rows — never per tick."""
+    if len(rows) <= limit:
+        return 0
+    ref = last_price if math.isfinite(last_price) else 0.0
+    order = sorted(rows, key=lambda p: (rows[p][0] + rows[p][1], -abs(p - ref)))
+    drop = len(rows) - limit
+    for p in order[:drop]:
+        del rows[p]
+    return drop
+
 
 @dataclass(slots=True)
 class Trade:
@@ -45,6 +73,12 @@ class Bar:
     rows: dict[float, list[float]] = field(default_factory=dict)
     max_delta: float = 0.0
     min_delta: float = 0.0
+    max_rows: int = MAX_BAR_ROWS
+    rows_dropped: int = 0  # rows evicted by the cap (volume/delta scalars stay exact)
+
+    def __post_init__(self) -> None:
+        if self.max_rows < 1:
+            raise ValueError("bar row cap must be positive")
 
     def add(self, tr: Trade, step: float) -> None:
         if self.trades == 0:
@@ -57,8 +91,16 @@ class Bar:
         self.max_delta = max(self.max_delta, self.delta)
         self.min_delta = min(self.min_delta, self.delta)
         self.trades += 1
-        row = self.rows.setdefault(bucket(tr.price, step), [0.0, 0.0])
+        key = bucket(tr.price, step)
+        row = self.rows.get(key)
+        new_row = row is None
+        if new_row:
+            row = self.rows[key] = [0.0, 0.0]
         row[1 if tr.buy else 0] += tr.qty
+        if new_row and len(self.rows) > self.max_rows:
+            # Batch to 90% so a bar ranging into new rows does not sort per tick.
+            self.rows_dropped += _trim_volume_rows(
+                self.rows, max(1, int(self.max_rows * 0.9)), tr.price)
 
     def poc(self) -> Optional[float]:
         if not self.rows:
@@ -67,7 +109,7 @@ class Bar:
 
     def to_json(self) -> dict[str, Any]:
         rows = sorted(self.rows.items())
-        return {
+        out = {
             "t": self.t, "o": self.o, "h": self.h, "l": self.l, "c": self.c,
             "volume": round(self.volume, 8), "delta": round(self.delta, 8), "trades": self.trades,
             "max_delta": round(self.max_delta, 8), "min_delta": round(self.min_delta, 8),
@@ -75,20 +117,29 @@ class Bar:
             # flat for compactness: [price, bid_vol, ask_vol, price, ...]
             "rows": [x for p, (b, a) in rows for x in (p, round(b, 8), round(a, 8))],
         }
+        if self.rows_dropped:
+            out["rows_dropped"] = self.rows_dropped  # rows above are the highest-volume ones only
+        return out
 
 
 class FootprintAggregator:
     """Builds footprint bars of a fixed length from a trade stream, plus CVD and a session profile."""
 
-    def __init__(self, bar_ms: int, step: float, max_bars: int = 600, big_trade: float = 0.0) -> None:
+    def __init__(self, bar_ms: int, step: float, max_bars: int = 600, big_trade: float = 0.0,
+                 max_profile_rows: int = MAX_PROFILE_ROWS, max_bar_rows: int = MAX_BAR_ROWS) -> None:
         if bar_ms <= 0 or step <= 0:
             raise ValueError("bar length and row step must be positive")
+        if max_profile_rows < 1 or max_bar_rows < 1:
+            raise ValueError("profile/bar row caps must be positive")
         self.bar_ms = bar_ms
         self.step = step
         self.bars: deque[Bar] = deque(maxlen=max_bars)
         self.cvd = 0.0
         self.cvd_points: deque[tuple[int, float]] = deque(maxlen=max_bars)  # CVD at each bar close
         self.profile: dict[float, list[float]] = {}  # session volume at price, [bid, ask]
+        self.max_profile_rows = max_profile_rows
+        self.max_bar_rows = max_bar_rows
+        self.profile_dropped = 0  # profile rows evicted by the cap over the session
         self.big_trade = big_trade
         self.last_price = math.nan
         self.last_time = 0
@@ -105,11 +156,20 @@ class FootprintAggregator:
             if self.bars:
                 closed = self.bars[-1]
                 self.cvd_points.append((closed.t, self.cvd))
-            self.bars.append(Bar(t=t0))
+            self.bars.append(Bar(t=t0, max_rows=self.max_bar_rows))
         self.bars[-1].add(tr, self.step)
         self.cvd += tr.qty if tr.buy else -tr.qty
-        row = self.profile.setdefault(bucket(tr.price, self.step), [0.0, 0.0])
+        key = bucket(tr.price, self.step)
+        row = self.profile.get(key)
+        new_row = row is None
+        if new_row:
+            row = self.profile[key] = [0.0, 0.0]
         row[1 if tr.buy else 0] += tr.qty
+        if new_row and len(self.profile) > self.max_profile_rows:
+            # Batch to 90% so price exploring new rows does not sort per tick. A row that
+            # trades again after eviction restarts from the new volume only.
+            self.profile_dropped += _trim_volume_rows(
+                self.profile, max(1, int(self.max_profile_rows * 0.9)), tr.price)
         self.last_price, self.last_time = tr.price, tr.time_ms
         return closed
 
@@ -122,25 +182,47 @@ class FootprintAggregator:
 
     def snapshot(self, n: int = 300) -> dict[str, Any]:
         bars = list(self.bars)[-n:]
-        return {
+        out = {
             "bar_ms": self.bar_ms, "step": self.step, "cvd": round(self.cvd, 8),
             "bars": [b.to_json() for b in bars],
             "cvd_points": [[t, round(v, 8)] for t, v in list(self.cvd_points)[-n:]],
             "profile": [x for p, (b, a) in sorted(self.profile.items()) for x in (p, round(b, 8), round(a, 8))],
         }
+        if self.profile_dropped:
+            out["profile_dropped"] = self.profile_dropped  # lowest-volume rows were evicted
+        return out
 
 
 class Book:
-    """A price-level order book: price -> size per side. Size 0 removes a level."""
+    """A price-level order book: price -> size per side. Size 0 removes a level.
 
-    def __init__(self) -> None:
+    Each side is capped at `max_levels` nearest-to-touch levels: diff streams keep adding
+    levels as price travels and only zero the ones that change, so without a cap a long
+    session accumulates every level it ever visited. Evicted far levels are not re-sent by
+    a diff stream until they change, so the cap sits at the deepest legitimate snapshot
+    (Binance spot, 5000) rather than at what the UI shows (top 80)."""
+
+    def __init__(self, max_levels: int = MAX_BOOK_LEVELS) -> None:
+        if max_levels < 1:
+            raise ValueError("book level cap must be positive")
         self.bids: dict[float, float] = {}
         self.asks: dict[float, float] = {}
         self.update_id = 0
+        self.max_levels = max_levels
+        self.dropped_levels = 0  # levels evicted by the cap, both sides, since construction
+
+    def _trim_side(self, side: dict[float, float], bid_side: bool,
+                   limit: Optional[int] = None) -> dict[float, float]:
+        limit = self.max_levels if limit is None else limit
+        if len(side) <= limit:
+            return side
+        keep = sorted(side, reverse=bid_side)[:limit]  # nearest to touch first
+        self.dropped_levels += len(side) - limit
+        return {p: side[p] for p in keep}
 
     def reset(self, bids: Iterable[tuple[float, float]], asks: Iterable[tuple[float, float]], update_id: int = 0) -> None:
-        self.bids = {p: q for p, q in bids if q > 0}
-        self.asks = {p: q for p, q in asks if q > 0}
+        self.bids = self._trim_side({p: q for p, q in bids if q > 0}, True)
+        self.asks = self._trim_side({p: q for p, q in asks if q > 0}, False)
         self.update_id = update_id
 
     def apply(self, bids: Iterable[tuple[float, float]], asks: Iterable[tuple[float, float]], update_id: int = 0) -> None:
@@ -153,6 +235,13 @@ class Book:
         if update_id:
             self.update_id = update_id
         self._uncross()
+        # Batch to 90% on overflow: exact-to-cap would sort+rebuild a 5000-level side on
+        # every diff that adds a level. 4500 retained levels still far exceed every consumer
+        # (UI top 80, recorder depth <= 2000, heat band <= 801 rows); reset() stays exact.
+        if len(self.bids) > self.max_levels:
+            self.bids = self._trim_side(self.bids, True, max(1, int(self.max_levels * 0.9)))
+        if len(self.asks) > self.max_levels:
+            self.asks = self._trim_side(self.asks, False, max(1, int(self.max_levels * 0.9)))
 
     def _uncross(self) -> None:
         # A diff stream can leave stale levels on the wrong side of the spread for a moment.
@@ -180,7 +269,11 @@ class Book:
     def top(self, n: int = 50) -> dict[str, Any]:
         bids = sorted(self.bids.items(), reverse=True)[:n]
         asks = sorted(self.asks.items())[:n]
-        return {"bids": [x for p, q in bids for x in (p, q)], "asks": [x for p, q in asks for x in (p, q)]}
+        out: dict[str, Any] = {"bids": [x for p, q in bids for x in (p, q)],
+                               "asks": [x for p, q in asks for x in (p, q)]}
+        if self.dropped_levels:
+            out["dropped_levels"] = self.dropped_levels  # far levels beyond the cap were evicted
+        return out
 
     def grouped(self, step: float, rows: int) -> tuple[float, list[float]]:
         """Sizes bucketed by step around mid, `rows` buckets each side. Returns (lowest row price, sizes)."""
@@ -194,6 +287,7 @@ class Book:
         m = self.mid()
         if m is None:
             return (0.0, [], [])
+        rows = max(1, min(MAX_HEAT_ROWS, int(rows)))  # bounds the sizes allocation below
         base = bucket(m, step) - rows * step
         out = [0.0] * (2 * rows + 1)
         totals = [0.0, 0.0]  # bids, asks
@@ -212,7 +306,8 @@ class HeatmapHistory:
 
     def __init__(self, every_ms: int = 500, max_cols: int = 1200, rows: int = 150) -> None:
         self.every_ms = every_ms
-        self.rows = rows
+        self.rows = max(1, min(MAX_HEAT_ROWS, int(rows)))
+        max_cols = max(1, min(MAX_HEAT_COLS, int(max_cols)))
         self.cols: deque[tuple[int, float, float, list[float], list[float]]] = deque(maxlen=max_cols)  # (t, base, step, sizes, depth)
         self._last = 0
 

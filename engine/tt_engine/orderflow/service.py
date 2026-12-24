@@ -21,6 +21,13 @@ PUSH_MS = 100          # trades, book and DOM
 BAR_PUSH_MS = 250      # the forming footprint bar
 IDLE_STOP_S = 60       # keep an unwatched stream this long
 MAX_TRADES_PER_PUSH = 400
+# Push-queue caps: these lists grow per tick and are drained by the 100 ms pump, so in normal
+# use they never approach the caps. They exist for a stalled pump / a stream still backfilling
+# (out_liq and pending accumulate until ready): oldest entries go first, the snapshot in
+# state() is the resync path, and every drop is counted in state()["dropped"].
+MAX_PENDING_TRADES = 100_000  # live trades held while history backfills (<= 15 s by timeout)
+MAX_OUT_CLOSED = 600          # closed-bar pushes awaiting the pump (= aggregator max_bars)
+MAX_OUT_LIQ = 2000            # liquidation pushes awaiting the pump (= liqs kept for windows)
 
 
 def _now() -> int:
@@ -46,6 +53,7 @@ class Stream:
     out_closed: list[dict[str, Any]] = field(default_factory=list)
     out_liq: list[list[Any]] = field(default_factory=list)
     liqs: list[list[Any]] = field(default_factory=list)  # recent liquidations, for new windows
+    dropped: dict[str, int] = field(default_factory=dict)  # queue name -> entries dropped by a cap
     book_dirty: bool = False
     status_dirty: bool = True
     last_bar_push: int = 0
@@ -58,6 +66,11 @@ class Stream:
             self.agg = FootprintAggregator(self.bar_ms, step)
         return self.agg
 
+    def _cap_queue(self, name: str, q: list, cap: int) -> None:
+        if len(q) > cap:
+            self.dropped[name] = self.dropped.get(name, 0) + len(q) - cap
+            del q[: len(q) - cap]
+
     def feed(self, trades: list[Trade]) -> None:
         if not trades:
             return
@@ -69,11 +82,12 @@ class Stream:
             self.out_trades.append([tr.time_ms, tr.price, tr.qty, 1 if tr.buy else 0])
         if len(self.out_trades) > MAX_TRADES_PER_PUSH * 4:
             del self.out_trades[: len(self.out_trades) - MAX_TRADES_PER_PUSH * 4]
+        self._cap_queue("closed", self.out_closed, MAX_OUT_CLOSED)
 
     def state(self) -> dict[str, Any]:
         agg = self.agg
         b, a = self.book.best()
-        return {
+        out = {
             "key": self.key, "source": self.source.name, "symbol": self.source.symbol,
             "status": self.status, "detail": self.detail,
             "footprint": agg.snapshot() if agg else None,
@@ -83,6 +97,9 @@ class Stream:
             "liquidations": self.liqs[-500:],
             "heat_every_ms": self.heat.every_ms,
         }
+        if self.dropped:
+            out["dropped"] = dict(self.dropped)  # push-queue entries a cap dropped, by queue
+        return out
 
 
 class OrderFlowService:
@@ -160,6 +177,7 @@ class OrderFlowService:
                 st.feed(trades)
             else:
                 st.pending.extend(trades)
+                st._cap_queue("pending", st.pending, MAX_PENDING_TRADES)
 
         def on_book(bids, asks, snapshot: bool) -> None:
             (st.book.reset if snapshot else st.book.apply)(bids, asks)
@@ -172,6 +190,7 @@ class OrderFlowService:
             st.liqs.append(liq)
             del st.liqs[:-2000]
             st.out_liq.append(liq)
+            st._cap_queue("liq", st.out_liq, MAX_OUT_LIQ)
 
         live = asyncio.create_task(st.source.run(on_trades, on_book, on_status, on_liq))
         st.tasks.append(live)

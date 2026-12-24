@@ -26,6 +26,8 @@ SPEEDS = (0.25, 0.5, 1, 2, 5, 10, 20, 30, 60)
 MAX_SPEED = 60.0
 WINDOW_MS = 20_000          # how much session time is read from disk at once
 MAX_BATCH = 20_000          # trades handed over per loop step
+MAX_QUEUE = 200_000         # events held ahead of the clock; near it, reads shrink to 1 s slices
+                            # so one dense window cannot overshoot the cap by a whole window
 HISTORY_MAX_MS = 4 * 3_600_000
 HEAT_PRIME_MS = 10 * 60_000
 
@@ -191,8 +193,9 @@ class ReplaySource:
     async def _fill(self) -> None:
         """Keeps about WINDOW_MS of session time ahead of the clock in memory."""
         target = self.clock.now() + WINDOW_MS
-        while self.cursor <= self.end_ms and self.cursor <= target and len(self.queue) < 200_000:
-            a, b, gen = self.cursor, self.cursor + WINDOW_MS, self.gen
+        while self.cursor <= self.end_ms and self.cursor <= target and len(self.queue) < MAX_QUEUE:
+            step = WINDOW_MS if len(self.queue) < MAX_QUEUE // 2 else 1000
+            a, b, gen = self.cursor, self.cursor + step, self.gen
             trades, book, liqs = await asyncio.to_thread(self._read, a, b)
             if gen != self.gen:
                 return  # a seek moved the cursor while this window was read
