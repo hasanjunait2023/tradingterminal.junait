@@ -4,7 +4,7 @@ import { setState, toast, warn } from '../lib/store';
 import { StaleNote, loadError } from './PanelState';
 import { useDialogFocus } from './dialogFocus';
 import { PairIcon } from './PairIcon';
-import { pairLabel } from './pairIcon';
+import { pairLabel } from './pairIconModel';
 import {
   ageLabel, isStale, normalizeSignal as normalize, scorePct, stripSummary, topGo,
   type Signal, type SignalItem, type SignalStatus,
