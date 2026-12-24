@@ -432,4 +432,137 @@ if strategy.position_size > 0 and r > exitLong
 if strategy.position_size < 0 and r < exitShort
     strategy.close("S", "RSI recovered")
 `),
+  // ----- classic oscillator / trend families (textbook rules, own code) -----
+  S('chaikin-oscillator', 'Trend', 'Chaikin oscillator zero cross', `
+fast = input.int(3, "Fast EMA")
+slow = input.int(10, "Slow EMA")
+useTrend = input.bool(true, "EMA 200 trend filter")
+ad = ta.accdist
+co = ta.ema(ad, fast) - ta.ema(ad, slow)
+trend = ta.ema(close, 200)
+plot(trend, "EMA 200", color.gray)
+if ta.crossover(co, 0) and (not useTrend or close > trend) and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+if ta.crossunder(co, 0) and (not useTrend or close < trend) and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+`),
+  S('elder-impulse', 'Trend', 'Elder impulse turn (EMA slope + MACD histogram)', `
+emaLen = input.int(13, "EMA length")
+e = ta.ema(close, emaLen)
+[_, _, hist] = ta.macd(close, 12, 26, 9)
+plot(e, "EMA", color.orange)
+green = e > e[1] and hist > hist[1]
+red = e < e[1] and hist < hist[1]
+if green and not green[1] and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+if red and not red[1] and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+if strategy.position_size > 0 and not green
+    strategy.close("L", "Impulse no longer green")
+if strategy.position_size < 0 and not red
+    strategy.close("S", "Impulse no longer red")
+`),
+  S('envelopes', 'Reversal', 'Envelopes band re-entry', `
+len = input.int(20, "MA length")
+pct = input.float(2.5, "Envelope %", minval=0.1, step=0.1)
+basis = ta.sma(close, len)
+up = basis * (1 + pct / 100)
+dn = basis * (1 - pct / 100)
+plot(basis, "Basis", color.gray)
+plot(up, "Upper envelope", color.teal)
+plot(dn, "Lower envelope", color.teal)
+if ta.crossover(close, dn) and close < basis and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop, limit=basis)
+if ta.crossunder(close, up) and close > basis and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop, limit=basis)
+`),
+  S('hull-cross', 'Trend', 'Hull moving average cross', `
+fastLen = input.int(9, "Fast HMA")
+slowLen = input.int(21, "Slow HMA")
+fast = ta.hma(close, fastLen)
+slow = ta.hma(close, slowLen)
+plot(fast, "Fast HMA", color.blue)
+plot(slow, "Slow HMA", color.orange)
+if ta.crossover(fast, slow) and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+if ta.crossunder(fast, slow) and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+`),
+  S('williams-r', 'Reversal', 'Williams %R extreme re-entry', `
+len = input.int(14, "Length")
+loLevel = input.int(-80, "Buy crossing up")
+hiLevel = input.int(-20, "Sell crossing down")
+useTrend = input.bool(true, "EMA 200 trend filter")
+w = ta.wpr(len)
+trend = ta.ema(close, 200)
+plot(trend, "EMA 200", color.gray)
+if ta.crossover(w, loLevel) and (not useTrend or close > trend) and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+if ta.crossunder(w, hiLevel) and (not useTrend or close < trend) and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+`),
+  S('stoch-rsi', 'Reversal', 'Stochastic RSI cross in extremes', `
+rsiLen = input.int(14, "RSI length")
+stochLen = input.int(14, "Stochastic length")
+smoothK = input.int(3, "K smoothing")
+smoothD = input.int(3, "D smoothing")
+r = ta.rsi(close, rsiLen)
+k = ta.sma(ta.stoch(r, r, r, stochLen), smoothK)
+d = ta.sma(k, smoothD)
+if ta.crossover(k, d) and k < 20 and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+if ta.crossunder(k, d) and k > 80 and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+`),
+  S('aroon-cross', 'Trend', 'Aroon up/down cross', `
+len = input.int(25, "Length")
+aroonUp = 100 * (len + ta.highestbars(high, len)) / len
+aroonDn = 100 * (len + ta.lowestbars(low, len)) / len
+if ta.crossover(aroonUp, aroonDn) and aroonUp > 50 and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+if ta.crossunder(aroonUp, aroonDn) and aroonDn > 50 and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+`),
+  S('adx-di-cross', 'Trend', 'ADX directional cross with strength filter', `
+len = input.int(14, "DI length")
+adxLen = input.int(14, "ADX smoothing")
+adxMin = input.int(20, "ADX above")
+[diPlus, diMinus, adx] = ta.dmi(len, adxLen)
+if ta.crossover(diPlus, diMinus) and adx > adxMin and strategy.position_size == 0
+    stop = close - atrStop * a
+    strategy.entry("L", strategy.long, qty=qtyFor(close, stop))
+    strategy.exit("L x", "L", stop=stop)
+if ta.crossunder(diPlus, diMinus) and adx > adxMin and strategy.position_size == 0
+    stop = close + atrStop * a
+    strategy.entry("S", strategy.short, qty=qtyFor(close, stop))
+    strategy.exit("S x", "S", stop=stop)
+`),
 ];

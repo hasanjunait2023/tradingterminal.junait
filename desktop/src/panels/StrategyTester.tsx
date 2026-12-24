@@ -8,6 +8,7 @@ import { getWorkspace } from '../lib/chartBridge';
 import { PINE_TEMPLATES, RULE_TEMPLATES } from '../lib/pineLibrary';
 import { PineEditor } from './PineEditor';
 import { clearTiles, publishTilesFromPlots } from './pineTilesModel';
+import { expandTileCalls } from '../lib/pineTileSyntax';
 import { CostsView, DataSourceLine, ForwardTests, PineRepaintCheck, RulesResearch } from './ResearchTools';
 import { realismLine } from '../lib/repaintCheck';
 import './panels.css';
@@ -342,7 +343,9 @@ function PineTab() {
     setBusy(true); setErr('');
     try {
       attached.current?.remove?.();
-      const result = await chart.runScript(src);
+      // tile.table()/tile.chart() expand onto the plot channel before PineTS (lib/pineTileSyntax);
+      // a malformed tile call throws here and is shown, nothing runs half-expanded.
+      const result = await chart.runScript(expandTileCalls(src).source);
       // failed re-run: the old script is already removed above, so its tiles must not linger
       if (!result.ok) { attached.current = null; clearTiles(); setErr(String(result.error?.message ?? result.error ?? 'script failed')); return; }
       attached.current = result;

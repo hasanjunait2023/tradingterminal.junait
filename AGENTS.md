@@ -61,7 +61,7 @@ the points where you stop and ask him (🛑). Its rules section overrides anythi
 - `desktop/`: `electron/main.cjs` (starts the engine, serves the UI at app://local), `src/panels/`
   (incl. `OrderTicket.tsx`, `OneClick.tsx`, `Positions.tsx`, `AppChrome.tsx` status bar/bell/menu, `Technicals.tsx`,
   `Calculator.tsx`, `ManagePosition.tsx`, `AISettings.tsx`; pure rules in `tradeRules.ts` and `manageRules.ts`), `src/orderflow/`, `src/plugins/` (indicators incl. `indicators/trader.ts`, chart types, drawings
-  added to Vela), `src/lib/pineLibrary.ts` + `pineStrategies.ts` (36 Pine templates, 9 rule templates), `test/`.
+  added to Vela), `src/lib/pineLibrary.ts` + `pineStrategies.ts` (44 Pine templates, 9 rule templates), `test/`.
 - `tests-ui/`: headless Chrome tests (`ui_reference.mjs` for the order form, one-click, positions, status bar,
   Technicals, Calculator, Pine templates and trader indicators; `ui_tester.mjs` for backtest, Monte Carlo, sweep;
   `ui_ai.mjs` and `ui_ai_settings.mjs` for the AI chat and settings with a mock model; `ui_manage.mjs` for the

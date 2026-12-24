@@ -3,9 +3,10 @@
 //
 // What is wired today, honestly: PineTS (the bundled Pine engine) exposes plots/trades
 // to the host, but no table/tile objects, and Pine source has no tile.* namespace in
-// PineTS. So the documented tile API for our Pine scripts rides the existing plot
-// channel — title a plot with a tile directive and it lands in the Tiles tab instead
-// of only on the chart:
+// PineTS. So scripts write tile.table("Levels", "ATR", value) / tile.chart(...) and
+// lib/pineTileSyntax expands those calls onto the existing plot channel before PineTS
+// runs (display=display.none, so the series stays off the chart); titling a plot with
+// a tile directive by hand lands in the Tiles tab the same way:
 //
 //   plot(rsi, "tile:chart:RSI")                 chart tile, series "RSI"
 //   plot(atr, "tile:table:ATR")                 table tile, row "ATR" = latest value

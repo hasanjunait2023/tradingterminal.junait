@@ -3,6 +3,7 @@
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { api, contract, onEvent } from './api';
 import { getState, setState, toast, type Position } from './store';
+import { expandTileCalls } from './pineTileSyntax';
 
 let ws: VelaWorkspace | null = null;
 const AI_MARK = 'tt-ai';
@@ -291,7 +292,10 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
       return { png_base64: url.split(',')[1] };
     }
     case 'run_indicator': {
-      const res = await c.runScript(params.source);
+      let source: string;
+      try { source = expandTileCalls(String(params.source ?? '')).source; }
+      catch (e) { return { ok: false, error: (e as Error).message }; }
+      const res = await c.runScript(source);
       if (!res.ok) return { ok: false, error: String(res.error?.message ?? res.error) };
       const run = res.run;
       const plots = run?.plots ? Object.fromEntries(Object.entries(run.plots).slice(0, 12)) : undefined;
@@ -309,7 +313,12 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
     case 'drawings_remove':
       c.drawings.removeMany(params.ids || []); return { ok: true, removed: (params.ids || []).length };
     case 'indicator_add': {
-      if (params.source) { const r = await c.runScript(params.source); return { ok: !!r.ok, attached: true, error: r.ok ? undefined : String(r.error?.message ?? r.error) }; }
+      if (params.source) {
+        let source: string;
+        try { source = expandTileCalls(String(params.source)).source; }
+        catch (e) { return { ok: false, attached: false, error: (e as Error).message }; }
+        const r = await c.runScript(source); return { ok: !!r.ok, attached: true, error: r.ok ? undefined : String(r.error?.message ?? r.error) };
+      }
       const add = (c as any).indicators?.add ?? (c as any).addIndicator;
       if (!add) return { error: 'built-in indicator add not exposed; pass Pine source' };
       return { ok: true, result: await add.call((c as any).indicators ?? c, params.name, params.settings || {}) };

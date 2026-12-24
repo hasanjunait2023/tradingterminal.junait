@@ -262,3 +262,89 @@ test('chart tile redraws on theme change without React state (source guard)', as
   assert.match(tsx, /tileCanvasPalette\(\s*document\.documentElement\.dataset\.theme/);
   assert.doesNotMatch(tsx, /useState/); // redraw is canvas-only, never per-tick/theme React state
 });
+
+// ----- literal tile.* syntax (lib/pineTileSyntax) --------------------------------
+
+test('expandTileCalls: table/chart/short/named forms rewrite onto the plot channel', async () => {
+  const { expandTileCalls } = await import('../src/lib/pineTileSyntax.ts');
+  const src = [
+    '//@version=5',
+    'indicator("T")',
+    'tile.table("Levels", "ATR", ta.atr(14))',
+    'tile.chart("Momentum", "MACD", ta.ema(close, 12) - ta.ema(close, 26))',
+    'tile.table("RSI", ta.rsi(close, 14))',
+    'tile.chart(title="Osc", name="CCI", value=ta.cci(close, 20))',
+    'plot(close, "c")',
+  ].join('\n');
+  const { source, expanded } = expandTileCalls(src);
+  assert.equal(expanded, 4);
+  assert.match(source, /plot\(\(ta\.atr\(14\)\), "tile:table:Levels:ATR", display=display\.none\)/);
+  assert.match(source, /plot\(\(ta\.ema\(close, 12\) - ta\.ema\(close, 26\)\), "tile:chart:Momentum:MACD", display=display\.none\)/);
+  assert.match(source, /plot\(\(ta\.rsi\(close, 14\)\), "tile:table:RSI", display=display\.none\)/);
+  assert.match(source, /plot\(\(ta\.cci\(close, 20\)\), "tile:chart:Osc:CCI", display=display\.none\)/);
+  assert.match(source, /plot\(close, "c"\)/); // ordinary code untouched
+});
+
+test('expandTileCalls: strings, comments and lookalike identifiers are left alone', async () => {
+  const { expandTileCalls } = await import('../src/lib/pineTileSyntax.ts');
+  const src = [
+    's = "tile.table(\\"X\\", \\"Y\\", close)"',
+    '// tile.chart("A", "B", close)',
+    'mytile.table("A", "B", close)',
+    'x.tile.table("A", "B", close)',
+    'tile.other("A", close)',
+  ].join('\n');
+  const { source, expanded } = expandTileCalls(src);
+  assert.equal(expanded, 0);
+  assert.equal(source, src); // byte for byte
+  // a value expression carrying commas/parens inside strings and nested calls survives verbatim
+  const tricky = 'tile.table("L", "F", str.format("{0},({1})", close, math.max(high, low)))';
+  assert.match(expandTileCalls(tricky).source,
+    /plot\(\(str\.format\("\{0\},\(\{1\}\)", close, math\.max\(high, low\)\)\), "tile:table:L:F", display=display\.none\)/);
+});
+
+test('expandTileCalls: malformed tile calls fail plainly before anything runs', async () => {
+  const { expandTileCalls } = await import('../src/lib/pineTileSyntax.ts');
+  assert.throws(() => expandTileCalls('tile.table(myTitle, "ATR", close)'), /must be a string literal/);
+  assert.throws(() => expandTileCalls('tile.table("Lev:els", "ATR", close)'), /no ':'/);
+  assert.throws(() => expandTileCalls('tile.table("Levels")'), /expected tile\.table/);
+  assert.throws(() => expandTileCalls('tile.chart("A", "B", close, extra)'), /expected tile\.chart/);
+  assert.throws(() => expandTileCalls('tile.table("A", "B", )'), /expected tile\.table/);
+});
+
+test('tile.* end to end: expanded source runs in PineTS and lands as tiles', async () => {
+  const { expandTileCalls } = await import('../src/lib/pineTileSyntax.ts');
+  const { PineTS } = await import('pinets');
+  const bars: any[] = [];
+  let p = 100;
+  const t0 = Date.UTC(2026, 0, 1);
+  for (let i = 0; i < 200; i++) {
+    const o = p;
+    p = p * (1 + Math.sin(i / 11) * 0.004);
+    bars.push({
+      openTime: t0 + i * 3_600_000, closeTime: t0 + (i + 1) * 3_600_000,
+      open: o, high: Math.max(o, p) * 1.002, low: Math.min(o, p) * 0.998, close: p, volume: 1000,
+    });
+  }
+  const src = [
+    '//@version=5',
+    'indicator("Tile demo")',
+    'tile.table("Levels", "ATR", ta.atr(14))',
+    'tile.chart("Momentum", "EMA gap", ta.ema(close, 12) - ta.ema(close, 26))',
+    'plot(close, "Close")',
+  ].join('\n');
+  const ctx: any = await new PineTS(bars, 'EURUSD', '60').run(expandTileCalls(src).source);
+  // Raw PineTS plots are {title: {data: points}}; the vela-pinets wrapper the app runs
+  // through normalises them to {title: points} before StrategyTester publishes tiles.
+  const plots = Object.fromEntries(Object.entries(ctx.plots).map(([k, v]: any) => [k, v.data]));
+  const tiles = tilesFromPlots(plots, 'Tile demo');
+  assert.equal(tiles.length, 2);
+  const table = tiles.find((t) => t.kind === 'table') as any;
+  const chart = tiles.find((t) => t.kind === 'chart') as any;
+  assert.equal(table.title, 'Levels');
+  assert.equal(table.rows[0][0], 'ATR');
+  assert.ok(typeof table.rows[0][1] === 'number' && table.rows[0][1] > 0);
+  assert.equal(chart.title, 'Momentum');
+  assert.equal(chart.series[0].name, 'EMA gap');
+  assert.ok(chart.series[0].points.length > 100);
+});

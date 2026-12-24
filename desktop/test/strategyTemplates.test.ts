@@ -8,15 +8,17 @@ import { PINE_TEMPLATES, RULE_TEMPLATES } from '../src/lib/pineLibrary.ts';
 import { CLASSIC_STRATEGIES } from '../src/lib/pineStrategies.ts';
 
 const NEW_IDS = ['ichimoku-cloud', 'ema-pullback', 'opening-range', 'obv-breakout',
-  'bb-keltner-squeeze', 'vwap-reversion', 'cci-reversion', 'rsi2-reversion'];
+  'bb-keltner-squeeze', 'vwap-reversion', 'cci-reversion', 'rsi2-reversion',
+  'chaikin-oscillator', 'elder-impulse', 'envelopes', 'hull-cross',
+  'williams-r', 'stoch-rsi', 'aroon-cross', 'adx-di-cross'];
 
 test('template counts and unique ids (PARITY.md / STATUS.md quote these)', () => {
   const strategies = PINE_TEMPLATES.filter((t) => t.kind === 'strategy');
   const indicators = PINE_TEMPLATES.filter((t) => t.kind === 'indicator');
-  assert.equal(CLASSIC_STRATEGIES.length, 26);
-  assert.equal(strategies.length, 34);
+  assert.equal(CLASSIC_STRATEGIES.length, 34);
+  assert.equal(strategies.length, 42);
   assert.equal(indicators.length, 2);
-  assert.equal(PINE_TEMPLATES.length, 36);
+  assert.equal(PINE_TEMPLATES.length, 44);
   assert.equal(new Set(PINE_TEMPLATES.map((t) => t.id)).size, PINE_TEMPLATES.length);
   for (const id of NEW_IDS) assert.ok(strategies.some((t) => t.id === id), `missing ${id}`);
 });
@@ -77,7 +79,7 @@ test('rule templates stay inside the engine condition language', () => {
   }
 });
 
-// The older templates already compile+run in tests-ui/ui_reference.mjs (browser); here the new
+// The older templates already compile+run in tests-ui/ui_reference.mjs (browser); here the newer
 // classics get the same proof in the unit suite without adding ~30 s of PineTS transpiles.
 test('every new classic compiles and runs in PineTS on synthetic bars', async () => {
   const bars: any[] = [];
