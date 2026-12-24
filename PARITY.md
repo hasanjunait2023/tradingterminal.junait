@@ -19,9 +19,9 @@ is the only way to claim the top tier, and it must be backed by a PASS in `docs/
 | browser-test | Exercised by a headless-Chrome `tests-ui/` script; not on his PC | 3 |
 | pending-boss | Cannot be checked without his PC, account, demo, GPU or keys (VERIFY-ON-PC) | 6 |
 | vela | Via the external Vela 0.11.4 library, not code in this repo; spot-check pending | 191 |
-| code | Code present in this repo (unit-tested where STATUS.md says so); not yet seen on his PC | 200 |
+| code | Code present in this repo (unit-tested where STATUS.md says so); not yet seen on his PC | 201 |
 
-Honest reading: 392 ✅ = built/available, **0 individually GUI-verified on his PC yet**; the GUI
+Honest reading: 393 ✅ = built/available, **0 individually GUI-verified on his PC yet**; the GUI
 checks in `docs/PC_SETUP_AGENT.md` (V-APP-*/V-DEMO-*) are still PENDING BOSS, and automated PC
 smoke passes in VERIFY_LOG (MT5 connect, demo bench orders, feeds, packaging) do not upgrade a
 row to gui-verified. The browser-test count is a floor (only rows naming their test); STATUS.md
@@ -50,7 +50,7 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | Crypto derivatives and on-chain data | 5 | 3 | 1 | 0 | 1 |
 | Chart types | 21 | 21 | 0 | 0 | 0 |
 | Drawing tools | 84 | 84 | 0 | 0 | 0 |
-| Platform features | 36 | 31 | 2 | 0 | 3 |
+| Platform features | 37 | 32 | 2 | 0 | 3 |
 | Reference terminals (Pravex, Exness Web Terminal, Junait's TradingView chart) | 28 | 28 | 0 | 0 | 0 |
 | Open-source survey ideas | 18 | 18 | 0 | 0 | 0 |
 | Trade management and account protection | 19 | 19 | 0 | 0 | 0 |
@@ -58,9 +58,9 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | AI assistant | 25 | 25 | 0 | 0 | 0 |
 | Operations and reliability | 10 | 7 | 3 | 0 | 0 |
 | Journal | 5 | 5 | 0 | 0 | 0 |
-| **Total** | 406 | 392 | 8 | 0 | 6 |
+| **Total** | 407 | 393 | 8 | 0 | 6 |
 
-TradingView parity alone (first five areas): 298 items, 288 ✅, 4 🟡, 6 ❌.
+TradingView parity alone (first five areas): 299 items, 289 ✅, 4 🟡, 6 ❌.
 
 Vela also has indicators TradingView lists under other names or not at all: chaikin-volatility, gator-oscillator, intraday-intensity, schaff-trend-cycle, ttm-squeeze, volume-flow-indicator, elder-ray.
 
@@ -355,6 +355,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Tick charts / range-based intervals | ✅ present | 100T tick charts; range bars as a chart type |
 | Multi-chart layouts (up to 16) | ✅ present | Vela workspace grid |
 | Symbol/interval/crosshair/time/drawing sync | ✅ present | Vela sync groups |
+| Cursor modes: cross / horizontal-only / vertical-only | ✅ present | Layout menu > CURSOR (ChartTabsBar.tsx + panels/crosshairMode.ts, persisted tt.crosshairMode.v1, applied to every cell via Vela crosshairOverride; unit-tested) |
 | Watchlists with columns | ✅ present | Watchlist: bid/ask/spread, Day %, ATR %, Rating |
 | Symbol search | ✅ present | Vela + provider listSymbols |
 | Compare / overlay symbols | ✅ present | compare |

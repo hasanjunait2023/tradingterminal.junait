@@ -6,6 +6,7 @@ import { getState } from '../lib/store';
 import { StaleNote, loadError } from './PanelState';
 import { LAYOUT_ROWS, type ChartTab, type LinkState, type TabsState } from './chartTabs';
 import { moveFavourite, toggleFavourite, toolLabel, toolShortLabel } from './drawingTools';
+import { CROSSHAIR_MODES, type CrosshairMode } from './crosshairMode';
 
 const FALLBACK_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD',
   'EURGBP', 'EURJPY', 'GBPJPY', 'XAGUSD', 'BTCUSD', 'ETHUSD', 'USOIL', 'US30', 'NAS100', 'SPX500'];
@@ -25,6 +26,10 @@ interface Props {
   favs?: string[];
   onFavs?: (favs: string[]) => void;
   onFavArm?: (tool: string) => void;
+  // Cursor mode (cross / horizontal-only / vertical-only), picked in the
+  // Layout menu; ChartPanel owns + persists it and applies it to every cell.
+  crosshairMode?: CrosshairMode;
+  onCrosshairMode?: (mode: CrosshairMode) => void;
 }
 
 export function ChartTabsBar(p: Props) {
@@ -144,6 +149,21 @@ export function ChartTabsBar(p: Props) {
           {linkRow('Crosshair', 'crosshair')}
           {linkRow('Time', null, 'Vela syncs the time axis together with Date range (visible range) — one switch drives both')}
           {linkRow('Date range', 'dateRange')}
+          {p.onCrosshairMode && (
+            <>
+              <div className="tt-link-head">CURSOR</div>
+              <div className="tt-cursor-modes" role="radiogroup" aria-label="Cursor mode">
+                {CROSSHAIR_MODES.map(({ mode, label, title }) => (
+                  <button key={mode} type="button" role="radio" title={title}
+                    aria-checked={(p.crosshairMode ?? 'cross') === mode}
+                    className={`tt-cursor-mode${(p.crosshairMode ?? 'cross') === mode ? ' active' : ''}`}
+                    onClick={() => p.onCrosshairMode?.(mode)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

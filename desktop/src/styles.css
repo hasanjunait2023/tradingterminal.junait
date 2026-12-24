@@ -428,6 +428,10 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .tt-link-head { color:var(--muted); font-size:var(--fs-label); letter-spacing:.08em; margin:12px 0 4px; }
 .tt-link-row { display:flex; align-items:center; justify-content:space-between; padding:6px 2px; font-size:var(--fs-body); color:var(--text); cursor:pointer; }
 .tt-link-row.disabled { opacity:.45; cursor:not-allowed; }
+.tt-cursor-modes { display:flex; gap:6px; padding:2px 0 4px; }
+.tt-cursor-mode { flex:1; border:1px solid var(--line); background:var(--bg); color:var(--muted); border-radius:var(--r); padding:6px 4px; cursor:pointer; font-size:var(--fs-small); }
+.tt-cursor-mode:hover { color:var(--text); }
+.tt-cursor-mode.active { border-color:var(--accent, #3d8bfd); color:var(--text); }
 .tt-switch { width:38px; height:22px; border-radius:var(--r-xl); border:1px solid var(--line); background:var(--bg); cursor:pointer; position:relative; padding:0; flex:0 0 auto; }
 .tt-switch-dot { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--muted); transition:transform var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
 .tt-switch.on { background:var(--good); border-color:var(--good); }

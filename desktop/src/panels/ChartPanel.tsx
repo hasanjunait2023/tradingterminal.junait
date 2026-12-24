@@ -11,6 +11,10 @@ import { PersistGuard, VELA_PERSIST_KEY, persistWriterId } from '../lib/persistG
 import { ChartTabsBar } from './ChartTabsBar';
 import { TOOL_GROUPS, FAV_KEY, parseFavourites, toggleFavourite, moveFavourite, toolLabel } from './drawingTools';
 import {
+  CROSSHAIR_MODE_EVENT, CROSSHAIR_MODE_KEY, applyCrosshairMode, parseCrosshairMode,
+  type CrosshairMode,
+} from './crosshairMode';
+import {
   CUSTOM_LAYOUTS, DEFAULT_LINKS, PAIR_TAB_EVENT, activeTab, addTab, activateTab, closeTab, initialTabs,
   linkSyncKinds, linksFromSyncState, moveTab, newTab, normalizePairSymbol, openPairTab, pairTabQueue,
   parseLinksOrNull, parseTabsOrNull, patchTab, presetCells,
@@ -105,6 +109,38 @@ export function ChartPanel({ layout = false as false | string }) {
   // cell; Vela flyout stars fire drawing:favorites which we save. Bar arms tools.
   const [favs, setFavs] = useState<string[]>(() => parseFavourites(guard.read(FAV_KEY)));
   const favsRef = useRef(favs); favsRef.current = favs;
+  // Cursor mode (cross / horizontal-only / vertical-only): persisted by us
+  // (Vela's crosshairOverride is runtime-only), applied to every cell, and
+  // shared with the other chart panel in this window via a window event.
+  // Changes only on Boss's pick — never per tick.
+  const [crosshairMode, setCrosshairMode] = useState<CrosshairMode>(() => {
+    try { return parseCrosshairMode(localStorage.getItem(CROSSHAIR_MODE_KEY)); }
+    catch { return 'cross'; }
+  });
+  const crosshairModeRef = useRef(crosshairMode); crosshairModeRef.current = crosshairMode;
+  const applyCrosshairToCells = useCallback((mode: CrosshairMode) => {
+    const ws: any = wsRef.current;
+    if (!ws) return;
+    applyCrosshairMode(ws.chart, mode);
+    try { for (const c of ws.cells?.() ?? []) applyCrosshairMode(c.chart, mode); } catch { /* single */ }
+  }, []);
+  const onCrosshairMode = useCallback((mode: CrosshairMode) => {
+    setCrosshairMode(mode);
+    try { localStorage.setItem(CROSSHAIR_MODE_KEY, mode); } catch { /* kept on screen only */ }
+    applyCrosshairToCells(mode);
+    window.dispatchEvent(new CustomEvent(CROSSHAIR_MODE_EVENT, { detail: mode }));
+  }, [applyCrosshairToCells]);
+  useEffect(() => {
+    const onMode = (e: Event) => {
+      const mode = parseCrosshairMode((e as CustomEvent).detail);
+      if (mode !== crosshairModeRef.current) {
+        setCrosshairMode(mode);
+        applyCrosshairToCells(mode);
+      }
+    };
+    window.addEventListener(CROSSHAIR_MODE_EVENT, onMode);
+    return () => window.removeEventListener(CROSSHAIR_MODE_EVENT, onMode);
+  }, [applyCrosshairToCells]);
   const applyFavs = useCallback((list: string[]) => {
     setFavs(list);
     guard.write(FAV_KEY, JSON.stringify(list));
@@ -288,6 +324,7 @@ export function ChartPanel({ layout = false as false | string }) {
     const wireCell = (chart: any) => {
       try { chart?.drawings?.setFavorites?.(favsRef.current); } catch { /* older Vela */ }
       try { chart?.renderer?.set?.('attribution', false); } catch { /* older Vela */ }
+      applyCrosshairMode(chart, crosshairModeRef.current);
       try {
         chart?.on?.('drawing:favorites', (e: any) => {
           const list = parseFavourites(JSON.stringify(e?.favorites ?? []));
@@ -472,6 +509,7 @@ export function ChartPanel({ layout = false as false | string }) {
       <ChartTabsBar tabs={tabs} layoutId={layoutId} links={links}
         onActivate={onActivate} onClose={onClose} onAdd={onAdd} onMove={onMove}
         onLayout={onLayout} onLinks={onLinks} favs={favs} onFavs={applyFavs}
+        crosshairMode={crosshairMode} onCrosshairMode={onCrosshairMode}
         onFavArm={(t) => { try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ } }} />
       {chart}
     </div>
