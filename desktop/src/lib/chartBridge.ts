@@ -108,6 +108,17 @@ export function syncOrderLines() {
 
 async function onDrawingEdited(e: any) {
   if (syncing) return;
+  // Long/Short position tool sizing (Boss 2026-12-24 Size 42 / Loss 100 bug):
+  // Vela defaults are not Boss's account — stamp real equity + 1% risk.
+  try {
+    for (const d of (chart().drawings.all() as any[])) {
+      if (d.type === 'position' && !d.props?.tt && !(d.accountBalance > 0)) {
+        const st = getState();
+        const equity = st.accounts[st.activeAccount]?.equity;
+        if (equity && equity > 0) chart().drawings.update(d.id, { accountBalance: equity, riskPercent: 1 });
+      }
+    }
+  } catch { /* chart not ready */ }
   const ids: string[] = e?.ids ?? (e?.id ? [e.id] : []);
   for (const id of ids) {
     const prepKind = prepKindOf(id);
