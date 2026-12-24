@@ -290,12 +290,11 @@ const Row = memo(function Row(p: {
         p.onOpenTab(p.sym);
       }}
       onContextMenu={(e) => { e.preventDefault(); p.onCtx(p.sym, e.clientX, e.clientY); }}
-      title={p.locked ? `${p.sym} is not available on this account`
-        : `${p.sym} — click: open in current tab · double-click: new tab${stale ? ` · quote ${age}s old` : ''}`}>
+      title={p.locked ? `${p.sym} unavailable` : `${p.sym}${stale ? ` · ${age}s old` : ''}`}>
       <td><span className="sym">
         <PairIcon symbol={p.sym} size="md" />
         {p.flag && <span className={`flag-dot flag-${p.flag}`} />}
-        {p.sym}
+        <span className="sym-text">{p.sym}</span>
       </span></td>
       {p.locked ? (
         <td colSpan={p.extraCols ? 8 : 3}><span className="lock">Locked</span></td>

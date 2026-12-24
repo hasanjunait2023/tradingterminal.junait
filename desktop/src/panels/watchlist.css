@@ -49,3 +49,29 @@
 .wl-ctx .flags-row button.on { box-shadow:0 0 0 2px var(--accent); }
 .wl .x { border:none; background:transparent; color:var(--muted); padding:0 2px; visibility:hidden; }
 .wl tr.wl-row:hover .x { visibility:visible; }
+
+/* Responsive no-clipping (Boss screenshot 2026-12-24 8:44 PM BD: panel dragged
+   narrow cut "Symbol"->"Syml", "Last"->"Las", prices "3.6..."). Container
+   queries on the PANEL width (not viewport): columns drop in priority order
+   Chg% -> Chg -> icon/remove, Symbol + Last always fully readable. */
+.wl { container-type: inline-size; }
+.wl th, .wl td { text-overflow: ellipsis; }
+.wl .sym-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@container (max-width: 330px) {
+  .wl table:not(.wl-extra) th:nth-child(4), .wl table:not(.wl-extra) td:nth-child(4),
+  .wl table:not(.wl-extra) col.wl-c-pct { display:none; }
+  .wl-c-sym { width:42%; } .wl-c-last { width:30%; } .wl-c-chg { width:22%; } .wl-c-x { width:6%; }
+}
+@container (max-width: 260px) {
+  .wl table:not(.wl-extra) th:nth-child(3), .wl table:not(.wl-extra) td:nth-child(3),
+  .wl table:not(.wl-extra) col.wl-c-chg { display:none; }
+  .wl-c-sym { width:55%; } .wl-c-last { width:39%; } .wl-c-x { width:6%; }
+  .wl-head select { max-width:84px; }
+}
+@container (max-width: 200px) {
+  .wl .pair-icon, .wl table:not(.wl-extra) th:nth-child(5), .wl table:not(.wl-extra) td:nth-child(5),
+  .wl table:not(.wl-extra) col.wl-c-x { display:none; }
+  .wl-c-sym { width:52%; } .wl-c-last { width:48%; }
+  .wl td:first-child, .wl th:first-child { padding-left:5px; }
+  .wl-flags { padding:4px 5px; }
+}

@@ -284,11 +284,19 @@ export const PROBE = `(() => {
     .map(el => { const r = vis(el); return r && r.right > innerWidth + 2 &&
       { label: (el.getAttribute('aria-label') || el.textContent || el.value || el.tagName).trim().slice(0, 30),
         right: Math.round(r.right), innerWidth }; }).filter(Boolean).slice(0, 8);
+  // Boss 2026-12-24: watchlist headers/prices clipped at narrow panel width
+  // and the gate never saw it (only 1920/1366, clipped probe = ticket/topbar).
+  const wlClipped = [...document.querySelectorAll('.wl th, .wl td')]
+    .filter(el => vis(el) && el.scrollWidth > el.clientWidth + 1)
+    .map(el => el.textContent.trim().slice(0, 24)).filter(Boolean).slice(0, 8);
+  const clippedHeaders = [...document.querySelectorAll('th')]
+    .filter(el => vis(el) && el.scrollWidth > el.clientWidth + 1 && !el.closest('.wl-scroll'))
+    .map(el => el.textContent.trim().slice(0, 24)).filter(Boolean).slice(0, 8);
   const canvases = [...document.querySelectorAll('canvas')].map(el => { const r = vis(el);
     return r && { w: Math.round(r.width), h: Math.round(r.height) }; }).filter(Boolean);
   const mobileTabs = document.querySelector('.mobile-tabs');
   const dock = document.querySelector('.dock');
-  return { clipped, innerWidth, innerHeight, scrollWidth: document.documentElement.scrollWidth,
+  return { clipped, wlClipped, clippedHeaders, innerWidth, innerHeight, scrollWidth: document.documentElement.scrollWidth,
     overflowX: document.documentElement.scrollWidth > innerWidth + 1,
     bodyText: document.body.innerText.slice(0, 6000), canvases, dialogs, overlaps, lowContrast,
     title: document.title,
@@ -580,6 +588,8 @@ export async function startGate({ out, vitePort = Number(process.env.TT_SHOT_POR
       for (const c of probe.lowContrast)
         warn.push(`${c.vendor ? 'vendor chart legend ' : ''}contrast ${c.ratio}:1 < ${c.threshold}:1 on "${c.text}" (${c.fontPx}px/${c.weight}, ${c.fg} on ${c.bg}${c.cls ? `, .${c.cls}` : ''})`);
       for (const o of probe.overlaps) warn.push(`top-bar overlap: "${o[0]}" x "${o[1]}"`);
+      for (const c of probe.wlClipped || []) hard.push(`watchlist cell clipped: "${c}"`);
+      for (const c of probe.clippedHeaders || []) warn.push(`table header clipped: "${c}"`);
       for (const c of probe.clipped || []) warn.push(`control clipped at right edge: "${c.label}" ends ${c.right}px > viewport ${c.innerWidth}px`);
       const shot = { file, bytes: buf.length, ...stats, viewport: `${w}x${h}`, mobile,
         mobileProof: mobile ? probe.mobile : undefined,

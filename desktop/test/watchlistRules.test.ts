@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   dayChange, digitsFor, filterByFlag, formatChange, formatPct, formatPrice,
   formatSpreadPips, groupOf, groupSymbols, moveWithinGroup, nextListName,
@@ -73,4 +75,12 @@ test('persist parse: defaults, legacy migration, corrupt fallback', () => {
   assert.equal(round.flags.EURUSD, 'red');
   assert.equal(round.sort, 'changePct');
   assert.equal(nextListName(d.lists), 'R');
+});
+
+test('watchlist never clips Symbol/Last/price at narrow panel width (Boss 2026-12-24)', () => {
+  const css = readFileSync(join(import.meta.dirname, '..', 'src', 'panels', 'watchlist.css'), 'utf8');
+  assert.match(css, /container-type:\s*inline-size/);
+  for (const w of [330, 260, 200]) assert.match(css, new RegExp(`@container \\(max-width: ${w}px\\)`));
+  const tsx = readFileSync(join(import.meta.dirname, '..', 'src', 'panels', 'Watchlist.tsx'), 'utf8');
+  assert.doesNotMatch(tsx, /double-click: new tab/); // long native tooltip overlapped chart
 });

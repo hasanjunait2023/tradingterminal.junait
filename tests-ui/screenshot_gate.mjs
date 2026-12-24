@@ -34,6 +34,9 @@ try {
 
   await gate.click(`[...document.querySelectorAll('.dv-tab')].find(e => e.textContent.trim().startsWith('Watchlist'))`, 'Watchlist tab', `document.querySelector('.wl')`);
   await gate.shoot('watchlist-dark', { ...D, expect: { text: ['XAUUSD'] } });
+  // narrow widths: panel-drag clipping regression (Boss 2026-12-24 screenshot)
+  await gate.shoot('watchlist-1024-dark', { w: 1024, h: 768, expect: { text: ['XAUUSD'] } });
+  await gate.shoot('watchlist-800-dark', { w: 800, h: 600, expect: { text: ['XAUUSD'] } });
   if (!QUICK) await gate.inventory('watchlist');
 
   await gate.click(`document.querySelector('.ai-rail button')`, 'AI rail', `document.querySelector('.ai-left') && !document.querySelector('.ai-left').innerText.includes('Loading AI')`);
