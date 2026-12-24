@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, contract, newOrderId, type InstrumentInfoResponse, type RiskDecision } from '../lib/api';
-import { feedbackToast, getState, notify, setState, toast, useApp } from '../lib/store';
+import { feedbackToast, getState, notify, setState, sounds, toast, useApp } from '../lib/store';
+import { playAlertSound } from '../lib/alertSounds';
 import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
@@ -348,12 +349,12 @@ export function OrderTicket() {
         journal_setup: setup.trim(), journal_note: planNote.trim() });
       if (r.ok) {
         const msg = `${side.toUpperCase()} ${r.decision?.volume ?? cap ?? lots} ${symbol} ${r.status} at ${r.result?.fill_price ?? body.price}`;
-        feedbackToast(msg, 'good'); notify('fill', msg, 'good');
+        feedbackToast(msg, 'good'); notify('fill', msg, 'good'); if (sounds.alerts) playAlertSound('ord-filled');
         setPreparing(false); setSignalPrep(null); // preparation done: chart lines clear, position lines take over
       } else if (r.status === 'unknown') feedbackToast(`Outcome unknown (${r.message}). Check Positions before sending again; new orders stay blocked until it is resolved.`, 'bad');
-      else feedbackToast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
+      else { if (sounds.alerts) playAlertSound('ord-failed'); feedbackToast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad'); }
     } catch (e: any) {
-      feedbackToast(`Order error: ${e.message}`, 'bad');
+      if (sounds.alerts) playAlertSound('ord-failed'); feedbackToast(`Order error: ${e.message}`, 'bad');
     } finally {
       setBusy(false);
       sending.current = false;

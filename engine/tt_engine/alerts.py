@@ -62,6 +62,7 @@ class AlertRule(BaseModel):
     telegram_chat_id: str = Field("", max_length=40)
     webhook_url: str = Field("", max_length=500)
     expires_ms: Optional[int] = None
+    sound: str = Field("", pattern=r"^[a-z0-9-]{0,40}$")  # reserve-library id (desktop alertSounds); "" = Boss default
 
     @field_validator("delivery")
     @classmethod
@@ -196,7 +197,7 @@ class AlertService:
         text = f"{r.text()} @ {price:g}"
         delivered: list[str] = []
         if "app" in r.delivery:
-            self.emit({"type": "alert", "alert_id": r.id, "symbol": r.symbol, "message": text, "price": price, "time": now})
+            self.emit({"type": "alert", "alert_id": r.id, "symbol": r.symbol, "message": text, "price": price, "time": now, "sound": r.sound})
             delivered.append("app")
         if "telegram" in r.delivery and r.telegram_chat_id:
             token = get_secret(TELEGRAM_REF)

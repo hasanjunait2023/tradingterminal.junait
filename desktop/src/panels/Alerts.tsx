@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { sounds, useApp, toast } from '../lib/store';
+import { ALERT_SOUNDS, SOUND_CATEGORIES, playAlertSound, soundById, soundPrefs } from '../lib/alertSounds';
 import './panels.css';
 import { getWorkspace } from '../lib/chartBridge';
 import { useDialogFocus } from './dialogFocus';
@@ -26,7 +27,7 @@ function pickLine(): [number, number, number, number] | null {
   return b ? [a.time, a.price, b.time, b.price] : [a.time, a.price, a.time + 1, a.price];
 }
 
-const blankForm = () => ({ op: 'crosses_above', price: '', len: 14, level: 70, fast: 20, slow: 50, json: '', timeframe: '5', trigger: 'bar_close', frequency: 'once', name: '', app: true, telegram: false, webhook: false, chat: '', url: '', expiry: '', upper: '', lower: '', mode: 'enter', pct: '', bars: 5, dir: 'either', mult: 2, session: 'London', edge: 'open', utc: '07:00', eventKind: 'signals_go', value: '', metric: 'absorption', touch: false, tol: 0.05 });
+const blankForm = () => ({ op: 'crosses_above', price: '', len: 14, level: 70, fast: 20, slow: 50, json: '', timeframe: '5', trigger: 'bar_close', frequency: 'once', name: '', app: true, telegram: false, webhook: false, chat: '', url: '', expiry: '', upper: '', lower: '', mode: 'enter', pct: '', bars: 5, dir: 'either', mult: 2, session: 'London', edge: 'open', utc: '07:00', eventKind: 'signals_go', value: '', metric: 'absorption', touch: false, tol: 0.05, sound: '' });
 
 export function Alerts() {
   const acc = useApp((s) => s.activeAccount);
@@ -44,6 +45,9 @@ export function Alerts() {
   const [formErr, setFormErr] = useState(''); // inline: a toast renders under the modal backdrop (z 50 < 60), invisible here
   const [logErr, setLogErr] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const [libOpen, setLibOpen] = useState(false);
+  const [vol, setVol] = useState(soundPrefs.volume);
+  const [defId, setDefId] = useState(soundPrefs.defaultId);
   const load = () => {
     api<any[]>('/alerts').then((r) => { const rows = asArray(r);
         if (rows) { setRows(rows); setLoaded(true); setLoadErr(''); }
@@ -75,7 +79,7 @@ export function Alerts() {
     setF({ ...blankForm(), timeframe: r.timeframe, trigger: r.trigger, frequency: r.frequency, name: r.name || '',
       app: (r.delivery || []).includes('app'), telegram: (r.delivery || []).includes('telegram'),
       webhook: (r.delivery || []).includes('webhook'), chat: r.telegram_chat_id || '', url: r.webhook_url || '',
-      json: JSON.stringify(r.condition, null, 1), expiry: expiryInput(r.expires_ms) });
+      json: JSON.stringify(r.condition, null, 1), expiry: expiryInput(r.expires_ms), sound: r.sound || '' });
     setOpen(true);
   };
 
@@ -91,7 +95,7 @@ export function Alerts() {
       const delivery = validateDelivery(f);
       const rule: any = { account_id: editing?.account_id || acc, symbol: editing?.symbol || symbol, timeframe: f.timeframe, condition,
         trigger: ['price','drawing','channel','event','time','session-event'].includes(kind) ? 'tick' : f.trigger, frequency: f.frequency, delivery,
-        name: f.name, telegram_chat_id: f.chat, webhook_url: f.url, expires_ms: expiryMs(f.expiry) };
+        name: f.name, telegram_chat_id: f.chat, webhook_url: f.url, expires_ms: expiryMs(f.expiry), sound: f.sound || '' };
       if (editing) rule.id = editing.id; // save upserts: same alert, edited in place
       const saved: any = await api('/alerts', { json: rule });
       // Alerts default OFF (Boss): new alerts start paused, Boss resumes to enable.
@@ -105,7 +109,19 @@ export function Alerts() {
     <div className="table-panel alerts-panel">
       <div className="panel-bar"><b>Alerts</b><span className="muted">{symbol}</span>
         <span className="muted alerts-sound" title="Sound is set in the app menu; creating an alert never switches it on">sound {sounds.alerts ? 'on' : 'off'}</span>
+        <button aria-expanded={libOpen} onClick={() => setLibOpen(!libOpen)}>Sound library ({ALERT_SOUNDS.length})</button>
         <button className="primary" disabled={!acc} onClick={openNew}>+ New alert</button></div>
+      {libOpen && <div className="sound-lib">
+        <div className="sound-lib-bar"><span className="muted">Reserve sounds — preview, then use as default or pick per alert. Sound itself stays {sounds.alerts ? 'on' : 'off'} (app menu); preview always plays.</span>
+          <label>Volume <input aria-label="Alert sound volume" type="range" min={0} max={100} value={Math.round(vol * 100)} onChange={(e) => { const v = Number(e.target.value) / 100; setVol(v); soundPrefs.volume = v; }} /></label>
+          <span className="muted">Default: {soundById(defId).name}</span></div>
+        {SOUND_CATEGORIES.map((cat) => <div key={cat} className="sound-cat"><b>{cat}</b><div className="sound-grid">
+          {ALERT_SOUNDS.filter((x) => x.category === cat).map((x) => <span key={x.id} className={defId === x.id ? 'sound-chip on' : 'sound-chip'}>
+            <button title={`Preview ${x.name} — ${x.hint}`} onClick={() => playAlertSound(x.id, vol)}>▶ {x.name}</button>
+            <button title={`Use ${x.name} as the default alert sound`} onClick={() => { soundPrefs.defaultId = x.id; setDefId(x.id); }}>{defId === x.id ? 'Default ✓' : 'Default'}</button>
+          </span>)}
+        </div></div>)}
+      </div>}
       <table className="alerts-table">
         <thead><tr><th>Symbol</th><th>Condition</th><th aria-label="Actions" /></tr></thead>
         <tbody>{rows.map((r) => (
@@ -114,7 +130,7 @@ export function Alerts() {
             <td className="alert-cond">{r.name || r.description}
               <span className="alert-meta">
                 {!r.active && <><span className="alert-paused">Paused</span>{' · '}</>}
-                {r.timeframe} · fired {r.fired_count}
+                {r.timeframe} · fired {r.fired_count}{r.sound ? ` · ♪ ${soundById(r.sound).name}` : ''}
                 {r.expires_ms ? ` · expires ${new Date(r.expires_ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
               </span></td>
             <td className="row-actions">
@@ -186,6 +202,11 @@ export function Alerts() {
               <label>Repeat<select value={f.frequency} onChange={(e) => set('frequency', e.target.value)}><option value="once">Once</option><option value="once_per_bar">Once per bar</option><option value="every_time">Every time</option></select></label>
               <label>Expires (optional)<input type="datetime-local" value={f.expiry} onChange={(e) => set('expiry', e.target.value)} /></label>
               <label>Name (optional)<input value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
+              <label>Sound<select aria-label="Alert sound" value={f.sound || ''} onChange={(e) => set('sound', e.target.value)}>
+                <option value="">Default ({soundById(defId).name})</option>
+                {SOUND_CATEGORIES.map((cat) => <optgroup key={cat} label={cat}>{ALERT_SOUNDS.filter((x) => x.category === cat).map((x) => <option key={x.id} value={x.id}>{x.name} — {x.hint}</option>)}</optgroup>)}
+              </select></label>
+              <label>Preview<button type="button" onClick={() => playAlertSound(f.sound || defId, vol)}>▶ Play {soundById(f.sound || defId).name}</button></label>
               <label className="inline"><input type="checkbox" checked={f.app} onChange={(e) => set('app', e.target.checked)} /> App toast (sound stays as set in the app menu, off by default)</label>
               <label className="inline"><input type="checkbox" checked={f.telegram} onChange={(e) => set('telegram', e.target.checked)} /> Telegram</label>
               {f.telegram && <label className="span2">Telegram chat id<input value={f.chat} onChange={(e) => set('chat', e.target.value)} placeholder="bot token goes in Settings" /></label>}

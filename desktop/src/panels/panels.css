@@ -21,6 +21,13 @@
 .alerts-panel .alerts-log td:first-child { width: 92px; color: var(--muted); font-size: var(--fs-label); }
 .alerts-panel .alerts-log td:last-child { width: 64px; text-align: right; }
 .alerts-panel .alerts-sound { font-size: var(--fs-label); white-space: nowrap; }
+.alerts-panel .sound-lib { padding: var(--s-2); border-bottom: 1px solid var(--line); overflow-y: auto; }
+.alerts-panel .sound-lib-bar { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; margin-bottom: var(--s-2); }
+.alerts-panel .sound-cat { margin-bottom: var(--s-2); }
+.alerts-panel .sound-grid { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-top: var(--s-1); }
+.alerts-panel .sound-chip { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-pill); overflow: hidden; }
+.alerts-panel .sound-chip.on { border-color: var(--accent-text); }
+.alerts-panel .sound-chip button { border: 0; border-radius: 0; white-space: nowrap; }
 
 /* News tags used --accent (fill colour) as text: below AA on --panel.
    --accent-text is the token meant for accent-coloured text. */

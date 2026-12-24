@@ -4,6 +4,7 @@ import { api, isRemote, onEvent, type EngineEvent } from './api';
 import { noticeDedupeKey, notifyTone, riskEventPairsWith, riskEventText, riskEventTone, type GuardLevel } from '../panels/manageRules';
 import type { NewsLockView } from '../panels/newsLock';
 import type { LatencyView } from './latency';
+import { playAlertSound, soundPrefs } from './alertSounds';
 import { accountEventProblem, asArray, asNumber, asRecord } from './payload';
 import { dismissToast as dropToast, isCriticalRiskAction, pushToast, type ToastItem } from '../panels/toastRules';
 import { clearWarnings as clearWarnList, dismissWarning as dropWarning, markAllRead, pushWarning, resolveWarning as resolveWarningList, severityFor, type WarningItem, type WarningSeverity } from '../panels/warnings';
@@ -124,7 +125,7 @@ document.documentElement.dataset.theme = state.theme;
 /** Sound preferences (Exness-style): beeps for alerts and for trades closed by SL/TP/stop-out. */
 export const sounds = {
   get alerts() { return localStorage.getItem('tt.sound.alerts') === '1'; }, // off by default
-  get closes() { return localStorage.getItem('tt.sound.closes') !== '0'; },
+  get closes() { return localStorage.getItem('tt.sound.closes') === '1'; }, // off by default, Boss enables
   set(k: 'alerts' | 'closes', on: boolean) { localStorage.setItem(`tt.sound.${k}`, on ? '1' : '0'); },
 };
 const subs = new Set<() => void>();
@@ -193,7 +194,7 @@ onEvent((e: EngineEvent) => {
       const tone = notifyTone(e.severity);
       toast(e.message, tone, e.severity === 'critical');
       notify(e.kind === 'manage' ? 'info' : 'risk', text, tone);
-      if (e.severity === 'critical' && sounds.alerts) beep();
+      if (e.severity === 'critical' && sounds.alerts) beep('imp-boss-alert');
       break;
     }
     case 'notification': {
@@ -278,13 +279,13 @@ onEvent((e: EngineEvent) => {
     case 'alert':
       toast(`🔔 ${e.message}`, 'info');
       notify('alert', e.message, 'info');
-      if (sounds.alerts) beep();
+      if (sounds.alerts) beep(e.sound || soundPrefs.defaultId);
       break;
     case 'order':
       if (e.status === 'filled') notify('fill', `${accName(e.account_id)}: pending order filled`, 'good');
       if (e.status === 'partially_filled') {
         const msg = `${accName(e.account_id)}: PARTIAL fill ${e.filled_volume ?? e.result?.filled_volume ?? '?'} of ${e.requested_volume ?? '?'} lots`;
-        toast(msg, 'bad'); notify('fill', msg, 'bad');
+        toast(msg, 'bad'); notify('fill', msg, 'bad'); if (sounds.alerts) beep('ord-partial');
       }
       break;
     case 'trade_closed': {
@@ -293,7 +294,7 @@ onEvent((e: EngineEvent) => {
       t.net = asNumber(t.net);
       toast(`${t.symbol} closed ${t.net >= 0 ? '+' : ''}${t.net} (${t.r_multiple ?? '–'}R), journal updated`, t.net >= 0 ? 'good' : 'bad');
       notify('close', `${accName(t.account_id)}: ${t.symbol} ${t.side} ${t.volume} closed ${t.net >= 0 ? '+' : ''}${t.net} (${t.r_multiple ?? '–'}R)`, t.net >= 0 ? 'good' : 'bad');
-      if (sounds.closes) beep();
+      if (sounds.closes) beep(t.net >= 0 ? 'ord-closed-win' : 'ord-closed-loss');
       break;
     }
   }
@@ -301,20 +302,8 @@ onEvent((e: EngineEvent) => {
 
 function accName(id: string) { return state.accounts[id]?.name || id; }
 
-/** Two short tones for alerts (no audio file needed). */
-let audio: AudioContext | null = null;
-function beep() {
-  try {
-    audio = audio || new AudioContext();
-    const t0 = audio.currentTime;
-    for (const [i, f] of [880, 1320].entries()) {
-      const o = audio.createOscillator(), g = audio.createGain();
-      o.frequency.value = f; o.connect(g); g.connect(audio.destination);
-      g.gain.setValueAtTime(0.0001, t0 + i * 0.18); g.gain.exponentialRampToValueAtTime(0.2, t0 + i * 0.18 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.18 + 0.16);
-      o.start(t0 + i * 0.18); o.stop(t0 + i * 0.18 + 0.17);
-    }
-  } catch { /* audio blocked until the first click */ }
-}
+/** Play a reserve-library sound (lib/alertSounds.ts, generated tones, no audio files). */
+function beep(id?: string) { playAlertSound(id); }
 
 /** Approve or refuse a pending remote device (non-blocking; every PC window shows the same banner). */
 export async function answerRemote(id: string, approve: boolean) {
