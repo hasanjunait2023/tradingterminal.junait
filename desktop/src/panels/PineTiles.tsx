@@ -4,7 +4,7 @@
 // when the snapshot, the box size, or the light/dark theme changes.
 import { memo, useEffect, useRef, useSyncExternalStore } from 'react';
 import {
-  fmtTileCell, getTilesSnapshot, subscribeTiles, tileCanvasPalette, tileChartScale,
+  fmtTileCell, getTilesSnapshot, subscribeTiles, tileCanvasPaletteFromDom, tileChartScale,
   type ChartTile, type TableTile, type Tile,
 } from './pineTilesModel';
 
@@ -32,9 +32,8 @@ const ChartTileView = memo(function ChartTileView({ tile }: { tile: ChartTile })
       ctx.clearRect(0, 0, w, h);
       const scale = tileChartScale(tile);
       const styles = getComputedStyle(document.documentElement);
-      const { muted, line } = tileCanvasPalette(
-        document.documentElement.dataset.theme,
-        styles.getPropertyValue('--muted'), styles.getPropertyValue('--line-soft'));
+      const { muted, line } = tileCanvasPaletteFromDom(
+        document.documentElement, (name) => styles.getPropertyValue(name));
       ctx.font = '11px system-ui, sans-serif';
       if (!scale) {
         ctx.fillStyle = muted;

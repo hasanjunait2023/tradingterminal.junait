@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   OPTION_CAPS, OPTION_FIELD_DEFAULTS, OPTION_STORAGE_KEY, breakEven, breakEvenNote, bsPrice,
   defaultOptionPanelState, formatAxisPrice, formatMoney, formatPrice, layoutMarkerLabels,
-  layoutPriceTicks, loadOptionState, maxProfitLoss, normCdf, optionDelta, optionInputFromFields,
+  layoutPriceTicks, loadOptionState, loadOptionStateDetailed, maxProfitLoss,
+  nextOptionLastValid, normCdf, optionClampNotes, optionDelta, optionInputFromFields,
   outcomeLabels, parseOptionField, pnlAt, pnlColor, pnlGrid, probabilityOfProfit,
   resolveOptionDraft, sanitizeOptionInput, saveOptionState, theoreticalPrice,
   type OptionInput, type OptionStorageLike,
@@ -366,5 +367,92 @@ describe('options P&L leftovers: premium > strike, field clear, storage guard', 
     assert.equal(loaded.fields.premium, '7');
     const bogus = fakeStorage({ 'tt.options.strategy': 'yolo' });
     assert.equal(loadOptionState(bogus.storage).strategy, 'long-call');
+  });
+});
+
+describe('options P&L review lows: recompute, clamp flag, corrupt blob, aria', () => {
+  const fakeStorage = (seed: Record<string, string> = {}) => {
+    const map = new Map(Object.entries(seed));
+    const storage: OptionStorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => { map.set(k, v); },
+    };
+    return { map, storage };
+  };
+
+  it('invalid keystroke keeps last-valid identity (no grid recompute)', () => {
+    const fields = { ...OPTION_FIELD_DEFAULTS };
+    for (const draft of ['', '-', '.', 'abc', '1e', '0', '-5']) {
+      assert.equal(nextOptionLastValid(fields, 'spot', draft), fields,
+        `draft ${JSON.stringify(draft)} must not create a new last-valid object`);
+    }
+    // A valid draft that resolves to the same value also keeps identity.
+    assert.equal(nextOptionLastValid(fields, 'spot', '100.0'), fields);
+    const next = nextOptionLastValid(fields, 'spot', '2650');
+    assert.notEqual(next, fields);
+    assert.equal(next.spot, '2650');
+    assert.equal(fields.spot, '100'); // original untouched
+  });
+
+  it('clamped/rounded typed values are flagged with typed -> used', () => {
+    assert.deepEqual(optionClampNotes({ ...OPTION_FIELD_DEFAULTS }), []);
+    const notes = optionClampNotes({
+      ...OPTION_FIELD_DEFAULTS,
+      days: '99999', iv: '9999', contracts: '2000', rate: '99',
+      multiplier: '99999', spot: '2000000000',
+    });
+    const byKey = Object.fromEntries(notes.map((n) => [n.key, n]));
+    assert.deepEqual(byKey.days, { key: 'days', label: 'Days to expiry', typed: 99999, used: 1825 });
+    assert.equal(byKey.iv!.used, 500);
+    assert.equal(byKey.contracts!.used, 1000);
+    assert.equal(byKey.rate!.used, 25);
+    assert.equal(byKey.multiplier!.used, 10000);
+    assert.equal(byKey.spot!.used, 1e9);
+    // Negative rate below the floor and contracts rounding diverge too.
+    const low = optionClampNotes({ ...OPTION_FIELD_DEFAULTS, rate: '-9', contracts: '1.5' });
+    assert.deepEqual(low.map((n) => [n.key, n.used]), [['contracts', 2], ['rate', -5]]);
+    // In-range values (incl. zero premium/days/iv) are not flagged.
+    assert.deepEqual(optionClampNotes({
+      ...OPTION_FIELD_DEFAULTS, premium: '0', days: '0', iv: '0', rate: '-1.5',
+    }), []);
+  });
+
+  it('load source distinguishes stored/legacy/default/corrupt', () => {
+    const stored = fakeStorage();
+    saveOptionState(stored.storage,
+      { strategy: 'long-put', fields: { ...OPTION_FIELD_DEFAULTS } });
+    assert.equal(loadOptionStateDetailed(stored.storage).source, 'stored');
+
+    const legacy = fakeStorage({ 'tt.options.spot': '180' });
+    const legacyResult = loadOptionStateDetailed(legacy.storage);
+    assert.equal(legacyResult.source, 'legacy');
+    assert.equal(legacyResult.state.fields.spot, '180');
+
+    assert.equal(loadOptionStateDetailed(fakeStorage().storage).source, 'default');
+    assert.equal(loadOptionStateDetailed(null).source, 'default');
+
+    for (const blob of ['{not json', JSON.stringify({ v: 99 }), JSON.stringify('x'), '42']) {
+      const corrupt = fakeStorage({ [OPTION_STORAGE_KEY]: blob });
+      const result = loadOptionStateDetailed(corrupt.storage);
+      assert.equal(result.source, 'corrupt', blob);
+      assert.deepEqual(result.state, defaultOptionPanelState());
+      // Loading alone never rewrites the corrupt blob.
+      assert.equal(corrupt.map.get(OPTION_STORAGE_KEY), blob);
+    }
+  });
+
+  it('panel: no mount save, aria-describedby wiring, clamp note (source guard)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const tsx = readFileSync(new URL('../src/panels/OptionsPnl.tsx', import.meta.url), 'utf8');
+    // Mount save skipped: effect compares against the loaded snapshot.
+    assert.match(tsx, /lastSavedRef = useRef\(JSON\.stringify\(\{ strategy, fields: lastValid \}\)\)/);
+    assert.match(tsx, /if \(json === lastSavedRef\.current\) return;/);
+    // Invalid/clamped inputs describe themselves via the note elements.
+    assert.match(tsx, /id="optpnl-invalid-note"/);
+    assert.match(tsx, /id="optpnl-clamp-note"/);
+    assert.match(tsx, /aria-describedby=\{describedBy\(key\)\}/);
+    assert.match(tsx, /aria-describedby=\{describedBy\('spot'\)\}/);
+    assert.match(tsx, /optionClampNotes\(lastValid\)/);
+    assert.match(tsx, /nextOptionLastValid\(s\.lastValid, key, text\)/);
   });
 });

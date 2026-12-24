@@ -7,6 +7,7 @@ import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
 import { ScreenshotMenu } from './ScreenshotMenu';
 import { gridTradeTarget, overlayRect, type RectLike } from './gridTrade';
+import { PersistGuard, VELA_PERSIST_KEY, persistWriterId } from '../lib/persistGuard';
 import { ChartTabsBar } from './ChartTabsBar';
 import { TOOL_GROUPS, FAV_KEY, parseFavourites, toggleFavourite, moveFavourite, toolLabel } from './drawingTools';
 import {
@@ -64,16 +65,26 @@ export function ChartPanel({ layout = false as false | string }) {
   // pre-tabs behaviour exactly and never reads/writes tab or link state, so the
   // two instances cannot clobber each other.
   const tabsEnabled = tabsEnabledForLayout(layout);
+  // Multi-window drawing guard: every persisted chart document this panel
+  // touches (Vela persist, tabs with their captured drawings, links,
+  // favourites) goes through one guard, so this window — if it was opened
+  // before another window saved newer drawings — can never overwrite them.
+  // Both panels in this window share the writer id (persistGuard), so
+  // main/grid behaviour inside one window is unchanged.
+  const [guard] = useState(() => new PersistGuard(localStorage, persistWriterId, Date.now,
+    (_key, reason) => toast(reason === 'newer-window'
+      ? 'A newer window saved chart drawings — this older window will not overwrite them. Reload this window to adopt the newer drawings; edits here are kept on screen only.'
+      : 'Chart drawings could not be saved (storage unavailable) — they are kept on screen only.', 'bad')));
   // Saved tabs at mount (main panel only); null = first boot with tabs, where the
   // workspace must be built exactly as before and tab 1 seeded from what Vela
   // restores — forcing layout/symbol could wipe Boss's saved chart document.
   const [boot] = useState(() => ({
-    savedTabs: tabsEnabled ? parseTabsOrNull(localStorage.getItem(TABS_KEY)) : null,
+    savedTabs: tabsEnabled ? parseTabsOrNull(guard.read(TABS_KEY)) : null,
     // Null = Boss never saved link toggles. Applying parseLinks(null)
     // (all-false) would switch off the sync links in his persisted Vela
     // document, so saved links are only applied when the key exists;
     // otherwise the toggles seed from the restored workspace instead.
-    savedLinks: tabsEnabled ? parseLinksOrNull(localStorage.getItem(LINKS_KEY)) : null,
+    savedLinks: tabsEnabled ? parseLinksOrNull(guard.read(LINKS_KEY)) : null,
   }));
   const [tabs, setTabs] = useState<TabsState>(() => boot.savedTabs
     ?? initialTabs(getState().activeSymbol, getState().activeTimeframe, layout || '1'));
@@ -92,34 +103,34 @@ export function ChartPanel({ layout = false as false | string }) {
   const [grid, setGrid] = useState<GridTrade | null>(null);
   // Drawing favourites (Boss 2026-12-22): persisted by us, restored into every
   // cell; Vela flyout stars fire drawing:favorites which we save. Bar arms tools.
-  const [favs, setFavs] = useState<string[]>(() => parseFavourites(localStorage.getItem(FAV_KEY)));
+  const [favs, setFavs] = useState<string[]>(() => parseFavourites(guard.read(FAV_KEY)));
   const favsRef = useRef(favs); favsRef.current = favs;
   const applyFavs = useCallback((list: string[]) => {
     setFavs(list);
-    localStorage.setItem(FAV_KEY, JSON.stringify(list));
+    guard.write(FAV_KEY, JSON.stringify(list));
     try {
       const ws: any = wsRef.current;
       ws?.chart?.drawings?.setFavorites?.(list);
       for (const c of ws?.cells?.() ?? []) c.chart?.drawings?.setFavorites?.(list);
     } catch { /* older Vela */ }
-  }, []);
+  }, [guard]);
   const readGridRef = useRef<() => void>(() => {});
 
   const droppedToasted = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!tabsEnabled) return;
     const { json, droppedDocTabIds } = serializeTabsWithReport(tabs);
-    localStorage.setItem(TABS_KEY, json);
+    if (!guard.write(TABS_KEY, json)) return; // newer window owns the saved tabs now
     for (const id of droppedDocTabIds) {
       if (droppedToasted.current.has(id)) continue;
       droppedToasted.current.add(id);
       const t = tabs.tabs.find((x) => x.id === id);
       toast(`Chart tab ${t?.symbol ?? ''} is too large to save fully — its drawings/layout will not restore after a restart. The tab itself is kept.`, 'bad');
     }
-  }, [tabs, tabsEnabled]);
+  }, [tabs, tabsEnabled, guard]);
   useEffect(() => {
-    if (tabsEnabled && linksTouched.current) localStorage.setItem(LINKS_KEY, JSON.stringify(links));
-  }, [links, tabsEnabled]);
+    if (tabsEnabled && linksTouched.current) guard.write(LINKS_KEY, JSON.stringify(links));
+  }, [links, tabsEnabled, guard]);
 
   /** Reflect the active cell into the store (order ticket/watchlist follow) + active tab.
    *  Main panel only: the grid4 panel never drove the store before tabs. */
@@ -254,7 +265,10 @@ export function ChartPanel({ layout = false as false | string }) {
       theme: getState().theme,
       providers: { mt5: () => createEngineProvider(() => getState().activeAccount) },
       engines: { pine: pineEngine } as any,
-      persist: true,
+      persist: VELA_PERSIST_KEY,
+      // Guarded storage: an older window's debounced save cannot replace
+      // drawings a newer window saved (see lib/persistGuard).
+      storage: guard.velaStorage(),
       // All tools exposed, TradingView-grouped (incl. our tt.* tools, which the
       // default toolbar buttons did not list).
       drawings: { groups: TOOL_GROUPS },
@@ -385,6 +399,18 @@ export function ChartPanel({ layout = false as false | string }) {
     // workspace is created once; tabs/layout/links drive it afterwards
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Warn as soon as another window saves newer drawings/tabs, before Boss
+  // draws here into a document this older window can no longer persist.
+  // Main panel only, so one window warns once (the guard also dedupes).
+  useEffect(() => {
+    if (!tabsEnabled) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TABS_KEY || e.key === VELA_PERSIST_KEY) guard.noteExternal(e.key, e.newValue);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [tabsEnabled, guard]);
 
   // layout switched 1 <-> grid: overlay geometry must be re-read
   useEffect(() => { readGridRef.current(); }, [multi]);

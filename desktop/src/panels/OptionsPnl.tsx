@@ -9,9 +9,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getState, useApp } from '../lib/store';
 import {
   OPTION_FIELD_KEYS, OPTION_STRATEGIES, breakEven, breakEvenNote, formatMoney, formatPrice,
-  isLong, layoutMarkerLabels, layoutPriceTicks, loadOptionState, maxProfitLoss, optionDelta,
+  isLong, layoutMarkerLabels, layoutPriceTicks, loadOptionStateDetailed, maxProfitLoss,
+  nextOptionLastValid, optionClampNotes, optionDelta,
   optionInputFromFields, outcomeLabels, parseOptionField, pnlColor, pnlGrid,
-  probabilityOfProfit, resolveOptionDraft, saveOptionState, theoreticalPrice,
+  probabilityOfProfit, saveOptionState, theoreticalPrice,
   type OptionFieldKey, type OptionInput, type OptionPanelState, type OptionStorageLike,
   type OptionStrategy,
 } from './optionsPnlModel';
@@ -29,33 +30,48 @@ export function OptionsPnl() {
   // sees. Clearing a box edits only the draft — the panel keeps computing on
   // the last valid value and the draft is restored on blur if left invalid.
   const [state, setState] = useState(() => {
-    const loaded = loadOptionState(safeStorage());
+    const loaded = loadOptionStateDetailed(safeStorage()).state;
     return { strategy: loaded.strategy, drafts: { ...loaded.fields }, lastValid: loaded.fields };
   });
   const { strategy, drafts, lastValid } = state;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const readoutRef = useRef<HTMLDivElement>(null);
+  // Never save on mount: the loaded state is already what storage holds,
+  // and when the stored blob was corrupt/foreign, writing defaults over it
+  // would destroy recoverable data before the user changes anything. The
+  // first real change saves (and only then replaces a corrupt blob).
+  const lastSavedRef = useRef(JSON.stringify({ strategy, fields: lastValid }));
 
   useEffect(() => {
     const panelState: OptionPanelState = { strategy, fields: lastValid };
-    saveOptionState(safeStorage(), panelState);
+    const json = JSON.stringify(panelState);
+    if (json === lastSavedRef.current) return;
+    if (saveOptionState(safeStorage(), panelState)) lastSavedRef.current = json;
   }, [strategy, lastValid]);
 
   const setStrategy = (next: OptionStrategy) =>
     setState((s) => ({ ...s, strategy: next }));
   const setField = (key: OptionFieldKey, text: string) =>
     setState((s) => {
-      const resolved = resolveOptionDraft(key, text, s.lastValid[key]);
+      if (s.drafts[key] === text) return s;
+      // nextOptionLastValid keeps the same object for an invalid keystroke,
+      // so the memoised grid/canvas do not recompute while a box is empty.
       return {
         ...s,
         drafts: { ...s.drafts, [key]: text },
-        lastValid: { ...s.lastValid, [key]: resolved.lastValid },
+        lastValid: nextOptionLastValid(s.lastValid, key, text),
       };
     });
   const restoreField = (key: OptionFieldKey) =>
     setState((s) => (parseOptionField(key, s.drafts[key]) != null ? s
       : { ...s, drafts: { ...s.drafts, [key]: s.lastValid[key] } }));
   const invalidKeys = OPTION_FIELD_KEYS.filter((k) => parseOptionField(k, drafts[k]) == null);
+  // Typed values the model caps/rounds: flagged, never silently divergent.
+  const clampNotes = optionClampNotes(lastValid);
+  const describedBy = (key: OptionFieldKey) => [
+    ...(invalidKeys.includes(key) ? ['optpnl-invalid-note'] : []),
+    ...(clampNotes.some((n) => n.key === key) ? ['optpnl-clamp-note'] : []),
+  ].join(' ') || undefined;
 
   const input: OptionInput = useMemo(
     () => optionInputFromFields(strategy, lastValid), [strategy, lastValid]);
@@ -108,6 +124,7 @@ export function OptionsPnl() {
     <label className="calc-row">{label}
       <input inputMode="decimal" value={drafts[key]}
         aria-invalid={parseOptionField(key, drafts[key]) == null}
+        aria-describedby={describedBy(key)}
         onChange={(e) => setField(key, e.target.value)}
         onBlur={() => restoreField(key)} />
       {unit && <span>{unit}</span>}
@@ -130,6 +147,7 @@ export function OptionsPnl() {
         <label className="calc-row">Underlying price
           <input inputMode="decimal" value={drafts.spot}
             aria-invalid={parseOptionField('spot', drafts.spot) == null}
+            aria-describedby={describedBy('spot')}
             onChange={(e) => setField('spot', e.target.value)}
             onBlur={() => restoreField('spot')} />
           <button className="unit" onClick={useChartPrice} title="Fill once from the current chart price; it stays manual after that">Use chart price</button>
@@ -145,8 +163,14 @@ export function OptionsPnl() {
           {row('Risk-free rate', 'rate', '% / yr')}
         </details>
         {invalidKeys.length > 0 && (
-          <div className="optpnl-invalid" role="status">
+          <div className="optpnl-invalid" role="status" id="optpnl-invalid-note">
             Empty/invalid field — showing the last valid value until a number is typed.
+          </div>
+        )}
+        {clampNotes.length > 0 && (
+          <div className="optpnl-invalid" role="status" id="optpnl-clamp-note">
+            Model limit applied: {clampNotes.map((n) =>
+              `${n.label} ${n.typed} → model uses ${n.used}`).join('; ')}.
           </div>
         )}
         <dl className="calc-facts">
