@@ -96,6 +96,18 @@ class SignalsConfig(BaseModel):
     token_ref: str = "signals:relay"
 
 
+class TradeSignalsConfig(BaseModel):
+    """Trade signals (tt_engine/trade_signals.py, docs/SIGNALS.md): per-symbol ideas such as
+    HVN + absorption from the Contabo detector. The detector publishes to an HTTPS relay and
+    this engine only polls it (read-only, like Seating); the relay token lives in the
+    credential store under token_ref, never in this file. Off until Boss enables it and sets
+    a relay URL. Signals never place orders and create no alerts."""
+    enabled: bool = False
+    relay_url: str = ""   # relay BASE url; engine polls {base}/latest?since=<external_id>
+    poll_seconds: int = Field(5, ge=2, le=300)
+    token_ref: str = "trade-signals:relay"
+
+
 class SaraConfig(BaseModel):
     """Sara bridge (tt_engine/sara_bridge.py, docs/SARA-BRIDGE.md): Boss messages Sara
     from the left panel; both sides meet at an HTTPS relay (the terminal cannot reach
@@ -115,6 +127,7 @@ class Settings(BaseModel):
     rithmic: RithmicConfig = Field(default_factory=RithmicConfig)
     remote: RemoteConfig = Field(default_factory=RemoteConfig)
     signals: SignalsConfig = Field(default_factory=SignalsConfig)
+    trade_signals: TradeSignalsConfig = Field(default_factory=TradeSignalsConfig)
     sara: SaraConfig = Field(default_factory=SaraConfig)
     engine_port: int = 0  # 0 = pick a free port at start
 

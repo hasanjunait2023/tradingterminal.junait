@@ -559,6 +559,7 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
             a["has_password"] = secrets.has_secret(a["credential_ref"]) if a["credential_ref"] else None
         s["rithmic"]["has_password"] = secrets.has_secret(s["rithmic"]["password_ref"])
         s["signals"]["has_token"] = secrets.has_secret(s["signals"]["token_ref"])
+        s["trade_signals"]["has_token"] = secrets.has_secret(s["trade_signals"]["token_ref"])
         s["sara"]["has_token"] = secrets.has_secret(s["sara"]["token_ref"])
         return s
 
@@ -978,6 +979,8 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
     trade_side_routes.register(app, engine, A, settings_file)
     from . import signals as signals_mod  # Seating Time results from n8n (top-bar strip)
     signals_mod.register(app, engine, A, settings_file)
+    from . import trade_signals as trade_signals_mod  # HVN+absorption signals (expiry-gated prefill)
+    trade_signals_mod.register(app, engine, A, settings_file)
     from . import sara_bridge as sara_mod  # Sara panel chat via HTTPS relay (propose-only)
     sara_mod.register(app, engine, A, settings_file)
     from . import mcp_server  # terminal's own MCP for Boss's Claude/ChatGPT/Codex (propose-only)

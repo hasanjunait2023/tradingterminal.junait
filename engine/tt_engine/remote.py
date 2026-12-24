@@ -177,6 +177,9 @@ ALWAYS_BLOCKED = [
     ("PUT", r"^/ai/providers-fallback$"),
     # Seating Time signals: injecting a result or triggering the n8n workflow is PC only (reads stay allowed)
     ("POST", r"^/signals/(ingest|run)$"),
+    # trade signals: injecting an idea or changing its relay is PC only (reads stay allowed);
+    # prepare is in TRADING below, so it follows the remote-trading switch like an order does
+    ("POST", r"^/trade-signals/ingest$"),
     # MCP endpoint and its token (generate/revoke): PC only, like every other secret
     ("POST", r"^/mcp$"), ("POST", r"^/mcp/token$"), ("DELETE", r"^/mcp/token$"),
 ]
@@ -191,6 +194,7 @@ TRADING = [
     ("POST", r"^/orders(/group)?$"), ("POST", r"^/positions/[^/]+/[^/]+/(modify|close)$"),
     ("POST", r"^/orders/[^/]+/[^/]+/cancel$"), ("POST", r"^/accounts/[^/]+/close_all$"),
     ("POST", r"^/proposals/[^/]+/accept$"),
+    ("POST", r"^/trade-signals/[^/]+/prepare$"),
     # trade management changes stops and closes volume, so it counts as trading
     ("PUT", r"^/positions/[^/]+/[^/]+/manage$"), ("DELETE", r"^/positions/[^/]+/[^/]+/manage$"),
     ("POST", r"^/orders/oco$"), ("DELETE", r"^/orders/oco/[^/]+$"),

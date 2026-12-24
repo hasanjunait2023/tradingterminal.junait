@@ -175,6 +175,8 @@ class Engine(ResearchMixin):
             terminal_paths=lambda: [c.terminal_path for c in self.settings.accounts if c.platform == "mt5"])
         from .signals import SignalService  # Seating Time results from n8n (display + trigger only)
         self.signals = SignalService(store, settings, self.emit)
+        from .trade_signals import TradeSignalService  # HVN+absorption etc (display + prefill only)
+        self.trade_signals = TradeSignalService(store, settings, self.emit)
         from .sara_bridge import SaraBridgeService  # Sara panel chat via HTTPS relay (propose-only)
         self.sara = SaraBridgeService(store, settings, self.emit)
 
@@ -200,6 +202,7 @@ class Engine(ResearchMixin):
             self._tasks.append(asyncio.create_task(self._calendar_loop()))
             self._tasks.append(asyncio.create_task(self.mcp_guard.run(self.emit)))
             self.signals.start()  # relay poller; idle while no relay URL is set
+            self.trade_signals.start()  # relay poller; idle until enabled with a relay URL
             self.sara.start()  # Sara bridge flush+reply poller; idle while no relay URL is set
 
     def _seed_latency(self, rt: AccountRuntime) -> None:
@@ -243,6 +246,7 @@ class Engine(ResearchMixin):
 
     async def stop(self) -> None:
         self.signals.stop()
+        self.trade_signals.stop()
         self.sara.stop()
         for t in self._tasks:
             t.cancel()
