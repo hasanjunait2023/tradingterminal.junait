@@ -87,3 +87,29 @@ never invent usage after the fact.
 - Tools/connectors: headless Chromium + mock engine (tests-ui/audit_panels.mjs, screenshot-gate pattern), git worktree
 - Specialist agents: builder (this stream); reviewer pending
 - Evidence: docs/evidence/audit-20261223/panels/ (REPORT.md + report.json + 20 PNG); baseline 17 screens reviewed; post-fix 20 screens hard=0 warn=0, inventory 19 surfaces/332 elements, interactions 130/130; desktop tests 364/364, typecheck + build clean; reviewer pending
+
+## 2026-12-24 cycle (Boss go-ahead 1:12 PM BD, pc-fixes 9684b99 -> 8335b18)
+
+### 2026-12-24 tt/engine-orderflow-caps (d10eaa2, merge 7273034)
+- Skills loaded: none recorded
+- Tools/connectors: git, engine pytest (.venv)
+- Specialist agents: builder (prior cycle) + independent spot reviewer/merger (this cycle)
+- Evidence: profile/bar/book/heat/queue/recorder/replay caps, within-cap identical, drops counted+labelled; engine targeted orderflow suite 53/53
+
+### 2026-12-24 tt/parity-partials2 (2b65f42, merge 3baa80c)
+- Skills loaded: none recorded
+- Tools/connectors: git, parity_counts --check
+- Specialist agents: builder (prior cycle) + independent spot reviewer/merger
+- Evidence: CVI + Pine Tiles tile.* syntax + built-in strategies; PARITY 392/406 present, 8 partial, --check OK
+
+### 2026-12-24 tt/vela-drawing-guard2 (b0c11d5, merge ea96d1b)
+- Skills loaded: none recorded
+- Tools/connectors: git (union conflict resolution in desktop/test/pineTiles.test.ts — both suites kept)
+- Specialist agents: builder (prior cycle) + independent spot reviewer/merger
+- Evidence: multi-window drawing persist guard + options/tiles review lows; desktop 486/486
+
+### 2026-12-24 tt/polish-perf2 (c39de56, merge 8335b18)
+- Skills loaded: none recorded
+- Tools/connectors: git, vite build, perf:budget
+- Specialist agents: builder (prior cycle) + independent spot reviewer/merger
+- Evidence: heatmap overload recovery (bounded max-merged raster 400k cells, gap runs, thinned depth); perf:budget within (378.5/400, 1450.6/1600, 6422.8/7000 KiB); typecheck+build clean (index 387.55 kB)
