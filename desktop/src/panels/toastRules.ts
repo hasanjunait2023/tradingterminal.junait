@@ -1,7 +1,7 @@
 // Toast queue rules (pure: no React, no timers). Routine toasts auto-dismiss and are capped;
 // critical ones (guard flatten, unknown order, disconnect) stay until the trader dismisses
 // them and routine traffic can never evict them.
-export interface ToastItem { id: number; text: string; tone: 'info' | 'good' | 'bad'; critical?: boolean }
+export interface ToastItem { id: number; text: string; tone: 'info' | 'good' | 'bad'; critical?: boolean; action?: { label: string; run: () => void } }
 
 export const MAX_ROUTINE_TOASTS = 5;
 export const MAX_CRITICAL_TOASTS = 5;

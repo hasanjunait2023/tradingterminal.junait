@@ -26,6 +26,23 @@ test('chunk split: heavy panels are lazy, critical path is eager', () => {
   assert.ok(!topBar.includes("from './Settings'"), 'Settings must not be statically imported');
 });
 
+test('chunk split: status-bar tilt meter does not drag Journal2 into first paint', () => {
+  // 2026-12-24 perf: AppChrome (StatusBar, eager) statically imported
+  // TiltMeter from Journal2, so the whole journal-upgrade module + its CSS +
+  // journalReplay parsed before the chart could paint, defeating the lazy
+  // Journal split. The meter now lives in its own small eager module.
+  const chrome = read('../src/panels/AppChrome.tsx');
+  const journal = read('../src/panels/Journal.tsx');
+  const tilt = read('../src/panels/TiltMeter.tsx');
+  assert.ok(chrome.includes("from './TiltMeter'"), 'AppChrome imports the meter from TiltMeter');
+  assert.ok(!chrome.includes("from './Journal2'"), 'AppChrome must not statically import Journal2');
+  assert.ok(journal.includes("import { TiltCard } from './TiltMeter';"), 'Journal takes TiltCard from TiltMeter');
+  for (const heavy of ['./Journal2', 'journalReplay', 'journalShots', './journal2.css']) {
+    assert.ok(!tilt.includes(heavy), `TiltMeter must not pull ${heavy} into the entry chunk`);
+  }
+  assert.ok(tilt.includes("import './tilt.css';"), 'tilt styles ride with the meter, not journal2.css');
+});
+
 test('chunk split: vendor manualChunks cover the big libraries', () => {
   for (const chunk of ['vendor-react', 'vendor-dockview', 'vendor-vela', 'vendor-vela-ui',
     'vendor-vela-pine', 'vendor-pinets', 'vendor-editor']) {

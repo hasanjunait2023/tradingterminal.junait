@@ -199,10 +199,14 @@ export function drawFootprintOverlay(ctx: CanvasRenderingContext2D, g: FpGeom, b
       if (i < 0) continue;
       const x = g.xOfIndex(i) + 5, y = g.rowY(h.price) + g.rowH / 2;
       if (y < 0 || y > g.mainH) continue;
-      const r = Math.max(4, Math.min(8, g.rowH / 2 + 1));
-      ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
-      ctx.fillStyle = h.side === 'buy' ? '#26a69ad0' : '#ef5350d0'; ctx.fill();
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.stroke();
+      // ATAS-style absorption circle: ring sized by how heavy the absorbed
+      // volume was, side colour inside, white ring so it reads at a glance
+      const r = Math.max(5, Math.min(16, 4 + 5 * Math.sqrt(Math.max(0, h.vol_ratio ?? 1))));
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = h.side === 'buy' ? '#26a69a55' : '#ef535055'; ctx.fill();
+      ctx.strokeStyle = h.side === 'buy' ? '#4dd0c0' : '#ff6b6b'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.lineWidth = 1;
       if (g.rowH >= 9) { ctx.fillStyle = '#ffffffd0'; ctx.textAlign = 'left'; ctx.fillText('abs?', x + r + 2, y); }
     }
   }

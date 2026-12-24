@@ -1,6 +1,6 @@
 // Session/time-based studies: trading sessions, TWAP, ADR, auto-anchored VWAP, relative volume at
 // time, session volume profile, higher-timeframe candles, visible average price.
-import { C, bool, num, str, type Box, type Plot, type Seg, type Spec } from './spec.ts';
+import { C, bool, num, str, type Box, type Label, type Plot, type Seg, type Spec } from './spec.ts';
 import { bucketKeys, hlc3, ohlc4, type Bar, type Num } from './math.ts';
 
 const MIN = 60_000;
@@ -276,4 +276,70 @@ export const visibleAveragePrice: Spec = {
   },
 };
 
-export const SESSION_SPECS: Spec[] = [tradingSessions, twap, averageDailyRange, vwapAutoAnchored, relativeVolumeAtTime, sessionVolumeProfile, multiTimePeriod, visibleAveragePrice];
+
+/** Session-open boundaries (UTC) drawn as vertical separator lines (Boss
+ *  2026-12-24): Tokyo 00:00, London 07:00, New York 12:00, Sydney 21:00. */
+export const SESSION_BREAKS: { name: string; minute: number; color: string }[] = [
+  { name: 'Tokyo', minute: 0, color: 'rgba(255,152,0,0.55)' },
+  { name: 'London', minute: 7 * 60, color: 'rgba(41,98,255,0.65)' },
+  { name: 'New York', minute: 12 * 60, color: 'rgba(8,153,129,0.65)' },
+  { name: 'Sydney', minute: 21 * 60, color: 'rgba(156,39,176,0.5)' },
+];
+
+/** Bar indexes where a session opens: first bar at/after the boundary whose
+ *  predecessor was before it (weekend gaps land on Monday's first bar). */
+export function sessionBreakBars(
+  b: readonly { time: number }[],
+  breaks: readonly { name: string; minute: number; color: string }[] = SESSION_BREAKS,
+  cutoffMs = 0,
+): { index: number; name: string; color: string }[] {
+  const out: { index: number; name: string; color: string }[] = [];
+  if (b.length < 2) return out;
+  for (const br of breaks) {
+    let lastDay = -Infinity;
+    for (let k = 1; k < b.length; k++) {
+      const t = b[k]!.time;
+      if (t < cutoffMs) continue;
+      const day = Math.floor(t / DAY);
+      const boundary = day * DAY + br.minute * MIN;
+      // first bar crossing today's boundary (prev bar strictly before it)
+      if (b[k - 1]!.time < boundary && t >= boundary && day !== lastDay) {
+        // a gap longer than a day (weekend) still marks the reopen once
+        out.push({ index: k, name: br.name, color: br.color });
+        lastDay = day;
+      }
+    }
+  }
+  return out.sort((a, z) => a.index - z.index);
+}
+
+export const sessionBreaks: Spec = {
+  type: 'tt.session-breaks', title: 'Session Break Lines', short: 'Session breaks', overlay: true,
+  inputs: [
+    { key: 'Tokyo', title: 'Tokyo open (00:00 UTC)', type: 'bool', defval: true },
+    { key: 'London', title: 'London open (07:00 UTC)', type: 'bool', defval: true },
+    { key: 'New York', title: 'New York open (12:00 UTC)', type: 'bool', defval: true },
+    { key: 'Sydney', title: 'Sydney open (21:00 UTC)', type: 'bool', defval: false },
+    { key: 'labels', title: 'Session labels', type: 'bool', defval: true },
+    { key: 'days', title: 'Days shown', type: 'int', defval: 14, min: 1, max: 90 },
+  ],
+  compute: (b, i) => {
+    if (b.length < 2) return {};
+    const cutoff = b[b.length - 1]!.time - num(i.days, 14) * DAY;
+    const active = SESSION_BREAKS.filter((br) => bool(i[br.name], br.name !== 'Sydney'));
+    const hits = sessionBreakBars(b, active, cutoff);
+    if (!hits.length) return {};
+    let hi = -Infinity, lo = Infinity;
+    for (const bar of b) { hi = Math.max(hi, bar.high); lo = Math.min(lo, bar.low); }
+    // vertical segs extended both ways span the whole pane without touching autoscale
+    const segs: Seg[] = hits.map((h) => ({
+      x1: h.index, y1: lo, x2: h.index, y2: hi, color: h.color, width: 1, style: 'dashed', extend: 'both',
+    }));
+    const labels: Label[] = bool(i.labels, true)
+      ? hits.map((h) => ({ index: h.index, price: hi, text: h.name, color: h.color, style: 'label_down' as const }))
+      : [];
+    return { segs, labels };
+  },
+};
+
+export const SESSION_SPECS: Spec[] = [tradingSessions, sessionBreaks, twap, averageDailyRange, vwapAutoAnchored, relativeVolumeAtTime, sessionVolumeProfile, multiTimePeriod, visibleAveragePrice];

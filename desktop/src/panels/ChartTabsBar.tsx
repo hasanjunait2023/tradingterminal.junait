@@ -6,6 +6,11 @@ import { getState } from '../lib/store';
 import { StaleNote, loadError } from './PanelState';
 import { LAYOUT_ROWS, type ChartTab, type LinkState, type TabsState } from './chartTabs';
 import { moveFavourite, toggleFavourite, toolLabel, toolShortLabel } from './drawingTools';
+import { CROSSHAIR_MODES, type CrosshairMode } from './crosshairMode';
+import { PairIcon } from './PairIcon';
+import { Icon } from './Icon';
+import { CUSTOM_TF_HINT, parseCustomTimeframe, tfLabel } from './chartTools';
+import { toast } from '../lib/store';
 
 const FALLBACK_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD',
   'EURGBP', 'EURJPY', 'GBPJPY', 'XAGUSD', 'BTCUSD', 'ETHUSD', 'USOIL', 'US30', 'NAS100', 'SPX500'];
@@ -25,12 +30,27 @@ interface Props {
   favs?: string[];
   onFavs?: (favs: string[]) => void;
   onFavArm?: (tool: string) => void;
+  // Cursor mode (cross / horizontal-only / vertical-only), picked in the
+  // Layout menu; ChartPanel owns + persists it and applies it to every cell.
+  crosshairMode?: CrosshairMode;
+  onCrosshairMode?: (mode: CrosshairMode) => void;
+  /** chart tools (Boss 2026-12-24): fullscreen, chart settings, Pine editor,
+   *  custom timeframe, session-break lines — all in this bar, no extra height */
+  fullscreen?: boolean;
+  onFullscreen?: () => void;
+  onChartSettings?: () => void;
+  onPine?: () => void;
+  onCustomTf?: (tf: string) => void;
+  sessionLines?: boolean;
+  onSessionLines?: () => void;
 }
 
 export function ChartTabsBar(p: Props) {
   const [picker, setPicker] = useState(false);
   const [menu, setMenu] = useState(false);
   const [query, setQuery] = useState('');
+  const [tfText, setTfText] = useState('');
+  const [tfOpen, setTfOpen] = useState(false);
   const [symbols, setSymbols] = useState<string[]>([]);
   const [symErr, setSymErr] = useState('');
   const dragId = useRef<string | null>(null);
@@ -71,15 +91,16 @@ export function ChartTabsBar(p: Props) {
         {p.tabs.tabs.map((t: ChartTab, i: number) => (
           <div key={t.id} role="tab" aria-selected={t.id === p.tabs.activeId}
             className={`tt-tab${t.id === p.tabs.activeId ? ' active' : ''}`}
-            title={`${t.symbol} · ${t.timeframe} (middle-click closes, drag to reorder)`}
+            title={`${t.symbol} · ${tfLabel(t.timeframe)} (middle-click closes, drag to reorder)`}
             draggable
             onDragStart={() => { dragId.current = t.id; }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => { e.preventDefault(); if (dragId.current) p.onMove(dragId.current, i); dragId.current = null; }}
             onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); p.onClose(t.id); } }}
             onClick={() => p.onActivate(t.id)}>
+            <PairIcon symbol={t.symbol} size="sm" />
             <span className="tt-tab-sym">{t.symbol}</span>
-            <span className="tt-tab-tf">{t.timeframe}</span>
+            <span className="tt-tab-tf">{tfLabel(t.timeframe)}</span>
             <button type="button" className="tt-tab-x" aria-label={`Close ${t.symbol} tab`}
               onClick={(e) => { e.stopPropagation(); p.onClose(t.id); }}>×</button>
           </div>
@@ -103,6 +124,44 @@ export function ChartTabsBar(p: Props) {
         </div>
       )}
       <div className="tt-tabsbar-right">
+        {tfOpen ? (
+          <span className="tt-tf-custom">
+            <input autoFocus value={tfText} placeholder="3m" aria-label="Custom timeframe, for example 3m"
+              title={CUSTOM_TF_HINT}
+              onChange={(e) => setTfText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { setTfOpen(false); setTfText(''); }
+                if (e.key !== 'Enter') return;
+                const parsed = parseCustomTimeframe(tfText);
+                if (!parsed) { toast(`Timeframe "${tfText}" is not supported. ${CUSTOM_TF_HINT}`, 'bad'); return; }
+                p.onCustomTf?.(parsed.tf);
+                setTfOpen(false); setTfText('');
+              }} />
+          </span>
+        ) : (
+          <button type="button" className="tt-tool-btn" title={`Custom timeframe (now ${tfLabel(p.tabs.tabs.find((t) => t.id === p.tabs.activeId)?.timeframe ?? '')}) — type e.g. 3m`}
+            onClick={() => setTfOpen(true)}>
+            {tfLabel(p.tabs.tabs.find((t) => t.id === p.tabs.activeId)?.timeframe ?? '')}<span aria-hidden>＋</span>
+          </button>
+        )}
+        <button type="button" className="tt-tool-btn" title="Pine Editor — write and run Pine scripts"
+          onClick={() => p.onPine?.()}>
+          <Icon name="code" size={14} /> Pine
+        </button>
+        <button type="button" className={`tt-tool-btn${p.sessionLines ? ' on' : ''}`} aria-pressed={!!p.sessionLines}
+          title={p.sessionLines ? 'Hide session break lines' : 'Show session break lines (Tokyo / London / New York opens)'}
+          onClick={() => p.onSessionLines?.()}>
+          <Icon name="list" size={14} /> Sessions
+        </button>
+        <button type="button" className="tt-tool-btn" title="Chart settings"
+          onClick={() => p.onChartSettings?.()}>
+          <Icon name="settings" size={14} />
+        </button>
+        <button type="button" className="tt-tool-btn" aria-pressed={!!p.fullscreen}
+          title={p.fullscreen ? 'Exit chart fullscreen (Esc)' : 'Chart fullscreen'}
+          onClick={() => p.onFullscreen?.()}>
+          <Icon name={p.fullscreen ? 'minimize' : 'maximize'} size={14} />
+        </button>
         <button type="button" className="tt-layout-btn" title="Chart layout + link charts"
           onClick={() => { setMenu((v) => !v); setPicker(false); }}>
           <span className="tt-layout-icon" aria-hidden>▦</span> Layout
@@ -117,7 +176,7 @@ export function ChartTabsBar(p: Props) {
           {symErr && <StaleNote message={`${symErr} Showing common symbols only.`} />}
           <div className="tt-tab-picker-list">
             {list.map((s) => (
-              <button key={s} type="button" onClick={() => { p.onAdd(s); setPicker(false); }}>{s}</button>
+              <button key={s} type="button" onClick={() => { p.onAdd(s); setPicker(false); }}><PairIcon symbol={s} size="sm" />{s}</button>
             ))}
             {!list.length && <div className="tt-tab-picker-empty">No symbol matches</div>}
           </div>
@@ -144,6 +203,21 @@ export function ChartTabsBar(p: Props) {
           {linkRow('Crosshair', 'crosshair')}
           {linkRow('Time', null, 'Vela syncs the time axis together with Date range (visible range) — one switch drives both')}
           {linkRow('Date range', 'dateRange')}
+          {p.onCrosshairMode && (
+            <>
+              <div className="tt-link-head">CURSOR</div>
+              <div className="tt-cursor-modes" role="radiogroup" aria-label="Cursor mode">
+                {CROSSHAIR_MODES.map(({ mode, label, title }) => (
+                  <button key={mode} type="button" role="radio" title={title}
+                    aria-checked={(p.crosshairMode ?? 'cross') === mode}
+                    className={`tt-cursor-mode${(p.crosshairMode ?? 'cross') === mode ? ' active' : ''}`}
+                    onClick={() => p.onCrosshairMode?.(mode)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

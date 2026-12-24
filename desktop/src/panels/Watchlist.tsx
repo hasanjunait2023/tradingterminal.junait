@@ -10,6 +10,7 @@ import {
 import { PAIR_TAB_EVENT, pairTabQueue } from './chartTabs';
 import './watchlist.css';
 import { StaleNote, loadError } from './PanelState';
+import { PairIcon } from './PairIcon';
 
 // Boss's watchlist (2026-12-22 screenshots): grouped pairs, colour flags, custom lists,
 // Symbol | Last | Chg | Chg%. No lag/blinking: each row subscribes ONLY to its own quote
@@ -292,7 +293,7 @@ const Row = memo(function Row(p: {
       title={p.locked ? `${p.sym} is not available on this account`
         : `${p.sym} — click: open in current tab · double-click: new tab${stale ? ` · quote ${age}s old` : ''}`}>
       <td><span className="sym">
-        <span className="badge-ccy">{p.sym.slice(0, 2)}</span>
+        <PairIcon symbol={p.sym} size="md" />
         {p.flag && <span className={`flag-dot flag-${p.flag}`} />}
         {p.sym}
       </span></td>

@@ -1,24 +1,6 @@
 /* ----- journal upgrade: tilt meter, screenshots, exit efficiency, missed trades, weekly review ----- */
+/* .jx-small also defined in tilt.css (entry); kept here so Journal2 never depends on the tilt sheet */
 .jx-small { font-size:var(--fs-label); }
-.jx-meter { display:inline-block; position:relative; width:64px; height:6px; border-radius:var(--r-xs); background:var(--line); vertical-align:middle; overflow:hidden; }
-.jx-meter > span { position:absolute; left:0; top:0; bottom:0; border-radius:var(--r-xs); background:var(--good); }
-.jx-meter.info > span { background:var(--text-2); } .jx-meter.warn > span { background:var(--warn); } .jx-meter.bad > span { background:var(--bad); }
-.statusbar .jx-tilt-sb { display:inline-flex; align-items:center; gap:4px; cursor:default; }
-.statusbar .jx-tilt-sb b.info { color:var(--text); } .statusbar .jx-tilt-sb b.warn { color:var(--warn); } .statusbar .jx-tilt-sb b.bad { color:var(--bad); }
-.statusbar .jx-tilt-sb b.good { color:var(--text); }
-
-/* tilt card on the trades tab */
-.jx-tilt { border-bottom:1px solid var(--line); flex:0 0 auto; }
-.journal .jx-tilt-head { display:flex; align-items:center; gap:8px; width:100%; border:0; border-radius:0; background:transparent; padding:5px 10px; text-align:left; font-size:var(--fs-small); color:var(--muted); }
-.journal .jx-tilt-head:hover:not(:disabled) { background:var(--jr-hover); }
-.jx-tilt-head b { color:var(--text); font-variant-numeric:tabular-nums; }
-.jx-level { text-transform:capitalize; color:var(--text); }
-.jx-tilt.warn .jx-level { color:var(--warn); } .jx-tilt.bad .jx-level { color:var(--bad); } .jx-tilt.info .jx-level { color:var(--text); }
-.jx-why { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1; }
-.jx-tilt-body { padding:2px 12px 8px 22px; font-size:var(--fs-small); }
-.jx-tilt-body ul { margin:2px 0 4px; padding-left:14px; } .jx-tilt-body li { margin:2px 0; }
-.jx-tilt-body li b { color:var(--warn); font-variant-numeric:tabular-nums; }
-
 /* exit efficiency + replay in the editor */
 .jr-modal .metric-grid.jx-eff { grid-template-columns:repeat(3, minmax(0, 1fr)); }
 .metric-grid b.warn, td.warn { color:var(--warn); }

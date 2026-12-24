@@ -9,6 +9,7 @@ import { slTpPatch } from './slTpEdit.ts';
 import { UnknownOrders } from './UnknownOrders';
 import { digitsFor, formatPrice } from './watchlistRules';
 import { StaleNote, loadError } from './PanelState';
+import { PairIcon } from './PairIcon';
 
 type Tab = 'open' | 'pending' | 'closed';
 type Which = CloseWhich;
@@ -201,7 +202,7 @@ export function Positions() {
                 ? <EditRow key={p.ticket} p={p} acc={acc} onDone={() => setEditing(null)} />
                 : (
                   <tr key={p.ticket}>
-                    <td><button type="button" className="link" title={`Open ${p.symbol} on the chart`} onClick={() => setChartSymbol(p.symbol)}>{p.symbol}</button>
+                    <td><span className="sym-cell"><PairIcon symbol={p.symbol} size="sm" /><button type="button" className="link" title={`Open ${p.symbol} on the chart`} onClick={() => setChartSymbol(p.symbol)}>{p.symbol}</button></span>
                       {managed.has(`${acc}|${p.ticket}`) && <span className="chip accent mng-badge" title={`Managed: ${ruleSummary(managed.get(`${acc}|${p.ticket}`)?.rules)}`}>Managed</span>}</td>
                     <td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{formatPrice(p.open_price, digitsFor(p.symbol))}</td>
                     <td>{formatPrice(live?.now, digitsFor(p.symbol))}</td><td className={live && live.pips >= 0 ? 'good' : 'bad'}>{live ? live.pips.toFixed(1) : '—'}</td>
@@ -241,7 +242,7 @@ export function Positions() {
               return (
                 <tr key={o.ticket} className={picked.includes(o.ticket) ? 'active' : ''}>
                   <td className="pick-col"><input type="checkbox" aria-label={`Select ${o.symbol} #${o.ticket} for OCO`} disabled={!!pair} checked={picked.includes(o.ticket)} onChange={() => togglePick(o.ticket)} /></td>
-                  <td><button type="button" className="link" title={`Open ${o.symbol} on the chart`} onClick={() => setChartSymbol(o.symbol)}>{o.symbol}</button>
+                  <td><span className="sym-cell"><PairIcon symbol={o.symbol} size="sm" /><button type="button" className="link" title={`Open ${o.symbol} on the chart`} onClick={() => setChartSymbol(o.symbol)}>{o.symbol}</button></span>
                     {pair && <span className="chip accent" title={`One cancels the other: if this fills, #${pair.other} is cancelled (and the other way round)`}>OCO #{pair.other}</span>}</td>
                   <td className={o.side}>{o.side} {o.type}</td><td>{o.volume}</td><td>{formatPrice(o.price, digitsFor(o.symbol))}</td>
                   <td>{formatPrice(o.sl, digitsFor(o.symbol))}</td><td>{formatPrice(o.tp, digitsFor(o.symbol))}</td>
@@ -262,7 +263,7 @@ export function Positions() {
           <tbody>
             {closed.map((t) => (
               <tr key={t.position_id}>
-                <td>{t.symbol}</td><td className={t.side}>{t.side}</td><td>{t.volume}</td>
+                <td><span className="sym-cell"><PairIcon symbol={t.symbol} size="sm" />{t.symbol}</span></td><td className={t.side}>{t.side}</td><td>{t.volume}</td>
                 <td>{formatPrice(t.avg_entry, digitsFor(t.symbol))}</td><td>{formatPrice(t.avg_exit, digitsFor(t.symbol))}</td>
                 <td>{fmtTime(t.open_ms)}</td><td>{fmtTime(t.close_ms)}</td>
                 <td>{t.r_multiple != null ? Number(t.r_multiple).toFixed(2) : '—'}</td>
@@ -300,7 +301,7 @@ function EditRow({ p, acc, onDone }: { p: Position; acc: string; onDone: () => v
   }
   return (
     <tr className="editing">
-      <td>{p.symbol}</td><td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{formatPrice(p.open_price, digitsFor(p.symbol))}</td>
+      <td><span className="sym-cell"><PairIcon symbol={p.symbol} size="sm" />{p.symbol}</span></td><td className={p.side}>{p.side}</td><td>{p.volume}</td><td>{formatPrice(p.open_price, digitsFor(p.symbol))}</td>
       <td colSpan={2} className="muted">risk is re-checked</td>
       <td><input aria-label="Stop loss" inputMode="decimal" value={sl} onChange={(e) => setSl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} /></td>
       <td><input aria-label="Take profit" inputMode="decimal" value={tp} onChange={(e) => setTp(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} /></td>

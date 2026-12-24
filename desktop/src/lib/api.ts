@@ -34,6 +34,7 @@ declare global {
       onEngineRestarted: (cb: (info: { info: EngineInfo }) => void) => void;
       restartEngine: () => Promise<boolean>;
       reportPositions: (count: number) => void;
+      reportCloseGuard: (report: import('./positionsReport').CloseGuardReport) => void;
     };
   }
 }

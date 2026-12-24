@@ -48,12 +48,14 @@ test('warnings centre: badge-only, Escape closes, phone-safe width', () => {
   assert.match(read('src/panels/warnings.css'), /width:min\(360px, calc\(100vw - 16px\)\)/);
 });
 
-test('signals strip: labelled chips, no emoji in chrome', () => {
+test('signals strip: GO/WAIT pair chips always, SKIP in title, no emoji in chrome', () => {
   const tsx = read('src/panels/SignalsStrip.tsx');
   for (const e of ['🎯', '🟢', '🟡', '🔴']) assert.ok(!tsx.includes(e), e);
-  assert.match(tsx, /GO \{sum\.go\}/);
-  assert.match(tsx, /WAIT \{sum\.wait\}/);
-  assert.match(tsx, /SKIP \{sum\.skip\}/);
+  // Boss 2026-12-24: strip shows top GO + WAIT pairs with score; counts/clock in title
+  assert.match(tsx, /pairChips\('go', sum\.goTop, sum\.go\)/);
+  assert.match(tsx, /pairChips\('wait', sum\.waitTop, sum\.wait\)/);
+  assert.match(tsx, /SKIP \$\{sum\.skip\}/);
+  assert.match(read('src/styles.css'), /\.signals-strip \{[^}]*height:34px/);
 });
 
 test('MCP connect masks the token in snippets; copy inserts the real one', () => {

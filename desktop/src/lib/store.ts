@@ -167,6 +167,12 @@ export function feedbackToast(text: string, tone: 'info' | 'good' | 'bad' = 'inf
   setTimeout(() => setState({ toasts: dropToast(state.toasts, id) }), 6000);
 }
 export function dismissToast(id: number) { setState({ toasts: dropToast(state.toasts, id) }); }
+/** Frontline toast with one action (e.g. Undo a closed panel). Stays 12 s. */
+export function actionToast(text: string, label: string, run: () => void) {
+  const id = ++toastSeq;
+  setState({ toasts: pushToast(state.toasts, { id, text, tone: 'info', action: { label, run } }) });
+  setTimeout(() => setState({ toasts: dropToast(state.toasts, id) }), 12000);
+}
 
 onEvent((e: EngineEvent) => {
   switch (e.type) {

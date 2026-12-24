@@ -7,6 +7,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { pathToFileURL } = require('node:url');
 const supervisorPolicy = require('./supervisor-policy.cjs');
+const closeGuardPolicy = require('./close-guard-policy.cjs');
 
 // The UI is served from app://local instead of file:// so it has a real origin: workers (Pine runs
 // in one) load from the same origin, and the page CSP applies cleanly. Must run before 'ready'.
@@ -26,6 +27,30 @@ let quitting = false;
 const supervisor = supervisorPolicy.createSupervisor();
 let restartTimer = null;
 let lastPositions = { count: null, at: null }; // renderer-reported, for the warning text
+
+// ----- close-app guard (ATAS-style close warning, clean-room) ---------------------------------------
+// Closing the last window / quitting stops the engine and every protection it runs, while
+// open positions stay open at the broker. That must never be silent: with exposure (above
+// all a position with no stop loss) or an unconfirmable position report, the user gets a
+// loud, specific confirmation first. Policy/text in close-guard-policy.cjs; the renderer
+// reports read-only exposure beside the supervisor count (positionsReport.ts).
+let lastCloseReport = { report: null, at: null };
+let closeConfirmed = false; // user already said "close anyway" for this shutdown
+function confirmClose(win) {
+  const warning = closeGuardPolicy.closeWarning(
+    lastCloseReport.report,
+    lastCloseReport.at === null ? null : Date.now() - lastCloseReport.at);
+  if (!warning) return true; // fresh report, flat: close silently as before
+  const opts = {
+    type: warning.severity, buttons: ['Keep app open', 'Close anyway'],
+    defaultId: 0, cancelId: 0, noLink: true,
+    title: 'Trading Terminal', message: warning.message, detail: warning.detail,
+  };
+  const response = win && !win.isDestroyed()
+    ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts);
+  logLine(`close guard: ${warning.severity} "${warning.message}" -> ${response === 1 ? 'close anyway' : 'kept open'}`);
+  return response === 1;
+}
 
 // ----- one app per PC ---------------------------------------------------------------------------
 // A second copy would start a second engine on the same accounts. The engine also refuses a second
@@ -261,7 +286,15 @@ function createWindow(opts = {}) {
   let saveTimer = null;
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => saveState(stateKey, win), 800); };
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(ev, saveSoon);
-  win.on('close', () => { clearTimeout(saveTimer); saveState(stateKey, win); });
+  win.on('close', (e) => {
+    clearTimeout(saveTimer); saveState(stateKey, win);
+    // Only the LAST window's close quits the app (and stops the engine); closing
+    // one of several windows leaves everything running, so it never warns.
+    if (windows.size <= 1 && !closeConfirmed) {
+      if (!confirmClose(win)) { e.preventDefault(); return; }
+      closeConfirmed = true; // before-quit must not ask a second time
+    }
+  });
   win.ttStateKey = stateKey;
   guardRenderer(win, `window ${win.id} (${opts.workspace || 'chart'})`);
   // external links open in the system browser, never inside the app
@@ -276,6 +309,10 @@ ipcMain.handle('engine:info', () => engine);
 ipcMain.handle('engine:restart', () => manualRestartEngine());
 ipcMain.on('engine:positions', (_e, count) => {
   if (Number.isInteger(count) && count >= 0) lastPositions = { count, at: Date.now() };
+});
+ipcMain.on('engine:close-guard', (_e, raw) => {
+  const report = closeGuardPolicy.sanitizeReport(raw);
+  if (report) lastCloseReport = { report, at: Date.now() };
 });
 ipcMain.handle('window:new', (_e, opts) => { createWindow(opts || {}); return true; });
 ipcMain.handle('window:displays', () => screen.getAllDisplays().map((d, i) => ({ index: i, label: d.label || `Display ${i + 1}`, bounds: d.bounds })));
@@ -300,7 +337,15 @@ if (gotLock) app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => { app.quit(); });
-app.on('before-quit', () => {
+app.on('before-quit', (e) => {
+  // Quit routes that bypass the window close (app menu, OS quit): same guard.
+  // Skipped when the last-window close already confirmed, and for the
+  // single-instance loser's immediate quit (it never owned the engine).
+  if (gotLock && !closeConfirmed) {
+    const win = [...windows].find((w) => !w.isDestroyed());
+    if (!confirmClose(win)) { e.preventDefault(); return; }
+    closeConfirmed = true;
+  }
   quitting = true; // clean quit: the supervisor must not restart the engine we are killing
   if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
   if (engineProc) engineProc.kill();

@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld('tt', {
   onEngineRestarted: (cb) => ipcRenderer.on('engine:restarted', (_e, info) => cb(info)),
   restartEngine: () => ipcRenderer.invoke('engine:restart'),
   reportPositions: (count) => ipcRenderer.send('engine:positions', count),
+  reportCloseGuard: (report) => ipcRenderer.send('engine:close-guard', report),
 });

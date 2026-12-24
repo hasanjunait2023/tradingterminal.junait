@@ -113,3 +113,17 @@ never invent usage after the fact.
 - Tools/connectors: git, vite build, perf:budget
 - Specialist agents: builder (prior cycle) + independent spot reviewer/merger
 - Evidence: heatmap overload recovery (bounded max-merged raster 400k cells, gap runs, thinned depth); perf:budget within (378.5/400, 1450.6/1600, 6422.8/7000 KiB); typecheck+build clean (index 387.55 kB)
+
+## 2026-12-24 2:13 PM BD cycle (standing permission, pc-fixes a13ea17 -> 706584d)
+### tt/atas-close-guard (c4ae438) / tt/tv-cursors (3fff3c1) / tt/perf-candles (1a5ee1e) / tt/parity-audit2 (35ee736)
+- Skills loaded: none recorded; clean-room from ATAS Beta + TradingView Advanced Charts 34.0 candidate notes
+- Tools/connectors: git worktrees, node test runner, vite build, perf:budget, scripts/parity_counts.py
+- Specialist agents: 4 builders + 1 independent reviewer (all PASS WITH FINDINGS / PASS), coordinator merge+proof
+- Evidence: desktop 500/500 pass, typecheck via build clean (index 369.31 kB, was 387.55), perf:budget within (360.7/400, 1450.6/1600, 6425.0/7000 KiB), PARITY --check OK 407 items 393 present 7 partial 1 to-build; engine diff zero this cycle. Review repairs 858e242 + robustness test path 706584d.
+
+## 2026-12-24 2:23-3:05 PM BD Boss orders (tt/signals-premium-icons, rebased onto pc-fixes 653a6a6)
+### signals premium/icons + chart tools + panel restore + ATAS orderflow + blank-chart guard
+- Skills loaded: none recorded; clean-room ATAS layout research via web search (cluster chart, session/previous profile POC/VAH/VAL, CVD pane, Smart DOM) — no ATAS assets/code copied
+- Tools/connectors: git worktree, node test runner, tsc, vite build, Obscura headless CDP screenshot gate (one browser at a time; WS-shim evidence mode because Obscura drops server WS frames)
+- Specialist agents: 1 builder (this stream); independent review pending
+- Evidence: docs/evidence/signals-premium-20261224/ (top-bar GO/WAIT chips 34px, narrow mode, right icon rail; popover/orderflow canvas capture limited by Obscura layout rendering — DOM probes recorded in report.json); desktop tests + typecheck + build in stream report

@@ -63,12 +63,37 @@ export function normalizeSignal(x: any): Signal | null {
   };
 }
 
+/** Highest-scored items that name a pair (note-only rows have no chip to show),
+ *  best first; a missing score sorts last, original order breaks ties. */
+export function topItems(items: SignalItem[], cap = 2): { shown: SignalItem[]; more: number } {
+  const named = items
+    .map((i, n) => ({ i, n }))
+    .filter(({ i }) => i.symbol || i.chart_symbol)
+    .sort((a, b) => (b.i.score ?? -Infinity) - (a.i.score ?? -Infinity) || a.n - b.n)
+    .map(({ i }) => i);
+  return { shown: named.slice(0, cap), more: Math.max(0, named.length - cap) };
+}
+
+/** The one GO pair a history row leads with (null when the session had none). */
+export function topGo(s: Signal): SignalItem | null {
+  return topItems(s.go, 1).shown[0] ?? null;
+}
+
+/** Score as a 0-100 bar width; null score = no bar. */
+export function scorePct(score: number | null): number | null {
+  return score == null || !Number.isFinite(score) ? null : Math.max(0, Math.min(100, score));
+}
+
 export function stripSummary(s: Signal | null) {
   return {
     go: s?.go.length ?? 0,
     wait: s?.wait.length ?? 0,
     skip: s?.skip.length ?? 0,
-    label: s ? `${s.session}${s.clock ? ` · ${s.clock}` : ''}` : 'No signal yet',
+    // strip shows session name only; the clock lives in the title + popover
+    label: s ? s.session : 'No signal yet',
+    fullLabel: s ? `${s.session}${s.clock ? ` · ${s.clock}` : ''}` : 'No signal yet',
+    goTop: topItems(s?.go ?? []),
+    waitTop: topItems(s?.wait ?? []),
   };
 }
 

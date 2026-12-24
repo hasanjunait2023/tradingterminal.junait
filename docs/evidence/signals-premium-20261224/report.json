@@ -1,0 +1,254 @@
+{
+ "generatedAt": "2026-12-24T09:19:18.790Z",
+ "commit": "a13ea17",
+ "chrome": "/tmp/chrome-obscura.sh",
+ "dataSource": "MOCK engine (in-process, deterministic) — layout evidence only",
+ "viewports": [
+  "1600x900",
+  "1100x768"
+ ],
+ "shots": [
+  {
+   "file": "topbar-signals-strip-1600x900.png",
+   "bytes": 43169,
+   "width": 1600,
+   "height": 900,
+   "depth": 8,
+   "sampledColors": 203,
+   "viewport": "1600x900",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)",
+    "contrast 1.3:1 < 4.5:1 on \"Au\" (15px/700, rgb(58, 42, 0) on rgb(21,22,25), .pair-disc tone-gold)"
+   ]
+  },
+  {
+   "file": "signals-popover-premium-1600x900.png",
+   "bytes": 43827,
+   "width": 1600,
+   "height": 900,
+   "depth": 8,
+   "sampledColors": 211,
+   "viewport": "1600x900",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [
+    "dialog off-screen: Seating Time signals [546,911,1030,1631]",
+    "engine-unreachable copy on screen (mock engine not reached)"
+   ],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 4.48:1 < 4.5:1 on \"BUY\" (10px/700, rgb(22, 165, 140) on rgb(27,48,48), .sig-side buy)",
+    "contrast 4.39:1 < 4.5:1 on \"SELL\" (10px/700, rgb(244, 91, 104) on rgb(58,38,43), .sig-side sell)",
+    "contrast 1.21:1 < 4.5:1 on \"Au\" (15px/700, rgb(58, 42, 0) on rgb(28,29,33), .pair-disc tone-gold)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)",
+    "contrast 1.3:1 < 4.5:1 on \"Au\" (15px/700, rgb(58, 42, 0) on rgb(21,22,25), .pair-disc tone-gold)"
+   ]
+  },
+  {
+   "file": "topbar-signals-narrow-1100x768.png",
+   "bytes": 36415,
+   "width": 1100,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 186,
+   "viewport": "1100x768",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [
+    "horizontal overflow: scrollWidth 1600 > viewport 1100",
+    "engine-unreachable copy on screen (mock engine not reached)"
+   ],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)",
+    "contrast 1.3:1 < 4.5:1 on \"Au\" (15px/700, rgb(58, 42, 0) on rgb(21,22,25), .pair-disc tone-gold)",
+    "control clipped at right edge: \"Regular form\" ends 1416px > viewport 1100px",
+    "control clipped at right edge: \"One-click\" ends 1502px > viewport 1100px",
+    "control clipped at right edge: \"Hotkeys\" ends 1588px > viewport 1100px",
+    "control clipped at right edge: \"SELL2649.20\" ends 1458px > viewport 1100px",
+    "control clipped at right edge: \"BUY2649.45\" ends 1591px > viewport 1100px",
+    "control clipped at right edge: \"Market\" ends 1459px > viewport 1100px",
+    "control clipped at right edge: \"Pending\" ends 1588px > viewport 1100px",
+    "control clipped at right edge: \"Size by risk %\" ends 1459px > viewport 1100px"
+   ]
+  },
+  {
+   "file": "chart-tools-topbar-1600x900.png",
+   "bytes": 43169,
+   "width": 1600,
+   "height": 900,
+   "depth": 8,
+   "sampledColors": 203,
+   "viewport": "1600x900",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [
+    "engine-unreachable copy on screen (mock engine not reached)"
+   ],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)",
+    "contrast 1.3:1 < 4.5:1 on \"Au\" (15px/700, rgb(58, 42, 0) on rgb(21,22,25), .pair-disc tone-gold)"
+   ]
+  },
+  {
+   "file": "restore-add-panel-menu-1600x900.png",
+   "bytes": 43379,
+   "width": 1600,
+   "height": 900,
+   "depth": 8,
+   "sampledColors": 204,
+   "viewport": "1600x900",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)",
+    "contrast 1.3:1 < 4.5:1 on \"Au\" (15px/700, rgb(58, 42, 0) on rgb(21,22,25), .pair-disc tone-gold)",
+    "top-bar overlap: \"Multi-venue\" x \"Restore default layo\"",
+    "top-bar overlap: \"Crypto derivatives\" x \"Restore default layo\"",
+    "top-bar overlap: \"Technicals\" x \"Export workspace…\"",
+    "top-bar overlap: \"Calculator\" x \"Import workspace…\""
+   ]
+  },
+  {
+   "file": "right-panel-icon-rail-1600x900.png",
+   "bytes": 44332,
+   "width": 1600,
+   "height": 900,
+   "depth": 8,
+   "sampledColors": 209,
+   "viewport": "1600x900",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)",
+    "contrast 1.3:1 < 4.5:1 on \"Au\" (15px/700, rgb(58, 42, 0) on rgb(21,22,25), .pair-disc tone-gold)",
+    "control clipped at right edge: \"Stop loss up\" ends 1611px > viewport 1600px",
+    "control clipped at right edge: \"Take profit up\" ends 1611px > viewport 1600px",
+    "control clipped at right edge: \"INPUT\" ends 1609px > viewport 1600px",
+    "control clipped at right edge: \"▸ Advanced: expiry, deviation,\" ends 1706px > viewport 1600px",
+    "control clipped at right edge: \"Confirm Buy 0.01 lots\" ends 1688px > viewport 1600px"
+   ]
+  },
+  {
+   "file": "orderflow-atas-layout-1600x900.png",
+   "bytes": 43169,
+   "width": 1600,
+   "height": 900,
+   "depth": 8,
+   "sampledColors": 203,
+   "viewport": "1600x900",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [
+    "expected text not on screen: \"Profile: London\""
+   ],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)"
+   ]
+  },
+  {
+   "file": "chart-bars-stall-chip-1600x900.png",
+   "bytes": 43169,
+   "width": 1600,
+   "height": 900,
+   "depth": 8,
+   "sampledColors": 203,
+   "viewport": "1600x900",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)"
+   ]
+  },
+  {
+   "file": "chart-bars-lastgood-paint-1600x900.png",
+   "bytes": 43169,
+   "width": 1600,
+   "height": 900,
+   "depth": 8,
+   "sampledColors": 203,
+   "viewport": "1600x900",
+   "mobile": false,
+   "canvases": [],
+   "boundaries": [],
+   "hard": [],
+   "warn": [
+    "contrast 2.3:1 < 4.5:1 on \"₿\" (10px/700, rgb(255, 255, 255) on rgb(247,147,26), .pair-disc tone-btc)",
+    "contrast 1.08:1 < 4.5:1 on \"Au\" (10px/700, rgb(58, 42, 0) on rgb(37,39,44), .pair-disc tone-gold)",
+    "vendor chart legend contrast 3.9:1 < 4.5:1 on \"XA\" (10px/700, rgb(255, 255, 255) on rgb(242,54,69), .vela-sl-avatar)"
+   ]
+  }
+ ],
+ "inventories": [],
+ "invTotals": {
+  "total": 0,
+  "clicked": 0,
+  "skipped": 0,
+  "failures": 0
+ },
+ "shortcuts": [],
+ "pageErrors": [],
+ "consoleErrors": [],
+ "stepErrors": [],
+ "mockRoutesHit": {
+  "/alerts": 21,
+  "/alerts/log": 23,
+  "/bars": 8,
+  "/copier": 41,
+  "/copier/links": 27,
+  "/copier/log": 24,
+  "/disk": 4,
+  "/health": 4,
+  "/instrument/mock-paper/XAUUSD": 4,
+  "/journal/playbooks": 4,
+  "/journal/sources": 2,
+  "/journal/tilt": 8,
+  "/journal/trades": 2,
+  "/manage": 2,
+  "/mcp-guard": 9,
+  "/orderflow/analytics": 27,
+  "/orderflow/open": 2,
+  "/orderflow/recordings": 2,
+  "/orderflow/sources": 2,
+  "/orders/preview": 2,
+  "/orders/unknown": 9,
+  "/prop/mock-paper/tracker": 15,
+  "/reliability/startup_report": 2,
+  "/screener": 6,
+  "/signals/history": 2,
+  "/signals/latest": 4,
+  "/signals/status": 4,
+  "/symbols/mock-paper": 4
+ },
+ "hardTotal": 6,
+ "warnTotal": 53,
+ "verdict": "FAIL"
+}
