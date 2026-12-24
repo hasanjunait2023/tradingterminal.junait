@@ -4,6 +4,7 @@ import type { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { api, contract, onEvent } from './api';
 import { getState, setState, toast, type Position } from './store';
 import { expandTileCalls } from './pineTileSyntax';
+import { isPhantomTradeLine, labelAligns } from './tradeLineLabels';
 
 let ws: VelaWorkspace | null = null;
 const AI_MARK = 'tt-ai';
@@ -21,6 +22,11 @@ window.addEventListener('focus', markFocus);
 window.addEventListener('pointerdown', markFocus);
 if (!localStorage.getItem('tt.focusWindow')) markFocus();
 let syncing = false;
+// Boss 2026-12-24: trade lines must say where they came from and be hideable.
+// Toggle persisted; default ON. Hiding removes drawings only, never orders.
+const LINES_KEY='tt.showTradeLines.v1';
+export function showTradeLines(){ try{return localStorage.getItem(LINES_KEY)!=='0'}catch{return true} }
+export function setShowTradeLines(on:boolean){ try{localStorage.setItem(LINES_KEY,on?'1':'0')}catch{} syncOrderLines(); syncPrepLines(); }
 
 export function attachWorkspace(w: VelaWorkspace) {
   ws = w;
@@ -28,8 +34,12 @@ export function attachWorkspace(w: VelaWorkspace) {
   const chart = w.chart as any;
   // drop lines left over from a previous session (they are rebuilt from live positions)
   try {
-    const stale = (chart.drawings.all() as any[]).filter((d) => [AI_MARK, ORDER_MARK, PREP_MARK, SIGNAL_MARK].includes(d.props?.tt)).map((d) => d.id);
-    if (stale.length) chart.drawings.removeMany(stale);
+    for (const c of allCharts()) {
+      const stale = (c.drawings.all() as any[])
+        .filter((d) => [AI_MARK, SIGNAL_MARK].includes(d.props?.tt) || isPhantomTradeLine(d, new Set()))
+        .map((d) => d.id);
+      if (stale.length) c.drawings.removeMany(stale);
+    }
   } catch { /* chart not ready yet */ }
   chart.on('drawing:edited', (e: any) => onDrawingEdited(e));
   chart.on('drawing:dragging', (e: any) => onPrepDragging(e));
@@ -53,6 +63,29 @@ function chart(): any {
   return ws.chart as any;
 }
 
+function allCharts(): any[] {
+  if (!ws) return [];
+  const out: any[] = [];
+  try { for (const c of (ws as any).cells?.() ?? []) if (c?.chart) out.push(c.chart); } catch { /* single cell */ }
+  try { if ((ws as any).chart && !out.includes((ws as any).chart)) out.push((ws as any).chart); } catch { /* gone */ }
+  return out;
+}
+
+/** Remove trade-line drawings not owned by the live sync maps. Persisted /
+ *  tab-restored prep+position lines are phantom when no real position or
+ *  active preparation backs them (Boss 2026-12-24, empty account). */
+export function purgePhantomTradeLines() {
+  const owned = new Set<string>([...orderLines.keys(), ...prepIds.values()]);
+  for (const c of allCharts()) {
+    try {
+      const stale = (c.drawings.all() as any[]).filter((d) => isPhantomTradeLine(d, owned)).map((d) => d.id);
+      if (stale.length) c.drawings.removeMany(stale);
+    } catch { /* chart not ready; next sync retries */ }
+  }
+}
+
+export function syncTradeLines() { purgePhantomTradeLines(); syncOrderLines(); syncPrepLines(); purgePhantomTradeLines(); }
+
 function lastTime(): number {
   const r = chart().getVisibleRange?.();
   return r?.to ?? Date.now();
@@ -61,8 +94,9 @@ function lastTime(): number {
 // ----- position lines -----------------------------------------------------------------
 export function syncOrderLines() {
   if (!ws) return;
+  purgePhantomTradeLines();
   const { activeAccount, positions, activeSymbol } = getState();
-  const list: Position[] = (positions[activeAccount] || []).filter((p) => p.symbol === activeSymbol);
+  const list: Position[] = showTradeLines() ? (positions[activeAccount] || []).filter((p) => p.symbol === activeSymbol) : [];
   const c = chart();
   syncing = true;
   try {
@@ -74,18 +108,20 @@ export function syncOrderLines() {
     const want = new Map<string, { ticket: number; kind: 'entry' | 'sl' | 'tp'; price: number; label: string; color: string }>();
     for (const p of list) {
       const side = p.side === 'buy' ? 'Buy' : 'Sell';
-      want.set(`${p.ticket}:entry`, { ticket: p.ticket, kind: 'entry', price: p.open_price, label: `${side} ${p.volume} · P/L ${p.profit >= 0 ? '+' : ''}${p.profit.toFixed(2)}`, color: p.side === 'buy' ? '#3d8bfd' : '#f0a020' });
-      if (p.sl != null) want.set(`${p.ticket}:sl`, { ticket: p.ticket, kind: 'sl', price: p.sl, label: 'SL (drag)', color: '#ef5350' });
-      if (p.tp != null) want.set(`${p.ticket}:tp`, { ticket: p.ticket, kind: 'tp', price: p.tp, label: 'TP (drag)', color: '#26a69a' });
+      want.set(`${p.ticket}:entry`, { ticket: p.ticket, kind: 'entry', price: p.open_price, label: `Open position · ${side} ${p.volume} · P/L ${p.profit >= 0 ? '+' : ''}${p.profit.toFixed(2)} USD`, color: p.side === 'buy' ? '#3d8bfd' : '#f0a020' });
+      if (p.sl != null) want.set(`${p.ticket}:sl`, { ticket: p.ticket, kind: 'sl', price: p.sl, label: 'Open SL · drag to move', color: '#ef5350' });
+      if (p.tp != null) want.set(`${p.ticket}:tp`, { ticket: p.ticket, kind: 'tp', price: p.tp, label: 'Open TP · drag to move', color: '#26a69a' });
     }
     const have = new Map<string, string>(); // key -> drawing id
     for (const [id, v] of orderLines) have.set(`${v.ticket}:${v.kind}`, id);
     for (const [key, id] of have) {
       if (!want.has(key)) { c.drawings.remove(id); orderLines.delete(id); }
     }
+    const aligns = labelAligns([...want.values()].map((w) => w.price));
+    let ai = 0;
     for (const [key, w] of want) {
       const id = have.get(key);
-      const text = { value: w.label, size: 'small', hAlign: 'right', vAlign: 'center', color: w.color };
+      const text = { value: w.label, size: 'small', hAlign: 'right', vAlign: aligns[ai++], color: w.color };
       if (id) {
         const cur = orderLines.get(id)!;
         if (cur.price !== w.price || cur.label !== w.label) { // update only on a real change: no undo-history churn
@@ -201,7 +237,8 @@ export function setPrepLines(lines: PrepLines | null, onEdit?: PrepEdit) {
  *  the prep symbol restores them. */
 function syncPrepLines() {
   if (!ws) return;
-  const lines = prepCurrent && prepCurrent.symbol === getState().activeSymbol ? prepCurrent : null;
+  purgePhantomTradeLines();
+  const lines = showTradeLines() && prepCurrent && prepCurrent.symbol === getState().activeSymbol ? prepCurrent : null;
   const c = chart();
   prepSyncing = true;
   try {
@@ -213,12 +250,15 @@ function syncPrepLines() {
         continue;
       }
       const color = kind === 'entry' && lines!.side === 'sell' ? '#f0a020' : PREP_COLORS[kind];
-      const text = { value: want.label, size: 'small', hAlign: 'right', vAlign: 'center', color };
+      const src = kind === 'entry' ? 'Preparing (not sent) · ' : kind === 'sl' ? 'Preparing SL if hit · ' : 'Preparing TP if hit · ';
+      const kinds = (['entry','sl','tp'] as PrepKind[]).filter((k) => lines![k]);
+      const vAlign = labelAligns(kinds.map((k) => lines![k]!.price))[kinds.indexOf(kind)];
+      const text = { value: src + want.label, size: 'small', hAlign: 'right', vAlign, color };
       if (id) {
         const cur = prepState.get(kind);
-        if (!cur || cur.price !== want.price || cur.label !== want.label) {
+        if (!cur || cur.price !== want.price || cur.label !== text.value) {
           c.drawings.update(id, { anchors: [{ time: lastTime(), price: want.price }], text });
-          prepState.set(kind, { price: want.price, label: want.label });
+          prepState.set(kind, { price: want.price, label: text.value });
         }
         if (kind === 'entry') c.drawings.lock(id, !!lines!.entryFollowsTick);
       } else {
@@ -229,7 +269,7 @@ function syncPrepLines() {
         });
         if (d) {
           prepIds.set(kind, d.id);
-          prepState.set(kind, { price: want.price, label: want.label });
+          prepState.set(kind, { price: want.price, label: text.value });
           if (kind === 'entry' && lines!.entryFollowsTick) c.drawings.lock(d.id, true);
         }
       }

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { VelaWorkspace, registerLayout } from '@luxalgo/vela/workspace';
 import { createEngineProvider } from '../lib/engineProvider';
-import { attachWorkspace, detachWorkspace, syncOrderLines } from '../lib/chartBridge';
+import { attachWorkspace, detachWorkspace, syncOrderLines, syncTradeLines, showTradeLines, setShowTradeLines } from '../lib/chartBridge';
+import { stripTradeLinesFromDoc } from '../lib/tradeLineLabels';
 import { EMPTY, getState, setState, toast, useApp, warn } from '../lib/store';
 import { contract, onEvent } from '../lib/api';
 import { staleDecision } from '../lib/barsGuard';
@@ -325,7 +326,7 @@ export function ChartPanel({ layout = false as false | string }) {
     try {
       const t = activeTab(s);
       return patchTab(s, t.id, {
-        doc: ws.getState(),
+        doc: stripTradeLinesFromDoc(ws.getState()), // trade lines are live-only, never persisted
         layoutId: ws.layout?.id || t.layoutId,
         symbol: stripPrefix(ws.active?.symbol || t.symbol),
         timeframe: ws.active?.timeframe || t.timeframe,
@@ -350,7 +351,7 @@ export function ChartPanel({ layout = false as false | string }) {
     reflectActive(tab.symbol, tab.timeframe);
     readGridRef.current();
     // a restored tab document may predate session lines: re-apply the toggle
-    queueMicrotask(() => applySessionLines(sessionLinesRef.current));
+    queueMicrotask(() => { applySessionLines(sessionLinesRef.current); syncTradeLines(); }); // restored doc: purge phantom trade lines
   }, [reflectActive, applySessionLines]);
 
   const onActivate = useCallback((id: string) => {
@@ -474,7 +475,7 @@ export function ChartPanel({ layout = false as false | string }) {
       });
     } catch { /* older Vela */ }
     setWsObj(ws);
-    if (tabsEnabled) queueMicrotask(() => applySessionLines(sessionLinesRef.current));
+    if (tabsEnabled) queueMicrotask(() => { applySessionLines(sessionLinesRef.current); syncTradeLines(); }); // restored doc: purge phantom trade lines
     if (plan.useSavedTab) {
       const start = activeTab(tabsRef.current);
       if (start.doc) { try { (ws as any).applyState(start.doc); } catch { /* keep seeded chart */ } }
@@ -502,7 +503,7 @@ export function ChartPanel({ layout = false as false | string }) {
       }
       reflectActive(activeTab(seeded).symbol, activeTab(seeded).timeframe);
     }
-    (ws as any).chart?.ready?.().then(() => syncOrderLines())
+    (ws as any).chart?.ready?.().then(() => syncTradeLines())
       .catch((e: unknown) => toast(`Position lines could not be drawn on the chart (${e instanceof Error ? e.message : 'chart not ready'}) — entry/SL/TP lines may be missing; positions themselves are in the Positions panel.`, 'bad'));
     const ro = new ResizeObserver(() => (ws as any).chart?.resize?.());
     ro.observe(host.current);
@@ -607,6 +608,7 @@ export function ChartPanel({ layout = false as false | string }) {
     <div className="chart-wrap" ref={wrap} onContextMenu={(e) => { e.preventDefault(); const sel = (wsRef.current as any)?.chart?.drawings?.selected?.() ?? []; window.dispatchEvent(new CustomEvent('tt:open-alert', { detail: { kind: sel.length ? 'drawing' : 'builder' } })); }} title="Right-click: add alert (on selected drawing if any)">
       <div ref={host} className="chart-host" />
       <ScreenshotMenu ws={wsObj} wrap={wrap} />
+      <TradeLinesToggle />
       <ChartPositionChips />
       {barsChip && (
         <div className={`chart-bars-chip ${barsChip.kind}`} role="status">
@@ -672,7 +674,7 @@ export function ChartPositionChips() {
     <div className="chart-pos-chips" aria-label="Open positions on this chart">
       {mine.map((p: any) => (
         <span key={p.ticket} className="chart-pos-chip">
-          {p.side === 'buy' ? 'Buy' : 'Sell'} {p.volume} · {p.profit >= 0 ? '+' : ''}{Number(p.profit).toFixed(2)}
+          Open · {p.side === 'buy' ? 'Buy' : 'Sell'} {p.volume} · {p.profit >= 0 ? '+' : ''}{Number(p.profit).toFixed(2)}
           <button type="button" aria-label={`Close ${p.symbol} position`} title="Close position"
             onClick={async () => {
               if (!confirm(`Close ${p.side} ${p.volume} ${p.symbol} at market?`)) return;
@@ -685,4 +687,12 @@ export function ChartPositionChips() {
       ))}
     </div>
   );
+}
+
+/** Show/hide open-position + preparing trade lines (Boss 2026-12-24). */
+export function TradeLinesToggle() {
+  const [on, setOn] = useState(showTradeLines());
+  return <button type="button" className="trade-lines-toggle" aria-pressed={on}
+    title={on ? 'Hide open-position / preparing lines' : 'Show open-position / preparing lines'}
+    onClick={() => { const v = !on; setOn(v); setShowTradeLines(v); }}>{on ? 'Lines on' : 'Lines off'}</button>;
 }
