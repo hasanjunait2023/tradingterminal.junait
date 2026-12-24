@@ -17,8 +17,8 @@ test('template counts and unique ids (PARITY.md / STATUS.md quote these)', () =>
   const indicators = PINE_TEMPLATES.filter((t) => t.kind === 'indicator');
   assert.equal(CLASSIC_STRATEGIES.length, 34);
   assert.equal(strategies.length, 42);
-  assert.equal(indicators.length, 2);
-  assert.equal(PINE_TEMPLATES.length, 44);
+  assert.equal(indicators.length, 3); // + LuxAlgo Sessions (Boss 2026-12-24)
+  assert.equal(PINE_TEMPLATES.length, 45);
   assert.equal(new Set(PINE_TEMPLATES.map((t) => t.id)).size, PINE_TEMPLATES.length);
   for (const id of NEW_IDS) assert.ok(strategies.some((t) => t.id === id), `missing ${id}`);
 });

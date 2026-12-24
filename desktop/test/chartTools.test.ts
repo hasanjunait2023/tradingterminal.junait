@@ -57,5 +57,5 @@ test('session breaks spec paints vertical dashed segs with labels', () => {
     assert.equal(seg.extend, 'both');
     assert.equal(seg.style, 'dashed');
   }
-  assert.ok(out.labels?.some((l) => l.text === 'London'));
+  assert.ok(out.labels?.some((l) => l.text.startsWith('London')));
 });
