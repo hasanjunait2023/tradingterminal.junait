@@ -10,7 +10,7 @@ import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percenti
 import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
-import { SMOOTH_SIGMAS, classifyBook, depthSeries, heatCellAt, heatHoverLines, heatScale, newHeatScratch, parseSmoothSigma, rasterizeHeat, rulerLabel, thinDepth, uniformCols, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
+import { SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, heatCellAt, heatHoverLines, heatRuns, heatScale, newHeatScratch, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
 import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templates';
 import { ReplayBar } from './ReplayBar';
 import { StaleNote, loadError } from '../panels/PanelState';
@@ -177,7 +177,7 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
-    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false };
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false, stride: 1 };
     let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
@@ -360,7 +360,7 @@ export function OrderFlowPanel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean }
+interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean; stride: number }
 interface HeatUi {
   smoothSigma: number; rulerOn: boolean;
   ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
@@ -449,7 +449,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
       const now = m.nowMs() - v.timeOff;
       const t = now - (mainW - RIGHT_PAD - hover.x) * v.msPerPx;
       const cell = heatCellAt(m.heat, t, p, m.heatEveryMs);
-      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma, cache.smoothed);
+      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma, cache.smoothed, cache.stride);
       const traded = vol ? ` · traded here ${fmtQty(vol[0] + vol[1])}` : '';
       txt += traded;
     }
@@ -480,7 +480,7 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
   const step = m.step;
   // visible columns by binary search (no scan/slice/filter allocation per frame)
   const [i0, i1] = visibleRange(m.heat, now - (mainW + 8) * v.msPerPx, now + RIGHT_PAD * v.msPerPx);
-  cache.smoothed = false; // until a raster below proves smoothing was applied to THIS view
+  cache.smoothed = false; cache.stride = 1; // until a raster below proves what THIS view did
   if (i1 > i0) {
     // Colour scale + raster are recomputed only when a column lands or the price window
     // moves — a pure time-scroll frame reuses the raster and costs one drawImage.
@@ -489,9 +489,12 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     // index-keyed cache would freeze the raster (and scale) for the rest of the session.
     const lastT = m.heat[i1 - 1].t;
     if (cache.scaleAt !== lastT) { cache.scale = heatScale(m.heat, i0, i1); cache.scaleAt = lastT; }
-    const key = `${m.heat[i0].t}:${lastT}:${topRow}:${step}:${nRows}:${cache.scale}:${smoothSigma}`;
+    // column count in the key too: stride/runs derive from it, and endpoints alone can
+    // repeat across a replay seek with a different number of columns between them
+    const key = `${m.heat[i0].t}:${lastT}:${i1 - i0}:${topRow}:${step}:${nRows}:${cache.scale}:${smoothSigma}`;
     if (cache.key !== key) {
-      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster, { smoothSigma, scratch: cache.scratch });
+      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster,
+        { smoothSigma, scratch: cache.scratch, everyMs: m.heatEveryMs });
       if (off.width !== cache.raster.width || off.height !== cache.raster.height) {
         off.width = cache.raster.width; off.height = cache.raster.height; cache.img = null;
       }
@@ -501,18 +504,21 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
       cache.key = key;
     }
     cache.smoothed = cache.raster?.smoothed ?? false;
+    cache.stride = cache.raster?.stride ?? 1;
     ctx.imageSmoothingEnabled = cache.smoothed; // Gaussian already blurred the raster; exact (incl. over-cap) stays crisp
     const yTop = rowY(topRow), hPx = nRows * v.rowH;
-    if (uniformCols(m.heat, i0, i1, m.heatEveryMs)) {
-      const x0 = xOf(m.heat[i0].t);
-      const x1 = Math.min(mainW - RIGHT_PAD, xOf(m.heat[i1 - 1].t) + m.heatEveryMs / v.msPerPx);
-      if (x1 > x0) ctx.drawImage(off, 0, 0, i1 - i0, nRows, x0, yTop, Math.max(1, x1 - x0), hPx);
-    } else {
-      for (let x = i0; x < i1; x++) {
-        const x0 = xOf(m.heat[x].t);
-        const x1 = x + 1 < i1 ? xOf(m.heat[x + 1].t) : Math.min(mainW - RIGHT_PAD, x0 + m.heatEveryMs / v.msPerPx);
-        if (x1 - x0 > 0) ctx.drawImage(off, x - i0, 0, 1, nRows, x0, yTop, Math.max(1, x1 - x0), hPx);
-      }
+    // One drawImage per evenly-spaced run, never per column: a single disconnect gap used
+    // to flip a 3600-column view to 3600 drawImages per live frame until it scrolled out.
+    // Runs are stretched only over their own time span, so nothing smears across a gap;
+    // source buckets follow the raster's stride (bucket alignment restarts at each run).
+    let sx = 0;
+    for (const [a, b] of heatRuns(m.heat, i0, i1, m.heatEveryMs)) {
+      const sw = Math.ceil((b - a) / cache.stride);
+      const x0 = xOf(m.heat[a].t);
+      const x1 = b < i1 ? xOf(m.heat[b].t)
+        : Math.min(mainW - RIGHT_PAD, xOf(m.heat[b - 1].t) + m.heatEveryMs / v.msPerPx);
+      if (x1 > x0) ctx.drawImage(off, sx, 0, sw, nRows, x0, yTop, Math.max(1, x1 - x0), hPx);
+      sx += sw;
     }
   }
   // book-kind corner label: the canvas itself says real vs proxy, even in a screenshot
@@ -595,7 +601,7 @@ function drawDepthHistory(ctx: CanvasRenderingContext2D, mainW: number, y0: numb
   ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
   const now = m.nowMs() - v.timeOff;
   const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
-  const pts = thinDepth(depthSeries(m.heat, now - mainW * v.msPerPx, now), Math.max(60, Math.floor(mainW / 2)));
+  const pts = depthSeriesWindow(m.heat, now - mainW * v.msPerPx, now, Math.max(60, Math.floor(mainW / 2)));
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = C.muted;
   const last = pts[pts.length - 1];
   const label = last

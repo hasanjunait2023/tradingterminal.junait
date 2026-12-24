@@ -116,6 +116,23 @@ export function thinDepth(points: DepthPoint[], max = 480): DepthPoint[] {
   return out;
 }
 
+/** Depth strip points for a time window, thinned BEFORE any point is computed: binary-search
+ *  the window, stride to at most `max` bucket-last columns, and only then run depthPoint.
+ *  The strip redraws on the live frame cadence, so computing a point for every held column
+ *  (3600, each summing its sizes when the column carries no engine depth) and thinning after
+ *  was per-frame work proportional to history, not to pixels. Same bucket-last points as
+ *  thinDepth(depthSeries(...)), bounded by `max`. */
+export function depthSeriesWindow(heat: HeatCol[], fromT: number, toT: number, max = 480): DepthPoint[] {
+  if (!(max > 0)) return [];
+  const [i0, i1] = visibleRange(heat, fromT, toT);
+  const n = i1 - i0;
+  if (n <= 0) return [];
+  const stride = Math.max(1, Math.ceil(n / max));
+  const out: DepthPoint[] = [];
+  for (let s = i0; s < i1; s += stride) out.push(depthPoint(heat[Math.min(i1 - 1, s + stride - 1)]));
+  return out;
+}
+
 // ------------------------------------------------------------------------------------------------
 // Liquidity walls
 
@@ -171,12 +188,34 @@ export function uniformCols(heat: HeatCol[], i0: number, i1: number, everyMs: nu
   return true;
 }
 
+/** Maximal evenly-spaced runs [start, end) inside [i0, i1), split at disconnect gaps.
+ *  The panel draws one drawImage per run: a single gap in a 3600-column view used to flip
+ *  the whole heatmap to one drawImage per column on every live frame until the gap scrolled
+ *  out — the overload never recovered on its own. Runs keep the no-smear guarantee (nothing
+ *  is stretched across a gap) at O(runs) draw calls. */
+export function heatRuns(heat: HeatCol[], i0: number, i1: number, everyMs: number): [number, number][] {
+  if (i1 <= i0) return [];
+  const limit = Math.max(everyMs * 1.6, 1);
+  const runs: [number, number][] = [];
+  let start = i0;
+  for (let k = i0 + 1; k < i1; k++) {
+    if (heat[k].t - heat[k - 1].t > limit) { runs.push([start, k]); start = k; }
+  }
+  runs.push([start, i1]);
+  return runs;
+}
+
 export interface HeatRaster {
   data: Uint8ClampedArray; width: number; height: number;
   /** true only when Gaussian smoothing actually blurred this raster. False when sigma is off,
    *  no scratch was supplied, or the visible grid exceeds SMOOTH_MAX_CELLS — callers must
    *  label the display from this flag, never from the requested sigma alone. */
   smoothed: boolean;
+  /** Columns merged into each raster column (1 = exact). >1 only when the visible grid
+   *  exceeds RASTER_MAX_CELLS: the brightest (largest) size in each bucket is kept, so a
+   *  wall is never averaged away, and hover still reads the exact recorded cell. Callers
+   *  must label the display from this, like `smoothed`. */
+  stride: number;
 }
 
 /** Cap on visible cells (columns x rows) for the smoothing scratch grids. This is a lag
@@ -187,66 +226,123 @@ export interface HeatRaster {
  *  hover label says smoothing was not applied (HeatRaster.smoothed). */
 export const SMOOTH_MAX_CELLS = 250_000;
 
+/** Cap on raster cells (columns x rows) for the exact display. Zoomed fully out at the
+ *  smallest row height the visible grid reaches ~3600 x 337 = 1.2M cells, and the raster
+ *  re-runs on every new column (~500 ms) on the UI thread — measured ~100 ms of Math.pow
+ *  per raster on the dev VM, plus a 4.6 MB putImageData, starving input and the chart's
+ *  candle paint beside it. Above the cap, columns are max-merged in buckets (stride > 1,
+ *  brightest kept, hover exact, label says so) so the raster, its buffer and the scratch
+ *  grids stay bounded whatever the zoom; zooming back in recovers exact columns at once.
+ *  A normal view (~600 x 90 = 54k) is far under the cap and unchanged. */
+export const RASTER_MAX_CELLS = 400_000;
+
 /** Reusable scratch for Gaussian smoothing (two bounded intensity grids). */
 export interface HeatScratch { grid: Float32Array; tmp: Float32Array }
 export const newHeatScratch = (): HeatScratch => ({ grid: new Float32Array(0), tmp: new Float32Array(0) });
+
+// Display intensity k = floor(255 * min(1, size/scale)^0.6), precomputed over 8192 ratio
+// buckets so the raster loop does no Math.pow per cell (pow was the measured hot spot).
+// Monotonic, saturates at the scale exactly like the formula, and quantizes the ratio far
+// finer than the 255 output levels except within 1/8192 of zero (invisible either way).
+// Display only: hover reads the exact recorded size, never this table.
+const INTENSITY_STEPS = 8192;
+const INTENSITY = (() => {
+  const t = new Uint8Array(INTENSITY_STEPS + 1);
+  for (let i = 0; i <= INTENSITY_STEPS; i++) t[i] = Math.floor(255 * Math.pow(i / INTENSITY_STEPS, 0.6));
+  return t;
+})();
+const intensityK = (size: number, invScale: number): number =>
+  INTENSITY[Math.min(INTENSITY_STEPS, Math.floor(size * invScale * INTENSITY_STEPS))];
 
 /** Rasterize columns [i0,i1) into RGBA rows (row 0 = topRow). Reuses `reuse` when the size
  *  matches, so steady-state frames allocate nothing. Worker-safe: no DOM access.
  *  opts.smoothSigma > 0 applies a separable Gaussian blur to the DISPLAY intensity only
  *  (Bookmap-style); the underlying column sizes are never modified, so hover still reads the
- *  exact resting size of the unsmoothed cell. */
+ *  exact resting size of the unsmoothed cell. opts.everyMs splits column buckets at
+ *  disconnect gaps, so an aggregated bucket never merges liquidity across a gap. */
 export function rasterizeHeat(heat: HeatCol[], i0: number, i1: number, topRow: number, step: number,
   nRows: number, scale: number, lut: Uint8ClampedArray, reuse?: HeatRaster | null,
-  opts: { smoothSigma?: number; scratch?: HeatScratch } = {}): HeatRaster {
-  const width = Math.max(0, i1 - i0), height = Math.max(0, nRows);
+  opts: { smoothSigma?: number; scratch?: HeatScratch; everyMs?: number; maxCells?: number } = {}): HeatRaster {
+  const cols = Math.max(0, i1 - i0), height = Math.max(0, nRows);
+  const maxCells = opts.maxCells && opts.maxCells > 0 ? opts.maxCells : RASTER_MAX_CELLS;
+  // Overload recovery: merge columns until the raster fits the cell budget. Rows are the
+  // price axis the user zoomed to, so they are never merged; if rows alone exceed the
+  // budget (not reachable from a canvas-sized window) one column is the floor.
+  const maxCols = height > 0 ? Math.max(1, Math.floor(maxCells / height)) : cols;
+  const stride = cols > maxCols ? Math.ceil(cols / maxCols) : 1;
+  const runs: [number, number][] = cols === 0 ? []
+    : opts.everyMs && opts.everyMs > 0 ? heatRuns(heat, i0, i1, opts.everyMs) : [[i0, i1]];
+  let width = 0;
+  for (const [a, b] of runs) width += Math.ceil((b - a) / stride);
   const data = reuse && reuse.width === width && reuse.height === height
     ? reuse.data : new Uint8ClampedArray(width * height * 4);
-  data.fill(0);
   const sigma = clampSigma(opts.smoothSigma ?? 0);
-  const grid = sigma > 0 ? intensityGrid(width, height, opts.scratch) : null;
+  // Max-size grid (not intensity): merging buckets/coarser rows keeps the largest size with
+  // a plain compare per input cell, and intensity is computed once per OUTPUT cell. The
+  // grid path writes every output cell below, so only the direct path needs the clear.
+  const grid = intensityGrid(width, height, opts.scratch);
+  if (!grid) data.fill(0);
   const inv = scale > 0 ? 1 / scale : 1;
-  for (let x = 0; x < width; x++) {
-    const c = heat[i0 + x];
-    // row of sizes[j] is round((topRow - (base + j*colStep)) / step); colStep == step normally
-    const ratio = c.step / step;
-    const topJ = (topRow - c.base) / step;
-    // only the slice of the column that lands in the visible rows (band is ~301 rows,
-    // the window often ~90) — off-window liquidity costs nothing
-    const jLo = Math.max(0, Math.floor((topJ - height) / ratio));
-    const jHi = Math.min(c.sizes.length - 1, Math.ceil(topJ / ratio));
-    for (let j = jLo; j <= jHi; j++) {
-      const s = c.sizes[j];
-      if (!(s > 0)) continue;
-      const r = Math.round(topJ - j * ratio);
-      if (r < 0 || r >= height) continue;
-      const inten = Math.pow(Math.min(1, s * inv), 0.6);
-      if (grid) { const gi = r * width + x; if (inten > grid[gi]) grid[gi] = inten; continue; }
-      const k = Math.min(255, Math.floor(inten * 255));
-      const o = (r * width + x) * 4, l = k * 4;
-      // a coarser column can land two sizes on one row: keep the brighter (larger) one
-      if (data[o + 3] > lut[l + 3] && data[o] + data[o + 1] + data[o + 2] > lut[l] + lut[l + 1] + lut[l + 2]) continue;
-      data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
+  let bucket0 = 0;
+  for (const [a, b] of runs) {
+    for (let k = a; k < b; k++) {
+      const c = heat[k];
+      const x = bucket0 + Math.floor((k - a) / stride);
+      // row of sizes[j] is round((topRow - (base + j*colStep)) / step); colStep == step normally
+      const ratio = c.step / step;
+      const topJ = (topRow - c.base) / step;
+      // only the slice of the column that lands in the visible rows (band is ~301 rows,
+      // the window often ~90) — off-window liquidity costs nothing
+      const jLo = Math.max(0, Math.floor((topJ - height) / ratio));
+      const jHi = Math.min(c.sizes.length - 1, Math.ceil(topJ / ratio));
+      // Normal case (column step == display step, row-aligned base): row is exact integer
+      // arithmetic, no Math.round per cell in the hot loop.
+      const aligned = ratio === 1 && Number.isInteger(topJ);
+      for (let j = jLo; j <= jHi; j++) {
+        const s = c.sizes[j];
+        if (!(s > 0)) continue;
+        const r = aligned ? topJ - j : Math.round(topJ - j * ratio);
+        if (r < 0 || r >= height) continue;
+        if (grid) { const gi = r * width + x; if (s > grid[gi]) grid[gi] = s; continue; }
+        const kk = intensityK(s, inv);
+        const o = (r * width + x) * 4, l = kk * 4;
+        // merged bucket / coarser column landing two sizes on one cell: keep the brighter
+        if (data[o + 3] > lut[l + 3] && data[o] + data[o + 1] + data[o + 2] > lut[l] + lut[l + 1] + lut[l + 2]) continue;
+        data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
+      }
     }
+    bucket0 += Math.ceil((b - a) / stride);
   }
+  let smoothed = false;
   if (grid && opts.scratch) {
-    smoothIntensity(grid, width, height, sigma, opts.scratch.tmp);
-    for (let i = 0; i < width * height; i++) {
-      const k = Math.min(255, Math.floor(grid[i] * 255));
-      if (!k) continue;
-      const o = i * 4, l = k * 4;
-      data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
+    smoothed = sigma > 0.05 && width * height <= SMOOTH_MAX_CELLS;
+    if (smoothed) {
+      if (opts.scratch.tmp.length < width * height) opts.scratch.tmp = new Float32Array(width * height);
+      for (let i = 0; i < width * height; i++) grid[i] = intensityK(grid[i], inv) / 255;
+      smoothIntensity(grid, width, height, sigma, opts.scratch.tmp);
+      for (let i = 0; i < width * height; i++) {
+        const kk = Math.min(255, Math.floor(grid[i] * 255));
+        const o = i * 4, l = kk * 4;
+        data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
+      }
+    } else {
+      const invSteps = inv * INTENSITY_STEPS;
+      for (let i = 0; i < width * height; i++) {
+        const kk = INTENSITY[Math.min(INTENSITY_STEPS, Math.floor(grid[i] * invSteps))];
+        const o = i * 4, l = kk * 4;
+        data[o] = lut[l]; data[o + 1] = lut[l + 1]; data[o + 2] = lut[l + 2]; data[o + 3] = lut[l + 3];
+      }
     }
   }
-  return { data, width, height, smoothed: grid !== null && sigma > 0.05 };
+  return { data, width, height, smoothed, stride };
 }
 
 function intensityGrid(width: number, height: number, scratch?: HeatScratch): Float32Array | null {
-  // Bounded: visible columns x visible rows only; beyond the cap smoothing is skipped rather
-  // than freezing the UI thread on the blur (exact cells still draw, hover is unaffected).
+  // Bounded by the raster budget: beyond it (rows alone over budget, or no scratch) the
+  // direct LUT path draws instead — exact cells, hover unaffected, nothing unbounded.
   const n = width * height;
-  if (!scratch || n === 0 || n > SMOOTH_MAX_CELLS) return null;
-  if (scratch.grid.length < n) { scratch.grid = new Float32Array(n); scratch.tmp = new Float32Array(n); }
+  if (!scratch || n === 0 || n > RASTER_MAX_CELLS) return null;
+  if (scratch.grid.length < n) scratch.grid = new Float32Array(n); // tmp grows only if a blur runs
   scratch.grid.fill(0, 0, n);
   return scratch.grid;
 }
@@ -391,20 +487,24 @@ export function fmtExactQty(q: number): string {
 /** Two hover lines: exact cell first, then the honest book kind (real vs proxy) and, when the
  *  display is smoothed, that the number is the exact unsmoothed cell. */
 export function heatHoverLines(cell: HeatCell | null, book: BookInfo | null, dec: number,
-  smoothSigma = 0, smoothApplied = clampSigma(smoothSigma) > 0.05): [string, string] {
+  smoothSigma = 0, smoothApplied = clampSigma(smoothSigma) > 0.05, stride = 1): [string, string] {
   const kind = book ? book.badge : 'BOOK SOURCE UNKNOWN';
-  // Label from what the raster actually did (HeatRaster.smoothed), not the requested sigma:
-  // above the cell cap smoothing is skipped and the display is exact, and must say so.
+  // Label from what the raster actually did (HeatRaster.smoothed / .stride), not the
+  // requested sigma: above the cell caps smoothing is skipped and columns are aggregated,
+  // and the label must say which, never claim an exact display that was merged.
   const sigma = clampSigma(smoothSigma);
+  const aggregated = stride > 1
+    ? ` · display aggregates ${stride} columns (brightest kept), value is exact cell` : '';
   const smooth = sigma <= 0.05 ? ''
     : smoothApplied ? ` · display smoothed σ${sigma.toFixed(1)}, value is exact cell`
-    : ` · smoothing σ${sigma.toFixed(1)} requested but not applied to this view (too large), display and value are exact`;
-  if (!cell) return ['No recorded book column here (gap or outside the band)', `${kind}${smooth}`];
+    : ` · smoothing σ${sigma.toFixed(1)} requested but not applied to this view (too large), ` +
+      (aggregated ? 'value is exact cell' : 'display and value are exact');
+  if (!cell) return ['No recorded book column here (gap or outside the band)', `${kind}${smooth}${aggregated}`];
   const time = new Date(cell.t).toTimeString().slice(0, 8);
   const side = cell.side === 'unknown' ? '' : ` · ${cell.side.toUpperCase()}`;
   return [
     `${time} @ ${cell.price.toFixed(dec)} · resting ${fmtExactQty(cell.size)} exact${side}`,
-    `${kind}${smooth}`,
+    `${kind}${smooth}${aggregated}`,
   ];
 }
 
