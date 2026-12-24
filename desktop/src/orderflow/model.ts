@@ -34,6 +34,16 @@ export class OrderFlowModel {
   status = '';
   detail = '';
   version = 0; // bumps on every change, the renderer redraws when it moves
+  /** Bumps on every snapshot load (open, reconnect, replay reset/seek, symbol switch):
+   *  a flush that swaps the columns behind identical endpoints must still invalidate
+   *  the renderer's raster/scale caches (see heatStaleModel.ts). */
+  generation = 0;
+  /** Bumps on every heat-column push or in-place replace (duplicate-time resend). */
+  heatRev = 0;
+  /** Wall time the last snapshot/push was applied; 0 = nothing yet. The panel ages
+   *  this (and the newest column) to label a silently stalled stream STALE instead
+   *  of leaving the engine-reported "live" over frozen data. */
+  lastPushWallMs = 0;
   /** Replay clock (session time) while a recorded session plays; null for live data. */
   clock: ReplayClockView | null = null;
   /** Footprint analytics from the engine (stacked imbalances, naked POCs, walls, absorption). */
@@ -66,7 +76,10 @@ export class OrderFlowModel {
   // highest-volume rows. A normal bar touches far fewer than 4096 rows.
   static MAX_BAR_ROWS = 4096;
 
-  load(st: any) {
+  load(st: any, wallMs = Date.now()) {
+    this.generation++;
+    this.heatRev++;
+    this.lastPushWallMs = wallMs;
     this.key = st.key;
     this.status = st.status; this.detail = st.detail || '';
     this.heatEveryMs = st.heat_every_ms || 500;
@@ -82,7 +95,10 @@ export class OrderFlowModel {
       if (lb) { this.last = lb.c; this.lastTime = lb.t; }
       this.trimProfile(OrderFlowModel.MAX_PROFILE_ROWS);
     }
-    this.heat = (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT).map((c: any[]) => ({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4] }));
+    this.heat = [];
+    for (const c of (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT)) {
+      this.ingestCol({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4] });
+    }
     this.setBook(st.book);
     this.dots = [];
     this.tape.reset(this.bigTrade, this.step);
@@ -128,19 +144,36 @@ export class OrderFlowModel {
     for (let i = 0, drop = this.profile.size - limit; i < drop; i++) this.profile.delete(rows[i][0]);
   }
 
+  /** One heat column, keeping `heat` strictly time-sorted — visibleRange/heatRuns
+   *  binary-search it, so a single out-of-order column from an overload flush/resend
+   *  would corrupt the visible window (blank/frozen heatmap) until it scrolled out.
+   *  A duplicate-time resend replaces in place (newest sizes win, heatRev bumps so
+   *  the raster cache cannot keep painting the pre-flush column); an older column
+   *  is dropped, never inserted. Returns true when the column was kept. */
+  ingestCol(col: HeatCol): boolean {
+    const last = this.heat[this.heat.length - 1];
+    if (last && col.t < last.t) return false;
+    if (last && col.t === last.t) this.heat[this.heat.length - 1] = col;
+    else {
+      this.heat.push(col);
+      if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
+    }
+    this.heatRev++;
+    return true;
+  }
+
   /** Applies one engine push ({type:'of', key, ...}). Returns false if it is for another stream. */
-  apply(ev: any): boolean {
+  apply(ev: any, wallMs = Date.now()): boolean {
     if (ev.key !== this.key) return false;
-    if (ev.reset) { this.load(ev.reset); return true; } // a replay seek rebuilt the stream
+    if (ev.reset) { this.load(ev.reset, wallMs); return true; } // a replay seek rebuilt the stream
+    this.lastPushWallMs = wallMs;
     if (ev.status) { this.status = ev.status; this.detail = ev.detail || ''; }
     if (ev.book) this.setBook(ev.book);
     if (ev.col) {
-      this.heat.push({ t: ev.col[0], base: ev.col[1], step: ev.col[2], sizes: capSizes(ev.col[3]), depth: ev.col[4] });
-      if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
+      this.ingestCol({ t: ev.col[0], base: ev.col[1], step: ev.col[2], sizes: capSizes(ev.col[3]), depth: ev.col[4] });
     }
     if (ev.cols?.length) { // a replay pushes heatmap columns sampled in session time, in batches
-      for (const c of ev.cols) this.heat.push({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4] });
-      if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
+      for (const c of ev.cols) this.ingestCol({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4] });
     }
     if (ev.trades?.length) this.addTrades(ev.trades);
     for (const l of ev.liq || []) this.liqs.push({ t: l[0], price: l[1], qty: l[2], side: l[3] });

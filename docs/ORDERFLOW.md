@@ -57,6 +57,13 @@ on the bar object, so unchanged bars cost nothing per frame):
 - **Ruler** (off by default): drag on the heatmap to measure price, %, rows and time between
   two points; Esc or double-click clears. Display only — neither aid can place an order or
   arm an alert.
+- **Stale label (overload-flush guard)**: if data silently stops while the stream status
+  still claims live — no push, or pushes but no new book column, for over ~3 s (6 missed
+  500 ms columns) — the canvas shows a red `STALE — … · not live` badge until the next
+  good push/column clears it. Reconnecting/resync/error and replay are already labelled
+  and never double-labelled. Snapshot loads, replay resets and symbol switches always
+  invalidate the heat raster/colour-scale caches, and a resent older/duplicate column
+  can never corrupt the sorted heat window (duplicate replaces in place, older drops).
 
 ## Footprint analytics
 
