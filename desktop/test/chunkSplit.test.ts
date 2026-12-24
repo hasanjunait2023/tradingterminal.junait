@@ -60,3 +60,24 @@ test('chunk split: vendor manualChunks cover the big libraries', () => {
   }
   assert.ok(vite.includes('manualChunks'), 'vite config wires manualChunks');
 });
+
+test('chunk split: Manage chunk failure has its own boundary + retry, dialog contract kept', () => {
+  const positions = read('../src/panels/Positions.tsx');
+  // Own boundary around only the modal: a chunk-load failure must not stop the
+  // Positions panel behind it, and must show Retry/Close, not blank/crash.
+  assert.ok(positions.includes('class ManageChunkBoundary'), 'Manage modal has its own error boundary');
+  assert.ok(positions.includes('getDerivedStateFromError'), 'boundary catches the lazy chunk throw');
+  assert.ok(positions.includes('Retry loading manage panel'), 'failure card offers retry');
+  assert.ok(positions.includes('Manage panel could not be loaded'), 'failure card says so honestly');
+  // Retry builds a FRESH lazy component (React caches a rejected lazy import,
+  // so remounting the same one would throw again without re-fetching).
+  assert.ok(positions.includes('useMemo(() => lazy(loadManagePosition), [attempt])'),
+    'retry recreates the lazy component per attempt');
+  assert.ok(positions.includes('onRetry={() => setAttempt((a) => a + 1)}'), 'boundary retry bumps the attempt');
+  // ManageFallback dialog contract (b13d700) kept for both loading and failure:
+  // focus trap/Escape via useDialogFocus, card click does not dismiss.
+  assert.ok(positions.includes('useDialogFocus(cardRef, onClose)'), 'fallback keeps focus trap + Escape');
+  assert.ok(positions.includes('role="dialog" aria-modal="true"'), 'fallback is a modal dialog');
+  assert.ok(positions.includes('onClick={(e) => e.stopPropagation()}'), 'card click does not dismiss');
+  assert.ok(positions.includes('<ManageModal accountId={acc}'), 'Positions opens the modal through the boundary wrapper');
+});

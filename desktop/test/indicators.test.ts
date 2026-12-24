@@ -408,3 +408,22 @@ test('beta benchmark age: lag labelled current within one bar, STALE beyond it',
   const out = betaSpec.compute(b, { benchmark: 'EURUSD', length: 60 }, { series: { 'EURUSD|60': bars(200, 3_600_000, 42).slice(0, -5) }, timeframe: '60' });
   assert.equal(out.table!.rows[3]![1], 'age 5h · STALE');
 });
+
+test('beta benchmark age: interval is the median of the last few gaps, not the last gap alone', () => {
+  const H = 3_600_000;
+  const at = (times: number[]): Bar[] => times.map((time) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 }));
+  // Hourly bars whose LAST gap is a 49h weekend jump: a benchmark 3h behind the
+  // newest chart bar is STALE (median interval 1h) — the last-gap rule said current.
+  const weekend = at([...Array.from({ length: 10 }, (_, i) => i * H), 9 * H + 49 * H]);
+  assert.equal(benchmarkAgeLabel(weekend, at([9 * H + 46 * H])), 'age 3h · STALE');
+  assert.equal(benchmarkAgeLabel(weekend, at([9 * H + 48 * H])), 'age 1h · current');
+  // Hourly bars whose last gap is a single 1-minute extra/partial bar: a benchmark
+  // 30m behind is still current (median 1h) — the last-gap rule said STALE.
+  const partial = at([...Array.from({ length: 10 }, (_, i) => i * H), 9 * H + 60_000]);
+  assert.equal(benchmarkAgeLabel(partial, at([9 * H + 60_000 - 1_800_000])), 'age 30m · current');
+  assert.equal(benchmarkAgeLabel(partial, at([9 * H + 60_000 - 2 * H])), 'age 2h · STALE');
+  // Few bars: median of what exists (2 gaps 1h/3h -> 2h); one bar: any lag is stale.
+  assert.equal(benchmarkAgeLabel(at([0, H, 4 * H]), at([2 * H])), 'age 2h · current');
+  assert.equal(benchmarkAgeLabel(at([0, H, 4 * H]), at([H])), 'age 3h · STALE');
+  assert.equal(benchmarkAgeLabel(at([5 * H]), at([4 * H])), 'age 1h · STALE');
+});

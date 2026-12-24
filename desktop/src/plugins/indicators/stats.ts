@@ -405,7 +405,11 @@ export function alignedCloses(b: readonly Bar[], bench: readonly Bar[]): Num[] {
 /** Benchmark-data age for the Beta table: how far the newest benchmark bar lags the
  *  newest chart bar, labelled current/STALE so an old benchmark series can never pass
  *  as live beta. One bar interval of lag is normal (the benchmark's current bar may not
- *  have printed yet); more than that is STALE. No benchmark bars = "no data", never 0. */
+ *  have printed yet); more than that is STALE. The interval is the MEDIAN of the last
+ *  few chart-bar intervals, not just the last one: a weekend/holiday gap as the last
+ *  interval would mask a genuinely stale benchmark, and a single short interval
+ *  (extra/partial bar) would brand a current one STALE. No benchmark bars = "no data",
+ *  never 0. */
 export function benchmarkAgeLabel(chart: readonly Bar[], bench: readonly Bar[]): string {
   const lastTime = (xs: readonly Bar[]) => xs.reduce<number | null>(
     (m, x) => (Number.isFinite(x.time) && (m == null || x.time > m) ? x.time : m), null);
@@ -423,9 +427,13 @@ export function benchmarkAgeLabel(chart: readonly Bar[], bench: readonly Bar[]):
   };
   const ageMs = chartLast - benchLast;
   if (ageMs < 0) return `ahead of chart by ${fmtAge(-ageMs)} · not stale`;
-  // chart bar interval from the last two distinct chart times (fallback: any lag is stale)
+  // chart bar interval: median of the last up-to-8 intervals between distinct chart
+  // times (fallback with <2 times: any lag is stale)
   const times = [...new Set(chart.map((x) => x.time).filter(Number.isFinite))].sort((a, b) => a - b);
-  const interval = times.length >= 2 ? times[times.length - 1]! - times[times.length - 2]! : 0;
+  const recent = times.slice(-9);
+  const gaps = recent.slice(1).map((t, k) => t - recent[k]!).sort((a, b) => a - b);
+  const interval = gaps.length === 0 ? 0
+    : gaps.length % 2 ? gaps[(gaps.length - 1) / 2]! : (gaps[gaps.length / 2 - 1]! + gaps[gaps.length / 2]!) / 2;
   return ageMs > interval ? `age ${fmtAge(ageMs)} · STALE` : `age ${fmtAge(ageMs)} · current`;
 }
 

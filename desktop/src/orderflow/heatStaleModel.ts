@@ -33,8 +33,10 @@ export interface FlowStalenessInput {
 
 export interface FlowStaleness {
   stale: boolean;
-  /** 'dead' = pushes stopped too (feed may be down); 'quiet' = pushes still arrive but
-   *  no new book column (quiet market / empty book — feed alive); null = not stale. */
+  /** 'dead' = pushes stopped too (feed may be down — not proven); 'quiet' = pushes
+   *  still arrive but no new book column (quiet market / empty book OR a column
+   *  stall — the two are indistinguishable from here, so the label claims neither);
+   *  null = not stale. */
   kind: 'dead' | 'quiet' | null;
   /** age of the older of (last push, last column) beyond its expected cadence, ms */
   ageMs: number;
@@ -60,14 +62,17 @@ export function flowStaleness(i: FlowStalenessInput): FlowStaleness {
   const colAge = i.lastColT == null ? 0 : i.nowAxisMs - (i.lastColT + i.heatEveryMs);
   const ageMs = Math.max(pushAge, colAge);
   if (!(ageMs > limit)) return { stale: false, kind: null, ageMs: Math.max(0, ageMs), label: '' };
-  // Distinguish the two silences in the badge text itself: pushes stopped = the feed
-  // may be dead (STALE, not live); pushes still arriving with only columns missing =
-  // the feed is alive and the market/book is quiet — labelling that STALE would send
-  // the trader hunting a dead feed that is not dead. Dead takes precedence when both
-  // are old, and each label ages its own silence, not the older of the two.
+  // Distinguish the two silences in the badge text itself, claiming only what is
+  // observed: pushes stopped = the feed MAY be down (STALE, not live — a pump/bus
+  // stall looks identical, so never "feed dead"); pushes still arriving with only
+  // columns missing = pushes are arriving (not a dead feed) but the cause is NOT
+  // known — a quiet market/empty book and a stalled column producer look identical
+  // from here, so the label names both instead of asserting "quiet market".
+  // Dead takes precedence when both are old, and each label ages its own silence,
+  // not the older of the two.
   if (pushAge > limit)
-    return { stale: true, kind: 'dead', ageMs, label: `STALE — no data for ${Math.floor(pushAge / 1000)}s · feed may be down · not live` };
-  return { stale: true, kind: 'quiet', ageMs, label: `QUIET — feed live, no new book column for ${Math.floor(colAge / 1000)}s · quiet market or empty book` };
+    return { stale: true, kind: 'dead', ageMs, label: `STALE — no pushes for ${Math.floor(pushAge / 1000)}s · feed may be down · not live` };
+  return { stale: true, kind: 'quiet', ageMs, label: `QUIET — pushes arriving, no new book column for ${Math.floor(colAge / 1000)}s · quiet/empty book or column stall` };
 }
 
 export interface HeatCacheKeyInput {

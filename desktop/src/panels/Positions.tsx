@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, contract, onEvent, type OrderResult } from '../lib/api';
 import { setChartSymbol } from '../lib/chartBridge';
 import { EMPTY, toast, useApp, type Position } from '../lib/store';
@@ -6,7 +6,7 @@ import { bulkSummary, bulkTargets, guessPipSize, parsePartialVolume, pipsMoved, 
 // Code-split (2026-12-24 perf): the Manage modal (~13.7 KB source) only
 // opens on a Manage click, so it must not parse on the first-paint path —
 // the entry chunk was at 389.3/400 KiB budget. Positions itself stays eager.
-const ManagePosition = lazy(() => import('./ManagePosition').then((m) => ({ default: m.ManagePosition })));
+const loadManagePosition = () => import('./ManagePosition').then((m) => ({ default: m.ManagePosition }));
 import { managedIndex, ocoIndex, ocoProblem, ruleSummary } from './manageRules';
 import { slTpPatch } from './slTpEdit.ts';
 import { UnknownOrders } from './UnknownOrders';
@@ -15,18 +15,66 @@ import { StaleNote, loadError } from './PanelState';
 import { PairIcon } from './PairIcon';
 import { useDialogFocus } from './dialogFocus';
 
-/** Loading card for the lazy Manage modal: same dialog contract as the real
- * modal (focus trap, Escape closes, card click does not dismiss). */
-function ManageFallback({ onClose }: { onClose: () => void }) {
+/** Loading / load-failed card for the lazy Manage modal: same dialog contract
+ * as the real modal (focus trap, Escape closes, card click does not dismiss).
+ * With onRetry it is the chunk-load failure card: Retry + Close, never a blank
+ * or a crashed Positions panel. */
+function ManageFallback({ onClose, onRetry }: { onClose: () => void; onRetry?: () => void }) {
   const cardRef = useRef<HTMLDivElement>(null);
   useDialogFocus(cardRef, onClose);
   return (
     <div className="modal" onClick={onClose}>
-      <div ref={cardRef} className="modal-card wide manage" role="dialog" aria-modal="true" aria-busy="true"
+      <div ref={cardRef} className="modal-card wide manage" role="dialog" aria-modal="true" aria-busy={!onRetry}
         aria-label="Manage position" onClick={(e) => e.stopPropagation()}>
-        <div className="muted" style={{ padding: 12 }}>Loading manage panel…</div>
+        {onRetry ? (
+          <div style={{ padding: 12 }}>
+            <div className="muted">Manage panel could not be loaded. Your position and its broker-side stop are unchanged.</div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <button type="button" data-dialog-autofocus onClick={onRetry}>Retry loading manage panel</button>
+              <button type="button" onClick={onClose}>Close</button>
+            </div>
+          </div>
+        ) : (
+          <div className="muted" style={{ padding: 12 }}>Loading manage panel…</div>
+        )}
       </div>
     </div>
+  );
+}
+
+/** Own error boundary for the lazy Manage chunk: a chunk-load failure stops
+ * only this modal (Retry/Close card above), never the Positions panel behind
+ * it. Retry goes through ManageModal, which builds a FRESH lazy component —
+ * React caches a rejected lazy import, so remounting the same one would throw
+ * again without ever re-fetching the chunk. */
+class ManageChunkBoundary extends Component<
+  { onClose: () => void; onRetry: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown) {
+    console.error('[manage] manage panel failed to load:', error);
+  }
+  private retry = () => { this.setState({ failed: false }); this.props.onRetry(); };
+  render() {
+    if (this.state.failed) return <ManageFallback onClose={this.props.onClose} onRetry={this.retry} />;
+    return this.props.children;
+  }
+}
+
+/** Lazy Manage modal with its own boundary + retry (see above). Order logic
+ * lives in ManagePosition and is untouched; this only owns chunk loading. */
+function ManageModal(props: { accountId: string; ticket: number; symbol: string; onClose: () => void; onChanged?: () => void }) {
+  const [attempt, setAttempt] = useState(0);
+  // Fresh lazy per attempt so Retry really re-imports after a chunk failure.
+  const ManagePosition = useMemo(() => lazy(loadManagePosition), [attempt]);
+  return (
+    <ManageChunkBoundary onClose={props.onClose} onRetry={() => setAttempt((a) => a + 1)}>
+      <Suspense fallback={<ManageFallback onClose={props.onClose} />}>
+        <ManagePosition accountId={props.accountId} ticket={props.ticket} symbol={props.symbol} onClose={props.onClose} onChanged={props.onChanged} />
+      </Suspense>
+    </ManageChunkBoundary>
   );
 }
 
@@ -296,9 +344,7 @@ export function Positions() {
         </table>
       )}
       {managing && (
-        <Suspense fallback={<ManageFallback onClose={() => setManaging(null)} />}>
-          <ManagePosition accountId={acc} ticket={managing.ticket} symbol={managing.symbol} onClose={() => setManaging(null)} onChanged={mg.reload} />
-        </Suspense>
+        <ManageModal accountId={acc} ticket={managing.ticket} symbol={managing.symbol} onClose={() => setManaging(null)} onChanged={mg.reload} />
       )}
     </div>
   );
