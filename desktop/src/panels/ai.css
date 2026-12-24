@@ -261,3 +261,50 @@ section[aria-label="Model routing and budget"] { grid-column: 1 / -1; min-width:
 /* audit 2026-12-23: MCP connect snippets wrap instead of widening the panel */
 .ai .ai-card code { overflow-wrap: anywhere; word-break: break-word; }
 .aiq-menu button { min-height: var(--ctl); }
+
+/* ----- premium chat polish (Boss 2026-12-24, shared with Sara panel) -----
+   Claude/ChatGPT grade: plain AI answers, rounded Boss bubble, rounded
+   composer with focus ring, greeting empty state. Tokens only, no
+   animation (nothing blinks); colour/shadow transitions only. */
+.ai .ai-log { padding:16px 14px 12px; gap:14px; scrollbar-width:thin;
+  scrollbar-color:var(--line-strong) transparent; }
+.ai .ai-log .msg { font-size:var(--fs-strong); line-height:1.6; }
+.ai .ai-log .msg.ai { background:transparent; padding:2px 2px 2px 0; max-width:100%; }
+.ai .ai-log .msg.user { align-self:flex-end; max-width:88%; padding:9px 13px;
+  border-radius:16px 16px 4px 16px; background:var(--accent-soft);
+  border:1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.ai .ai-log .msg.error { padding:9px 13px; border-radius:var(--r-xl);
+  background:var(--bad-soft); border:1px solid color-mix(in srgb, var(--bad) 40%, transparent); }
+.ai .ai-log .msg pre { margin:8px 0; padding:10px 12px; overflow-x:auto;
+  background:var(--inset); border:1px solid var(--line); border-radius:var(--r-lg);
+  font-family:var(--mono); font-size:var(--fs-small); line-height:1.55; }
+.ai .ai-log .msg code { font-family:var(--mono); font-size:.88em; padding:1px 5px;
+  border-radius:var(--r-sm); background:color-mix(in srgb, var(--text) 8%, transparent);
+  overflow-wrap:anywhere; }
+.ai .ai-log .msg pre code { padding:0; background:transparent; }
+.ai .ai-log .msg table { width:100%; border-collapse:collapse; font-size:var(--fs-body);
+  font-variant-numeric:tabular-nums; margin:8px 0; }
+.ai .ai-log .msg th { text-align:left; font-weight:600; background:var(--raised);
+  padding:7px 10px; border:1px solid var(--line); }
+.ai .ai-log .msg td { padding:6px 10px; border:1px solid var(--line-soft); vertical-align:top; }
+.aiq-empty { padding-top:36px; }
+.aiq-empty h2 { font-size:24px; letter-spacing:-.01em; }
+.aiq-chips button { border-radius:var(--r-xl); padding:10px 14px; align-items:flex-start;
+  text-align:left; line-height:1.4;
+  transition:border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.aiq-chips button:hover { background:var(--hover);
+  border-color:color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.aiq-composer { margin:10px; border-radius:16px; box-shadow:var(--shadow-sm);
+  transition:border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+.aiq-composer:focus-within { box-shadow:var(--focus-ring), var(--shadow-sm); }
+.aiq-composer textarea { font-size:var(--fs-strong); line-height:1.55; padding:4px 6px; }
+.aiq-composer textarea::placeholder { color:var(--muted); }
+.aiq-send { width:32px; height:32px; border-radius:50%; padding:0; min-width:32px;
+  display:inline-flex; align-items:center; justify-content:center;
+  font-size:var(--fs-strong); font-weight:600; line-height:1; }
+.aiq-send:disabled { background:var(--hover); border-color:var(--line);
+  color:var(--muted); opacity:1; cursor:default; }
+.aiq-footer { padding-bottom:10px; line-height:1.5; }
+@media (prefers-reduced-motion: reduce) {
+  .ai *, .ai *::before, .ai *::after { transition:none !important; animation:none !important; }
+}
