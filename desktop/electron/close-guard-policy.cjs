@@ -23,12 +23,12 @@ function cleanLevel(v) {
 
 function cleanRow(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const symbol = typeof raw.symbol === 'string' ? raw.symbol.trim().slice(0, 32) : '';
+  const symbol = typeof raw.symbol === 'string' ? raw.symbol.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 32) : '';
   if (!symbol) return null;
   const side = raw.side === 'sell' ? 'sell' : 'buy';
   const volume = typeof raw.volume === 'number' && Number.isFinite(raw.volume) && raw.volume > 0
     ? raw.volume : null;
-  const account = typeof raw.account === 'string' ? raw.account.trim().slice(0, 48) : '';
+  const account = typeof raw.account === 'string' ? raw.account.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 48) : '';
   return { symbol, side, volume, account, sl: cleanLevel(raw.sl), tp: cleanLevel(raw.tp) };
 }
 

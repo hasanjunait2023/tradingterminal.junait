@@ -1,4 +1,6 @@
 /* ----- journal upgrade: tilt meter, screenshots, exit efficiency, missed trades, weekly review ----- */
+/* .jx-small also defined in tilt.css (entry); kept here so Journal2 never depends on the tilt sheet */
+.jx-small { font-size:var(--fs-label); }
 /* exit efficiency + replay in the editor */
 .jr-modal .metric-grid.jx-eff { grid-template-columns:repeat(3, minmax(0, 1fr)); }
 .metric-grid b.warn, td.warn { color:var(--warn); }
