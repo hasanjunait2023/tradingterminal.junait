@@ -85,6 +85,9 @@ export interface HeatCacheKeyInput {
   nRows: number;
   scale: number;
   smoothSigma: number;
+  /** background-dim level the raster palette was dimmed by; a dim change must re-raster,
+   *  never repaint the previous dimming as current. Optional: absent = undimmed (0). */
+  dim?: number;
 }
 
 /** Raster cache key. Every input the raster (or its run/stride layout) derives from is
@@ -92,7 +95,7 @@ export interface HeatCacheKeyInput {
  *  still re-rasters; a pure time-scroll frame changes none of them and reuses it. */
 export function heatCacheKey(k: HeatCacheKeyInput): string {
   return [k.streamKey, k.generation, k.heatRev, k.heatEveryMs, k.firstT, k.lastT,
-    k.count, k.topRow, k.step, k.nRows, k.scale, k.smoothSigma].join(':');
+    k.count, k.topRow, k.step, k.nRows, k.scale, k.smoothSigma, k.dim ?? 0].join(':');
 }
 
 /** Colour-scale cache key: same flush reasoning — lastT alone repeats across a reset. */
