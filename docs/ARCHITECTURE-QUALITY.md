@@ -140,6 +140,18 @@ startup + tick-to-paint bench output, idle/working RAM, installer size.
 - **Accept:** `scripts/quality-baseline.json` (or per-gate equivalents)
   committed with dated measured values; a CI job prints the delta table on
   every run; no metric can regress silently from this point.
+- **Status 2026-12-25 (Q0 slice landed):** `scripts/quality_baseline.py`
+  + committed `scripts/quality-baseline.json` freeze desktop `any` 547
+  (`: any`/`as any` subset 447; per-file caps on the top-5), silent-catch 4,
+  engine `Any` 1145, `type: ignore` 39, bundle budgets (entry 409600 /
+  vendor 1638400 / total 7168000 bytes, from `perf-budget.mjs`), coverage
+  floors (from `coverage-baseline.json`) and test-file floors (desktop 83 /
+  engine 73 — the 73rd is this slice's own gate test; base tree had 72). Ratchet: counts/budgets only down, floors only up; `write`
+  refuses a regression without `--reason`. Gate wired into the engine suite
+  (`engine/tests/test_quality_baseline.py`, so CI runs it; delta table via
+  `python scripts/quality_baseline.py check`). Not yet captured (needs
+  Boss's PC / bench, not faked here): startup + tick-to-paint, idle/working
+  RAM, installer size — still owed for full Phase 0 accept.
 
 ### Phase 1 — Type safety ratchet
 - Desktop: `any`-count gate (starts at 483, only decreases; per-file caps

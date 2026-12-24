@@ -1,0 +1,61 @@
+{
+  "bundle_budgets_bytes": {
+    "entryBytes": 409600,
+    "largestVendorBytes": 1638400,
+    "totalJsBytes": 7168000
+  },
+  "coverage_floors": {
+    "desktop": {
+      "branch_pct": 82.94,
+      "files": 67,
+      "function_pct": 93.1,
+      "line_pct": 95.02,
+      "tolerance_pp": 2.0
+    },
+    "engine": {
+      "branch_pct": 75.97,
+      "files": 100,
+      "line_pct": 86.07,
+      "tolerance_pp": 2.0
+    }
+  },
+  "measured_at": {
+    "commit": "257cc65",
+    "date_bd": "2026-12-25"
+  },
+  "metrics": {
+    "desktop_any": {
+      "colon_as_subset": 447,
+      "files_scanned": 152,
+      "top_files": {
+        "desktop/src/lib/chartBridge.ts": 44,
+        "desktop/src/panels/AISettings.tsx": 49,
+        "desktop/src/panels/ChartPanel.tsx": 46,
+        "desktop/src/panels/Settings.tsx": 45,
+        "desktop/src/plugins/drawings/register.ts": 37
+      },
+      "total": 547
+    },
+    "desktop_silent_catch": {
+      "files_scanned": 152,
+      "per_file": {
+        "desktop/src/main.tsx": 1,
+        "desktop/src/panels/Watchlist.tsx": 3
+      },
+      "total": 4
+    },
+    "engine_any": {
+      "files_scanned": 104,
+      "total": 1145
+    },
+    "engine_type_ignore": {
+      "files_scanned": 104,
+      "total": 39
+    }
+  },
+  "note": "Phase 0 baseline lock (docs/ARCHITECTURE-QUALITY.md). Counts only ratchet down, bundle budgets only down, coverage floors only up. Definitions pinned in scripts/quality_baseline.py. Silent-catch pattern reused from desktop/test/uiuxFollow.test.ts (authoritative per-file allowlist there). Bundle budgets read from desktop/scripts/perf-budget.mjs, coverage floors from scripts/coverage-baseline.json -- this file freezes them, those gates still enforce them.",
+  "test_files": {
+    "desktop": 83,
+    "engine": 73
+  }
+}
