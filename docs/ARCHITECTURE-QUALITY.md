@@ -146,7 +146,7 @@ startup + tick-to-paint bench output, idle/working RAM, installer size.
   engine `Any` 1145, `type: ignore` 39, bundle budgets (entry 409600 /
   vendor 1638400 / total 7168000 bytes, from `perf-budget.mjs`), coverage
   floors (from `coverage-baseline.json`) and test-file floors (desktop 83 /
-  engine 73). Ratchet: counts/budgets only down, floors only up; `write`
+  engine 73 — the 73rd is this slice's own gate test; base tree had 72). Ratchet: counts/budgets only down, floors only up; `write`
   refuses a regression without `--reason`. Gate wired into the engine suite
   (`engine/tests/test_quality_baseline.py`, so CI runs it; delta table via
   `python scripts/quality_baseline.py check`). Not yet captured (needs
