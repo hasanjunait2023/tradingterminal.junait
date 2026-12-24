@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 from . import journal, latency, market, risk
 from .brokers.base import bars_from_ticks, sub_minute
 from .crypto import CryptoDerivs
+from .onchain import OnChainStats
 from . import keepawake, mcp_guard
 from . import news_lock
 from .orderflow import OrderFlowService
@@ -166,6 +167,7 @@ class Engine(ResearchMixin):
         self._manage_task: Optional[asyncio.Task] = None
         self.market = market.MarketData()
         self.crypto = CryptoDerivs()
+        self.onchain = OnChainStats()
         self.orderflow = OrderFlowService(self.emit, lambda kind, sym: make_source(kind, sym, self.settings))
         # SEC-01: MT5's internal MCP/AI server can trade around the risk engine; probe at start-up
         # and periodically, lock new MT5 orders while it looks ON (tt_engine/mcp_guard.py).

@@ -23,6 +23,7 @@ const News = lazyPanel(() => import('./panels/MarketPanels'), 'News');
 const Screener = lazyPanel(() => import('./panels/MarketPanels'), 'Screener');
 const Strength = lazyPanel(() => import('./panels/MarketPanels'), 'Strength');
 const CryptoDerivs = lazyPanel(() => import('./panels/MarketPanels'), 'CryptoDerivs');
+const OnChain = lazyPanel(() => import('./panels/OnChain'), 'OnChain');
 const Technicals = lazyPanel(() => import('./panels/Technicals'), 'Technicals');
 const Calculator = lazyPanel(() => import('./panels/Calculator'), 'Calculator');
 const OptionsPnl = lazyPanel(() => import('./panels/OptionsPnl'), 'OptionsPnl');
@@ -57,7 +58,7 @@ const PANEL_NAMES: Record<string, string> = {
   journal: 'Journal', ai: 'AI', watchlist: 'Watchlist', calendar: 'Calendar',
   news: 'News', backtest: 'Strategy tester', alerts: 'Alerts', screener: 'Screener',
   strength: 'Strength', orderflow: 'Order flow', venues: 'Multi-venue',
-  derivs: 'Crypto derivatives', technicals: 'Technicals', calculator: 'Calculator',
+  derivs: 'Crypto derivatives', onchain: 'BTC on-chain', technicals: 'Technicals', calculator: 'Calculator',
   prop: 'Prop firm', copier: 'Copier', data: 'Data manager', tiles: 'Tiles', options: 'Options P&L', pine: 'Pine Editor',
 };
 const guarded = (id: string, C: React.FC<IDockviewPanelProps>): React.FC<IDockviewPanelProps> =>
@@ -81,6 +82,7 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   orderflow: guarded('orderflow', split(OrderFlowPanel)),
   venues: guarded('venues', split(MultiVenuePanel)),
   derivs: guarded('derivs', split(CryptoDerivs)),
+  onchain: guarded('onchain', split(OnChain)),
   technicals: guarded('technicals', split(Technicals)),
   calculator: guarded('calculator', split(Calculator)),
   options: guarded('options', split(OptionsPnl)),
@@ -102,6 +104,7 @@ function preset(api: DockviewApi, ws: string) {
     api.addPanel({ id: 'calendar', component: 'calendar', title: 'Calendar', position: { referencePanel: 'grid4', direction: 'below' }, initialHeight: 260 });
     api.addPanel({ id: 'screener', component: 'screener', title: 'Screener', position: { referencePanel: 'calendar', direction: 'right' } });
     api.addPanel({ id: 'derivs', component: 'derivs', title: 'Crypto derivatives', position: { referencePanel: 'screener', direction: 'within' } });
+    api.addPanel({ id: 'onchain', component: 'onchain', title: 'BTC on-chain', position: { referencePanel: 'screener', direction: 'within' }, inactive: true });
     api.addPanel({ id: 'news', component: 'news', title: 'News', position: { referencePanel: 'grid4', direction: 'right' }, initialWidth: 360 });
     api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'news', direction: 'within' } });
     api.getPanel('news')?.api.setActive();
