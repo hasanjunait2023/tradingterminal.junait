@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { api, contract, onEvent, type OrderResult } from '../lib/api';
 import { setChartSymbol } from '../lib/chartBridge';
 import { EMPTY, toast, useApp, type Position } from '../lib/store';
 import { bulkSummary, bulkTargets, guessPipSize, parsePartialVolume, pipsMoved, type CloseWhich } from './tradeRules';
-import { ManagePosition } from './ManagePosition';
+// Code-split (2026-12-24 perf): the Manage modal (~13.7 KB source) only
+// opens on a Manage click, so it must not parse on the first-paint path —
+// the entry chunk was at 389.3/400 KiB budget. Positions itself stays eager.
+const ManagePosition = lazy(() => import('./ManagePosition').then((m) => ({ default: m.ManagePosition })));
 import { managedIndex, ocoIndex, ocoProblem, ruleSummary } from './manageRules';
 import { slTpPatch } from './slTpEdit.ts';
 import { UnknownOrders } from './UnknownOrders';
@@ -276,7 +279,17 @@ export function Positions() {
           </tbody>
         </table>
       )}
-      {managing && <ManagePosition accountId={acc} ticket={managing.ticket} symbol={managing.symbol} onClose={() => setManaging(null)} onChanged={mg.reload} />}
+      {managing && (
+        <Suspense fallback={(
+          <div className="modal" onClick={() => setManaging(null)}>
+            <div className="modal-card wide manage" role="dialog" aria-modal="true" aria-busy="true" aria-label="Manage position">
+              <div className="muted" style={{ padding: 12 }}>Loading manage panel…</div>
+            </div>
+          </div>
+        )}>
+          <ManagePosition accountId={acc} ticket={managing.ticket} symbol={managing.symbol} onClose={() => setManaging(null)} onChanged={mg.reload} />
+        </Suspense>
+      )}
     </div>
   );
 }

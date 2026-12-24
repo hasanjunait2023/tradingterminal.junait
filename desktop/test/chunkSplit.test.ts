@@ -43,6 +43,16 @@ test('chunk split: status-bar tilt meter does not drag Journal2 into first paint
   assert.ok(tilt.includes("import './tilt.css';"), 'tilt styles ride with the meter, not journal2.css');
 });
 
+test('chunk split: Manage modal loads on first Manage click, not first paint', () => {
+  // 2026-12-24 perf: entry chunk was 389.3/400 KiB budget. ManagePosition
+  // (~13.7 KB source, modal-only) was statically imported by eager Positions.
+  const positions = read('../src/panels/Positions.tsx');
+  assert.ok(positions.includes("import('./ManagePosition')"), 'ManagePosition must be dynamically imported');
+  assert.ok(!/^import .* from '\.\/ManagePosition'/m.test(positions),
+    'ManagePosition must not be statically imported in Positions.tsx');
+  assert.ok(positions.includes('Loading manage panel'), 'honest loading fallback while the chunk loads');
+});
+
 test('chunk split: vendor manualChunks cover the big libraries', () => {
   for (const chunk of ['vendor-react', 'vendor-dockview', 'vendor-vela', 'vendor-vela-ui',
     'vendor-vela-pine', 'vendor-pinets', 'vendor-editor']) {
