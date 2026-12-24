@@ -8,7 +8,7 @@ import { startupSummary } from './manageRules';
 import { disarmAllOneClick } from './OneClick';
 import { hotkeySheetGroup } from './TradeHotkeys';
 import { workspaceExportEntries, workspaceImportEntries } from './tradeRules';
-import { TiltMeter } from './Journal2';
+import { TiltMeter } from './TiltMeter'; // small eager module; Journal2 would drag the lazy journal into first paint
 import { latencyChip } from '../lib/latency';
 import { Icon } from './Icon';
 import { useDialogFocus } from './dialogFocus';
