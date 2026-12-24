@@ -50,6 +50,21 @@ export function envInt(name, value, fallback, { min = 0, max = Number.MAX_SAFE_I
   return n;
 }
 
+/** TT_UI_URL guard (fail closed): benches drive a page with the engine token in the
+ *  URL, so the UI must be this machine — a remote TT_UI_URL would hand that token (and
+ *  a synthetic-provider page) to a third party. Unset/blank -> fallback. Only http(s)
+ *  on localhost / 127.0.0.1 / ::1, no embedded credentials; the refused value is never
+ *  echoed (it may itself carry a token). Returns the URL without a trailing slash. */
+export function localUiUrl(value, fallback = 'http://localhost:5173') {
+  const raw = value === undefined || String(value).trim() === '' ? fallback : String(value).trim();
+  let u;
+  try { u = new URL(raw); } catch { throw new Error('TT_UI_URL must be a localhost URL (e.g. http://localhost:5173) — refusing to run'); }
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!['http:', 'https:'].includes(u.protocol) || !['localhost', '127.0.0.1', '::1'].includes(host) || u.username || u.password)
+    throw new Error('TT_UI_URL must be a localhost URL (e.g. http://localhost:5173) — refusing to run');
+  return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+}
+
 // --- fail-closed paper-only preflight (same rule as desktop/e2e/legacy.spec.ts) ---
 
 const PAPER_KINDS = ['sim', 'simulator', 'demo', 'paper'];
