@@ -86,6 +86,11 @@ def free_port() -> int:
 
 
 def main() -> None:
+    # Heartbeat first (Boss 2026-12-24): cold start after a rebuild can take
+    # >30 s on the PC; the supervisor must know we are alive, not hung, and
+    # must not kill a healthy engine and flash a red banner at Boss.
+    sys.stdout.write(json.dumps({"starting": True}) + "\n")
+    sys.stdout.flush()
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--data-dir", default="")

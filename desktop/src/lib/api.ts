@@ -22,6 +22,7 @@ export interface EngineExitInfo {
   code: number | null; signal?: string | null; err: string;
   restarting: boolean; giveUp: boolean; attempt: number; maxAttempts: number;
   delayMs: number; positionsWarning: string | null;
+  positionsCount?: number | null; severity?: 'silent' | 'critical';
 }
 
 declare global {

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { ErrorBoundary } from './panels/ErrorBoundary';
 import { connectEngine, isRemote, reconnectEngine } from './lib/api';
-import { getState } from './lib/store';
+import { getState, warn, resolveWarn } from './lib/store';
 import { closeGuardReport, positionsToReport } from './lib/positionsReport';
 import './plugins';
 import './lib/journalShots'; // entry and exit chart pictures for the journal
@@ -54,26 +54,32 @@ function showEngineBanner(text: string, opts: { ok?: boolean; restartButton?: bo
 }
 
 window.tt?.onEngineExit((info) => {
-  const warn = info.positionsWarning ? ` ${info.positionsWarning}` : '';
+  const warnText = info.positionsWarning ? ` ${info.positionsWarning}` : '';
+  // Boss 2026-12-24: self-heal silently. Restarting with no confirmed open
+  // positions = warnings centre only, never a frontline red banner.
+  if (info.restarting && info.severity !== 'critical') {
+    warn(`Engine restarting automatically (attempt ${info.attempt} of ${info.maxAttempts})`,
+      'warn', { key: 'engine-down', source: 'Engine', detail: `Exit code ${info.code ?? 'unknown'}.${warnText}` });
+    return;
+  }
   if (info.restarting) {
     showEngineBanner(
       `⚠ Engine stopped (code ${info.code ?? 'unknown'}). Restarting automatically ` +
-      `(attempt ${info.attempt} of ${info.maxAttempts})…${warn}`);
+      `(attempt ${info.attempt} of ${info.maxAttempts})…${warnText}`);
   } else if (info.giveUp) {
     showEngineBanner(
       `⚠ Engine stopped (code ${info.code ?? 'unknown'}) and auto-restart gave up after ` +
-      `${info.maxAttempts} tries in 5 minutes.${warn}`, { restartButton: true });
+      `${info.maxAttempts} tries in 5 minutes.${warnText}`, { restartButton: true });
   } else {
-    showEngineBanner(`⚠ Engine stopped (code ${info.code ?? 'unknown'}).${warn}`, { restartButton: true });
+    showEngineBanner(`⚠ Engine stopped (code ${info.code ?? 'unknown'}).${warnText}`, { restartButton: true });
   }
 });
 
 window.tt?.onEngineRestarted(({ info }) => {
   if (!appRendered) { location.reload(); return; } // window opened while the engine was down
   reconnectEngine(info);
-  showEngineBanner(
-    'Engine restarted and reconnected. Check the start-up reconciliation report and your open positions.',
-    { ok: true, autoHideMs: 20_000 });
+  resolveWarn('engine-down');
+  document.getElementById('engine-banner')?.remove(); // recovered: no frontline residue
 });
 
 // Tell the supervisor how many positions are open, so its death banner/dialog can
