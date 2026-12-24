@@ -6,7 +6,7 @@ import type { NewsLockView } from '../panels/newsLock';
 import type { LatencyView } from './latency';
 import { accountEventProblem, asArray, asNumber, asRecord } from './payload';
 import { dismissToast as dropToast, isCriticalRiskAction, pushToast, type ToastItem } from '../panels/toastRules';
-import { clearWarnings as clearWarnList, dismissWarning as dropWarning, markAllRead, pushWarning, severityFor, type WarningItem, type WarningSeverity } from '../panels/warnings';
+import { clearWarnings as clearWarnList, dismissWarning as dropWarning, markAllRead, pushWarning, resolveWarning as resolveWarningList, severityFor, type WarningItem, type WarningSeverity } from '../panels/warnings';
 export type { WarningItem, WarningSeverity };
 
 export interface AccountView {
@@ -152,6 +152,10 @@ export function warn(title: string, severity: WarningSeverity = 'warn', opts: { 
   setState({ warnings: pushWarning(state.warnings, { id: ++warnSeq, at: Date.now(), severity, title, ...opts }) });
 }
 export function dismissWarning(id: number) { setState({ warnings: dropWarning(state.warnings, id) }); }
+/** Clear a keyed warning when its condition recovers (stale errors must die). */
+export function resolveWarn(key: string) {
+  if (state.warnings.some((w) => w.key === key)) setState({ warnings: resolveWarningList(state.warnings, key) });
+}
 export function clearWarnings() { setState({ warnings: clearWarnList() }); }
 export function markWarningsRead() { setState({ warnings: markAllRead(state.warnings) }); }
 

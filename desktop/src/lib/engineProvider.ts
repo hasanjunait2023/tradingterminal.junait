@@ -2,7 +2,7 @@
 // live candles built from engine tick events (bid price, like MT5's own charts).
 import type { DataProvider, OHLCV, SymbolDescriptor } from '@luxalgo/vela';
 import { api, contract, onEvent, watch } from './api';
-import { getState, warn } from './store';
+import { getState, resolveWarn, warn } from './store';
 import { asArray } from './payload';
 import { isTransientBarsError } from './barsRetry';
 import {
@@ -164,6 +164,7 @@ export function createEngineProvider(accountId: () => string): DataProvider {
               } catch { /* non-DOM */ }
             }
           }
+          resolveWarn(`bars-refresh:${key}`); resolveWarn(`bars-load:${key}`);
           barsEvent('ok', ticker, timeframe);
           return clean;
         });
