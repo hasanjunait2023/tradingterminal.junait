@@ -254,7 +254,7 @@ async function importWorkspace(f: File) {
 
 // ----- keyboard shortcuts sheet ---------------------------------------------------------------
 export const SHORTCUTS: [string, [string, string][]][] = [
-  ['App', [['Command bar: symbol, timeframe, workspace, actions', 'Ctrl+K'], ['Keyboard shortcuts', 'Ctrl+/'], ['Switch theme', 'Alt+T'], ['Chart workspace', 'Alt+1'], ['Market workspace', 'Alt+2'], ['Quant workspace', 'Alt+3'], ['Order flow workspace', 'Alt+4'], ['Technicals workspace', 'Alt+5'], ['Minimize / expand Positions panel', 'Alt+B'], ['Minimize / expand Order (right) panel to icon rail', 'Alt+O']]],
+  ['App', [['Command bar: symbol, timeframe, workspace, actions', 'Ctrl+K'], ['Keyboard shortcuts', 'Ctrl+/'], ['Switch theme', 'Alt+T'], ['Chart workspace', 'Alt+1'], ['Market workspace', 'Alt+2'], ['Quant workspace', 'Alt+3'], ['Order flow workspace', 'Alt+4'], ['Technicals workspace', 'Alt+5'], ['Signals workspace', 'Alt+6'], ['Minimize / expand Positions panel', 'Alt+B'], ['Minimize / expand Order (right) panel to icon rail', 'Alt+O']]],
   ['Chart', [['Change symbol', 'type any letter'], ['Change timeframe', 'type a number'], ['Indicators', '/'], ['Undo / redo', 'Ctrl+Z / Ctrl+Y'], ['Zoom in / out', 'Ctrl+↑ / Ctrl+↓'], ['Step one candle', '← / →'], ['Back to the default view', 'Alt+R'], ['Log scale', 'Alt+L'], ['Set alert', 'Alt+A'], ['Jump to a date', 'Alt+G'], ['Full-size chart in a grid', 'Alt+Enter'], ['Save chart image', 'Alt+Ctrl+S'], ['Chart fullscreen / settings / Pine Editor / custom timeframe / session lines', 'chart tab bar buttons']]],
   ['Trading', [['Drag a SL or TP line to move it', 'drag the line'], ['Close a position', '✕ in Positions'], ['Bulk close menu', '▾ beside Close all'], ['One-click Buy / Sell on the chart', 'turn on in Order → One-click'], ['Place a limit / stop order at a chart price (confirm first)', '⊕ Place order on the chart, or Alt+click'], ['Kill switch: block orders and close all', 'Kill (top bar)']]],
   ['Replay', [['Play or pause', 'Shift+↓'], ['One candle ahead', 'Shift+→']]],
@@ -279,16 +279,16 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Global keys: Ctrl+/ shortcuts, Alt+T theme, Alt+1..5 workspaces. */
+/** Global keys: Ctrl+/ shortcuts, Alt+T theme, Alt+1..6 workspaces. */
 export function useGlobalKeys(onWorkspace: (w: string) => void, onShortcuts: () => void) {
   useEffect(() => {
-    const ws = ['chart', 'market', 'quant', 'flow', 'tech'];
+    const ws = ['chart', 'market', 'quant', 'flow', 'tech', 'signals'];
     const k = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); onShortcuts(); }
       else if (e.altKey && e.key.toLowerCase() === 't') { e.preventDefault(); setTheme(getState().theme === 'dark' ? 'light' : 'dark'); }
-      else if (e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); onWorkspace(ws[Number(e.key) - 1]!); }
+      else if (e.altKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); onWorkspace(ws[Number(e.key) - 1]!); }
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);

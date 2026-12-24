@@ -34,6 +34,7 @@ const PropTracker = lazyPanel(() => import('./panels/PropTracker'), 'PropTracker
 const Copier = lazyPanel(() => import('./panels/Copier'), 'Copier');
 const DataManager = lazyPanel(() => import('./panels/DataManager'), 'DataManager');
 const PineTiles = lazyPanel(() => import('./panels/PineTiles'), 'PineTiles');
+const SignalsDesk = lazyPanel(() => import('./panels/SignalsDesk'), 'SignalsDesk');
 import { Watchlist } from './panels/Watchlist';
 import { OnboardingTour } from './panels/OnboardingTour';
 import { CommandBar } from './panels/CommandBar';
@@ -61,6 +62,7 @@ const PANEL_NAMES: Record<string, string> = {
   strength: 'Strength', orderflow: 'Order flow', venues: 'Multi-venue',
   derivs: 'Crypto derivatives', onchain: 'BTC on-chain', technicals: 'Technicals', calculator: 'Calculator',
   prop: 'Prop firm', copier: 'Copier', data: 'Data manager', tiles: 'Tiles', options: 'Options P&L', pine: 'Pine Editor',
+  signalsdesk: 'Signals',
 };
 const guarded = (id: string, C: React.FC<IDockviewPanelProps>): React.FC<IDockviewPanelProps> =>
   (props) => <ErrorBoundary name={PANEL_NAMES[id] ?? id}><C {...props} /></ErrorBoundary>;
@@ -92,6 +94,7 @@ const components: Record<string, React.FC<IDockviewPanelProps>> = {
   data: guarded('data', split(DataManager)),
   tiles: guarded('tiles', split(PineTiles)),
   pine: guarded('pine', split(StrategyTester)),
+  signalsdesk: guarded('signalsdesk', split(SignalsDesk)),
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -141,6 +144,20 @@ function preset(api: DockviewApi, ws: string) {
     api.addPanel({ id: 'venues', component: 'venues', title: 'Multi-venue', position: { referencePanel: 'derivs', direction: 'within' } });
     api.getPanel('derivs')?.api.setActive();
     api.getPanel('ticket')?.api.setActive();
+    return;
+  }
+  if (ws === 'signals') {
+    // Signals desk (Boss 2026-12-24): signal list as the left bar, chart with
+    // the selected signal's HVN/absorption overlay centre, ticket right so
+    // Prepare lands beside the chart; positions below.
+    api.addPanel({ id: 'signalsdesk', component: 'signalsdesk', title: 'Signals', initialWidth: 360 });
+    api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'signalsdesk', direction: 'right' } });
+    api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 280 });
+    api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' }, inactive: true });
+    api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 180 });
+    api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' }, inactive: true });
+    api.getPanel('ticket')?.api.setActive();
+    api.getPanel('positions')?.api.setActive();
     return;
   }
   api.addPanel({ id: 'chart', component: 'chart', title: 'Chart' });
@@ -309,7 +326,16 @@ export function App() {
       if (e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleBottom(); }
       if (e.altKey && e.key.toLowerCase() === 'o') { e.preventDefault(); toggleRight(); }
     };
-    const fr = () => toggleRight();
+    const fr = (ev: Event) => {
+      const d = (ev as CustomEvent).detail;
+      // expandOnly (Signals Prepare): reveal the ticket, never collapse it
+      if (d?.expandOnly) {
+        if (rightRef.current.collapsed) toggleRight(d.tab);
+        else if (d.tab) apiRef.current?.getPanel(d.tab)?.api.setActive();
+        return;
+      }
+      toggleRight();
+    };
     window.addEventListener('tt:toggle-right', fr);
     window.addEventListener('keydown', k);
     return () => { window.removeEventListener('tt:toggle-bottom', f); window.removeEventListener('tt:toggle-right', fr); window.removeEventListener('keydown', k); };
@@ -516,6 +542,7 @@ function MobileView() {
     ['ai', 'AI', <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}><AIChat /></Suspense>],
     ['sara', 'Sara', <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading Sara…</div>}><SaraPanel /></Suspense>],
     ['alerts', 'Alerts', <Alerts />], ['calendar', 'News', <Calendar />], ['journal', 'Journal', <Journal />],
+    ['signals', 'Signals', <SignalsDesk />],
   ];
   return (
     <div className="mobile">

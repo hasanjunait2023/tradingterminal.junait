@@ -72,6 +72,10 @@ export function OrderTicket() {
   // must NEVER auto-create Buy/SL/TP lines. Default clean; only selecting
   // Buy/Sell, a Prepare/preset/draft action, or typing SL/TP enters preparation.
   const [preparing, setPreparing] = useState(false);
+  // Signal prefill provenance (docs/SIGNALS.md): while live it says so; past
+  // expires_ms it flips once to a stale warning — Boss may still trade, but
+  // visibly as a manual order, no longer the signal. One timeout, no ticking.
+  const [signalPrep, setSignalPrep] = useState<{ symbol: string; side: Side; expiresMs: number; stale: boolean } | null>(null);
   const [riskUnit, setRiskUnit] = useState<'pct' | 'usd'>('pct');
   const [riskUsd, setRiskUsd] = useState('10');
   const [autoSlPips, setAutoSlPips] = useState(() => localStorage.getItem('tt.prep.slPips') || '');
@@ -119,7 +123,7 @@ export function OrderTicket() {
   useEffect(() => {
     if (prevPrepSymbol.current === symbol) return;
     prevPrepSymbol.current = symbol;
-    setPreparing(false); autoKeyDone.current = '';
+    setPreparing(false); autoKeyDone.current = ''; setSignalPrep(null);
     if (autoFilled.current.sl != null) setSl('');
     if (autoFilled.current.tp != null) setTp('');
     autoFilled.current = { sl: null, tp: null };
@@ -135,15 +139,42 @@ export function OrderTicket() {
     toast('Plan loaded into the order form', 'info');
   }, [draft, symbol]);
 
-  // a GO item from the Seating Time strip prefills the side only; SL/TP and Confirm stay the trader's
+  // a GO item from the Seating Time strip prefills the side only; a desk
+  // signal (Signals workspace) also carries its entry/SL/TP when the engine
+  // sent them. Either way this only FILLS the form: Confirm stays the
+  // trader's press, nothing is sent. An expired signal is refused here too,
+  // even if some other path dispatched it (defence in depth).
   useEffect(() => {
     const onPrep = (e: Event) => {
       const d = (e as CustomEvent).detail;
-      if (d?.side === 'buy' || d?.side === 'sell') { setMode('regular'); setSide(d.side); setType('market'); setPreparing(true); autoKeyDone.current = ''; }
+      if (d?.side !== 'buy' && d?.side !== 'sell') return;
+      if (typeof d.expires_at_ms === 'number' && Date.now() >= d.expires_at_ms) {
+        toast('That signal has expired — it was not prepared', 'bad');
+        return;
+      }
+      if (d.symbol && d.symbol !== getState().activeSymbol) return; // stale dispatch for another chart
+      setMode('regular'); setSide(d.side); setPreparing(true); autoKeyDone.current = '';
+      const lvl = (v: any) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? String(v) : null);
+      const entry = lvl(d.entry), slv = lvl(d.sl), tpv = lvl(d.tp);
+      if (entry) { setType('limit'); setPrice(entry); } else setType('market');
+      if (slv) { setSl(slv); setSlUnit('price'); }
+      if (tpv) { setTp(tpv); setTpUnit('price'); }
+      if (slv || tpv) autoFilled.current = { sl: null, tp: null }; // signal levels are explicit: auto-set never overwrites them
+      setSignalPrep(typeof d.expires_at_ms === 'number'
+        ? { symbol: d.symbol || getState().activeSymbol, side: d.side, expiresMs: d.expires_at_ms, stale: false }
+        : null);
     };
     window.addEventListener('tt-signal-prep', onPrep);
     return () => window.removeEventListener('tt-signal-prep', onPrep);
   }, []);
+
+  useEffect(() => {
+    if (!signalPrep || signalPrep.stale) return;
+    const t = setTimeout(
+      () => setSignalPrep((p) => (p && p.expiresMs === signalPrep.expiresMs ? { ...p, stale: true } : p)),
+      Math.max(0, signalPrep.expiresMs - Date.now()));
+    return () => clearTimeout(t);
+  }, [signalPrep]);
 
   // money and % of equity need a fixed lot, so they are offered only when sizing by lots
   const units: Unit[] = sizeBy === 'lots' ? ['price', 'pips', 'money', 'equity_pct'] : ['price', 'pips'];
@@ -318,7 +349,7 @@ export function OrderTicket() {
       if (r.ok) {
         const msg = `${side.toUpperCase()} ${r.decision?.volume ?? cap ?? lots} ${symbol} ${r.status} at ${r.result?.fill_price ?? body.price}`;
         feedbackToast(msg, 'good'); notify('fill', msg, 'good');
-        setPreparing(false); // preparation done: chart lines clear, position lines take over
+        setPreparing(false); setSignalPrep(null); // preparation done: chart lines clear, position lines take over
       } else if (r.status === 'unknown') feedbackToast(`Outcome unknown (${r.message}). Check Positions before sending again; new orders stay blocked until it is resolved.`, 'bad');
       else feedbackToast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
     } catch (e: any) {
@@ -344,6 +375,17 @@ export function OrderTicket() {
         <span className="sym"><PairIcon symbol={symbol} size="lg" />{symbol}</span>
         <span className="acct" style={{ color: acctColor }}>{acctName ?? 'no account'} · {acctKind}</span>
       </div>
+      {signalPrep && signalPrep.symbol === symbol && (
+        <div className={`chip ${signalPrep.stale ? 'warn' : 'muted'}`} role="status"
+          style={{ marginLeft: 0, justifyContent: 'center', whiteSpace: 'normal', textAlign: 'center' }}
+          title={signalPrep.stale
+            ? 'The signal behind this prefill has expired. Sending now is a manual order, no longer the signal.'
+            : 'This form was prefilled from a live signal. Review everything and press Buy/Sell yourself — nothing is sent automatically.'}>
+          {signalPrep.stale
+            ? `Signal expired — manual order now (${signalPrep.side.toUpperCase()} ${signalPrep.symbol})`
+            : `Signal prefill · ${signalPrep.side.toUpperCase()} ${signalPrep.symbol} · expires ${new Date(signalPrep.expiresMs).toLocaleTimeString()}`}
+        </div>
+      )}
       <div className="seg small">
         <button className={mode === 'regular' ? 'on' : ''} onClick={() => setMode('regular')}>Regular form</button>
         <button className={mode === 'oneclick' ? 'on' : ''} onClick={() => setMode('oneclick')}>One-click</button>

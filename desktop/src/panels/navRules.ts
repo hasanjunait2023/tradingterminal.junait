@@ -101,15 +101,16 @@ export const PANEL_COMMANDS: Command[] = [
   ['data', 'Data manager', 'local market data download history'],
   ['tiles', 'Tiles', 'pine tiles table chart script output bottom panel'],
   ['pine', 'Pine Editor', 'pine script editor code write run strategy indicator'],
+  ['signalsdesk', 'Signals', 'signals hvn absorption buy sell expiry prepare desk'],
 ].map(([panelId, title, keywords]) => ({
   id: `panel:${panelId}`, kind: 'panel' as const, panelId, title, label: `Open ${title}`, keywords,
 }));
 
 const WORKSPACES: Command[] = [
   ['chart', 'Chart'], ['market', 'Market terminal'], ['quant', 'Quant / Algo'],
-  ['flow', 'Order flow'], ['tech', 'Technicals and calculator'],
+  ['flow', 'Order flow'], ['tech', 'Technicals and calculator'], ['signals', 'Signals'],
 ].map(([workspace, name]) => ({
-  id: `ws:${workspace}`, kind: 'workspace' as const, workspace, label: `Workspace: ${name}`, keywords: 'layout desk',
+  id: `ws:${workspace}`, kind: 'workspace' as const, workspace, label: `Workspace: ${name}`, keywords: 'layout desk hvn absorption',
 }));
 
 /** The full command set for the current accounts/symbol. Destructive actions stay confirm-gated in the component. */

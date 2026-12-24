@@ -9,6 +9,7 @@ let ws: VelaWorkspace | null = null;
 const AI_MARK = 'tt-ai';
 const ORDER_MARK = 'tt-order';
 const PREP_MARK = 'tt-prep';
+const SIGNAL_MARK = 'tt-signal';
 const aiIds = new Set<string>();
 // drawing id -> what it stands for
 const orderLines = new Map<string, { account: string; ticket: number; kind: 'entry' | 'sl' | 'tp'; price?: number; label?: string }>();
@@ -27,7 +28,7 @@ export function attachWorkspace(w: VelaWorkspace) {
   const chart = w.chart as any;
   // drop lines left over from a previous session (they are rebuilt from live positions)
   try {
-    const stale = (chart.drawings.all() as any[]).filter((d) => [AI_MARK, ORDER_MARK, PREP_MARK].includes(d.props?.tt)).map((d) => d.id);
+    const stale = (chart.drawings.all() as any[]).filter((d) => [AI_MARK, ORDER_MARK, PREP_MARK, SIGNAL_MARK].includes(d.props?.tt)).map((d) => d.id);
     if (stale.length) chart.drawings.removeMany(stale);
   } catch { /* chart not ready yet */ }
   chart.on('drawing:edited', (e: any) => onDrawingEdited(e));
@@ -37,11 +38,13 @@ export function attachWorkspace(w: VelaWorkspace) {
     setState({ activeSymbol: stripPrefix(e.symbol), activeTimeframe: e.timeframe });
     syncOrderLines();
     syncPrepLines(); // prep lines belong to one symbol: hide on other charts, restore on return
+    syncSignalOverlay(); // same one-symbol rule for the signal HVN/absorption overlay
   });
   syncPrepLines(); // lines set before the chart attached (or symbol already matches)
+  syncSignalOverlay();
 }
 
-export function detachWorkspace() { ws = null; orderLines.clear(); aiIds.clear(); prepIds.clear(); prepState.clear(); prepCurrent = null; }
+export function detachWorkspace() { ws = null; orderLines.clear(); aiIds.clear(); prepIds.clear(); prepState.clear(); prepCurrent = null; signalIds = []; signalDrawnKey = ''; /* signalCurrent kept: re-attach redraws it */ }
 
 function stripPrefix(s: string) { return s.includes(':') ? s.split(':').pop()! : s; }
 
@@ -288,6 +291,83 @@ function followPrepTick(account: string, symbol: string, bid: number, ask: numbe
       }
     }
   } catch { /* chart gone */ } finally { prepSyncing = false; }
+}
+
+// ----- desk-signal overlay (Signals workspace, Boss 2026-12-24) -------------------------------
+// Clicking a signal draws its HVN zone (filled band + POC line) and absorption
+// marker (dashed line + label) on that symbol's chart. Drawings are locked,
+// tracked by id, removed on clear / symbol change (restored on return), and
+// redrawn only when the spec actually changes — no per-tick or per-second
+// churn, so the chart never blinks. An expired signal draws grey.
+export interface SignalOverlay {
+  symbol: string;
+  expired: boolean;
+  zone: { low: number; high: number; poc: number | null; label: string } | null;
+  absorption: { price: number; timeMs: number | null; label: string } | null;
+}
+let signalCurrent: SignalOverlay | null = null;
+let signalIds: string[] = [];
+let signalDrawnKey = '';
+
+export function setSignalOverlay(spec: SignalOverlay | null) {
+  signalCurrent = spec;
+  syncSignalOverlay();
+}
+
+function syncSignalOverlay() {
+  if (!ws) return;
+  const spec = signalCurrent && signalCurrent.symbol === getState().activeSymbol ? signalCurrent : null;
+  const key = spec ? JSON.stringify(spec) : '';
+  if (key === signalDrawnKey) return; // unchanged: leave the drawings exactly as they are
+  const c = chart();
+  try {
+    if (signalIds.length) c.drawings.removeMany(signalIds);
+    signalIds = [];
+    signalDrawnKey = key;
+    if (!spec) return;
+    const zoneColor = spec.expired ? '#8b9099' : '#e2a03a'; // HVN amber, grey once expired
+    const absColor = spec.expired ? '#8b9099' : '#6e9fff';
+    const range = c.getVisibleRange?.();
+    const from = range?.from ?? Date.now() - 3_600_000;
+    const to = range?.to ?? Date.now();
+    const add = (type: string, drawing: any) => {
+      try {
+        const d = c.drawings.add(type, { ...drawing, props: { tt: SIGNAL_MARK } });
+        if (d) { signalIds.push(d.id); c.drawings.lock?.(d.id, true); }
+      } catch { /* chart refused this drawing type; the rest still draw */ }
+    };
+    if (spec.zone) {
+      if (spec.zone.high > spec.zone.low) {
+        // full-width band: the HVN is a price zone, readable at any pan/zoom
+        add('box', {
+          anchors: [{ time: from, price: spec.zone.high }, { time: to, price: spec.zone.low }],
+          style: { lineColor: zoneColor, lineWidth: 1, lineStyle: 'dashed', fillColor: zoneColor, fillOpacity: spec.expired ? 0.05 : 0.12 },
+          text: { value: spec.zone.label, size: 'small', hAlign: 'left', vAlign: 'top', color: zoneColor },
+        });
+      }
+      if (spec.zone.poc) {
+        add('hline', {
+          anchors: [{ time: to, price: spec.zone.poc }],
+          style: { lineColor: zoneColor, lineWidth: 1, lineStyle: 'solid' },
+          text: { value: spec.zone.high > spec.zone.low ? 'POC' : spec.zone.label, size: 'small', hAlign: 'right', vAlign: 'center', color: zoneColor },
+        });
+      }
+    }
+    if (spec.absorption) {
+      add('hline', {
+        anchors: [{ time: to, price: spec.absorption.price }],
+        style: { lineColor: absColor, lineWidth: 1, lineStyle: 'dashed' },
+      });
+      // marker label at the absorption moment, clamped into the visible range
+      // so it is always on screen even when the event has scrolled away
+      const span = Math.max(1, to - from);
+      const at = Math.min(to - span * 0.02, Math.max(from + span * 0.02, spec.absorption.timeMs ?? to - span * 0.1));
+      add('text', {
+        anchors: [{ time: at, price: spec.absorption.price }],
+        text: { value: `◆ ${spec.absorption.label}`, size: 'small', hAlign: 'left', vAlign: 'bottom', color: absColor },
+      });
+    }
+  } catch { /* chart not ready; next select / market change re-syncs */ }
 }
 
 // ----- AI requests from the engine -------------------------------------------------------------

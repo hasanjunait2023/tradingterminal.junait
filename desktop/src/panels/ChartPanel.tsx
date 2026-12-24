@@ -624,7 +624,7 @@ export function ChartPanel({ layout = false as false | string }) {
               onDrop={(e) => { e.preventDefault(); applyFavs(moveFavourite(favs, e.dataTransfer.getData('text/plain'), i)); }}>
               <button title={toolLabel(t)} onClick={() => {
                 try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ }
-              } aria-label={toolLabel(t)}><span aria-hidden>{toolIcon(t)}</span></button>
+              }} aria-label={toolLabel(t)}><span aria-hidden>{toolIcon(t)}</span></button>
               <button className="fav-x" title={`Remove ${toolLabel(t)} from favourites`}
                 onClick={() => applyFavs(toggleFavourite(favs, t))}>×</button>
             </span>

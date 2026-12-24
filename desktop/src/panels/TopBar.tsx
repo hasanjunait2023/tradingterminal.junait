@@ -82,7 +82,7 @@ function CopierChip() {
   return <span className={`chip ${chip.tone}`} role="status" title={chip.title}>{chip.text}</span>;
 }
 
-const WORKSPACES: [string, string][] = [['chart', 'Chart'], ['market', 'Market'], ['quant', 'Quant'], ['flow', 'Order flow'], ['tech', 'Technicals']];
+const WORKSPACES: [string, string][] = [['chart', 'Chart'], ['market', 'Market'], ['quant', 'Quant'], ['flow', 'Order flow'], ['tech', 'Technicals'], ['signals', 'Signals']];
 
 export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: string; onWorkspace: (w: string) => void; onShortcuts: () => void }) {
   const accounts = useApp((s) => s.accounts);

@@ -62,7 +62,7 @@ test('panel commands cover every dock panel id in App.tsx', () => {
   const ids = PANEL_COMMANDS.map((p) => p.panelId);
   for (const id of ['chart', 'grid4', 'ticket', 'positions', 'journal', 'ai', 'watchlist', 'calendar', 'news',
     'backtest', 'alerts', 'screener', 'strength', 'orderflow', 'venues', 'derivs', 'technicals', 'calculator',
-    'prop', 'copier', 'data']) assert.ok(ids.includes(id), id);
+    'prop', 'copier', 'data', 'signalsdesk']) assert.ok(ids.includes(id), id);
 });
 
 test('buildCommands expands to panels, accounts, settings sections and alert-on-symbol', () => {

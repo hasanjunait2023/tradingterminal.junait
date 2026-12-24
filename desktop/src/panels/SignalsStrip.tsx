@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, onEvent } from '../lib/api';
-import { resolveWarn, setState, toast, warn } from '../lib/store';
+import { resolveWarn, toast, warn } from '../lib/store';
 import { StaleNote, loadError } from './PanelState';
 import { useDialogFocus } from './dialogFocus';
 import { PairIcon } from './PairIcon';

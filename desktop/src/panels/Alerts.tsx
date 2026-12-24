@@ -81,7 +81,7 @@ export function Alerts() {
 
   const create = async () => {
     try {
-      const fields = { ...f, symbol };
+      const fields: any = { ...f, symbol };
       if (kind === 'drawing') {
         const line = pickLine();
         if (!line) { setFormErr('Draw or select a trend line / horizontal line on the chart first'); return; }
