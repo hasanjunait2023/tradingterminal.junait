@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, onEvent } from '../lib/api';
-import { setState, toast, warn } from '../lib/store';
+import { resolveWarn, setState, toast, warn } from '../lib/store';
 import { StaleNote, loadError } from './PanelState';
 import { useDialogFocus } from './dialogFocus';
 import { PairIcon } from './PairIcon';
@@ -55,8 +55,11 @@ export function SignalsStrip() {
   useEffect(() => { // setup/relay problems -> warnings centre, not frontline
     if (!status) return;
     if (!status.run_configured) warn('Signals run URL is not set (Settings → Signals)', 'warn', { source: 'Signals', key: 'signals-run' });
-    else if (!status.relay_configured) warn('Signals relay URL is not set — scheduled results cannot reach the terminal', 'warn', { source: 'Signals', key: 'signals-relay' });
+    else resolveWarn('signals-run');
+    if (status.run_configured && !status.relay_configured) warn('Signals relay URL is not set — scheduled results cannot reach the terminal', 'warn', { source: 'Signals', key: 'signals-relay' });
+    else resolveWarn('signals-relay');
     if (status.last_error) warn(`Signals relay: ${status.last_error}`, 'warn', { source: 'Signals', key: 'signals-error' });
+    else resolveWarn('signals-error'); // recovered: stale relay error dies, never recurs
   }, [status?.run_configured, status?.relay_configured, status?.last_error]);
 
   const sum = stripSummary(signal);
