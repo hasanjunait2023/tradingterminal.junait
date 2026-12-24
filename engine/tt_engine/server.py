@@ -890,6 +890,10 @@ def create_app(engine: Engine, token: str, settings_file: Any = None, start_engi
         syms = [s.strip().upper() for s in symbols.split(",") if re.fullmatch(r"[A-Za-z0-9]{3,20}", s.strip())][:20]
         return await engine.crypto.snapshot(syms or crypto.DEFAULT_SYMBOLS, period)
 
+    @app.get("/crypto/onchain", dependencies=A)
+    async def crypto_onchain(force: bool = False):
+        return await engine.onchain.snapshot(force)
+
     @app.get("/orderflow/sources", dependencies=A)
     async def of_sources():
         return engine.orderflow.sources()

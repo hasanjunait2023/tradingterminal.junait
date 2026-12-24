@@ -93,6 +93,7 @@ export const PANEL_COMMANDS: Command[] = [
   ['alerts', 'Alerts', 'price alert condition'], ['screener', 'Screener', 'scan symbols'],
   ['strength', 'Currency strength', 'strength meter'], ['orderflow', 'Order flow', 'footprint dom tape atas'],
   ['venues', 'Multi-venue', 'binance bybit okx venues'], ['derivs', 'Crypto derivatives', 'funding open interest'],
+  ['onchain', 'BTC on-chain', 'onchain mempool block height fees hashrate difficulty bitcoin chain'],
   ['technicals', 'Technicals', 'ratings pivots indicators summary'], ['calculator', 'Calculator', 'position size pip value risk'],
   ['options', 'Options P&L', 'options call put strike break-even implied volatility heatmap theoretical'],
   ['prop', 'Prop firm tracker', 'prop firm challenge drawdown'], ['copier', 'Trade copier', 'copy trades accounts'],

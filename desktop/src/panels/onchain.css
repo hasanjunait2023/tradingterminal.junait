@@ -1,0 +1,3 @@
+/* BTC on-chain panel: label/value rows, no per-tick motion (60s poll). */
+.onchain-table td:first-child { white-space: nowrap; width: 1%; }
+.onchain-table td { padding: 4px 10px; }
