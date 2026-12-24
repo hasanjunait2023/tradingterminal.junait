@@ -1,0 +1,103 @@
+// Pure helpers shared by the tests-ui benches (bench_chart.mjs,
+// bench_startup_tick.mjs): sample statistics, env parsing and the fail-closed
+// paper-only preflight. No browser, no I/O except the injected fetch in
+// preflightPaperEngine — unit-tested in desktop/test/benchStats.test.ts.
+
+const round1 = (x) => Math.round(x * 10) / 10;
+
+function checkedSamples(samples) {
+  if (!Array.isArray(samples) || samples.length === 0)
+    throw new Error('bench stats: no samples (empty run — refusing to report NaN)');
+  for (const s of samples)
+    if (typeof s !== 'number' || !Number.isFinite(s))
+      throw new Error(`bench stats: non-finite sample ${String(s)}`);
+  return [...samples].sort((a, b) => a - b);
+}
+
+/** Percentile with linear interpolation between closest ranks (numpy default). q in [0, 1]. */
+export function percentile(samples, q) {
+  if (typeof q !== 'number' || !(q >= 0 && q <= 1))
+    throw new Error(`bench stats: percentile q must be in [0, 1], got ${String(q)}`);
+  const s = checkedSamples(samples);
+  if (s.length === 1) return s[0];
+  const rank = q * (s.length - 1);
+  const lo = Math.floor(rank);
+  const hi = Math.ceil(rank);
+  return lo === hi ? s[lo] : s[lo] + (s[hi] - s[lo]) * (rank - lo);
+}
+
+/** { n, min, p50, p95, max, mean } in ms, rounded to 0.1. Throws on an empty/non-finite run. */
+export function summarize(samples) {
+  const s = checkedSamples(samples);
+  const mean = s.reduce((a, b) => a + b, 0) / s.length;
+  return {
+    n: s.length,
+    min: round1(s[0]),
+    p50: round1(percentile(s, 0.5)),
+    p95: round1(percentile(s, 0.95)),
+    max: round1(s[s.length - 1]),
+    mean: round1(mean),
+  };
+}
+
+/** Parse an integer env knob; unset/blank -> fallback, anything else invalid is a loud error
+ *  (the old `Number(process.env.X || d)` turned a typo into NaN and a crash or a silent no-op). */
+export function envInt(name, value, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
+  if (value === undefined || String(value).trim() === '') return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max)
+    throw new Error(`${name} must be an integer in [${min}, ${max}], got "${value}"`);
+  return n;
+}
+
+// --- fail-closed paper-only preflight (same rule as desktop/e2e/legacy.spec.ts) ---
+
+const PAPER_KINDS = ['sim', 'simulator', 'demo', 'paper'];
+
+/** True only when the account positively identifies as simulator/demo/paper and
+ *  carries no explicit live marker. Unknown shape = not paper (fail closed). */
+export function isPaperAccount(account) {
+  if (!account || typeof account !== 'object') return false;
+  if (account.live === true) return false;
+  if (String(account.environment ?? '').toLowerCase() === 'live') return false;
+  const kind = String(account.platform ?? account.kind ?? account.type ?? '').toLowerCase();
+  return PAPER_KINDS.some((k) => kind.includes(k));
+}
+
+/** Validate a GET /accounts body; returns the account list or throws saying why.
+ *  Never echoes account objects (ids/logins stay out of bench logs). */
+export function assertPaperAccounts(body) {
+  const accounts = Array.isArray(body) ? body : body?.accounts;
+  if (!Array.isArray(accounts) || accounts.length === 0)
+    throw new Error('paper preflight: engine reported no accounts — cannot confirm non-live, refusing to run');
+  for (const a of accounts) {
+    if (!isPaperAccount(a)) {
+      const kind = String(a?.platform ?? a?.kind ?? a?.type ?? 'unknown');
+      throw new Error(`paper preflight: non-paper account on this engine (kind "${kind}") — benches run on Paper/demo only, refusing to run`);
+    }
+  }
+  return accounts;
+}
+
+/** Ask the engine for its accounts and refuse unless every one is paper/demo.
+ *  Any transport/HTTP/parse failure is a refusal, never a pass. */
+export async function preflightPaperEngine({ port, token, fetchImpl = fetch, timeoutMs = 10_000 }) {
+  let res;
+  try {
+    res = await fetchImpl(`http://127.0.0.1:${port}/accounts`, {
+      headers: { 'X-TT-Token': token },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    throw new Error(`paper preflight: cannot reach engine on 127.0.0.1:${port} (${e.message}) — cannot confirm non-live, refusing to run`);
+  }
+  if (!res.ok)
+    throw new Error(`paper preflight: GET /accounts answered HTTP ${res.status} — cannot confirm non-live, refusing to run`);
+  let body;
+  try {
+    body = await res.json();
+  } catch {
+    throw new Error('paper preflight: GET /accounts did not answer JSON — cannot confirm non-live, refusing to run');
+  }
+  return assertPaperAccounts(body);
+}
