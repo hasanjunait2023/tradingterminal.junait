@@ -164,6 +164,10 @@ class Backfiller:
             n += 1
         job = BackfillJob(uuid.uuid4().hex[:12], source, symbol, start_ms, end_ms, sid)
         self.jobs[job.id] = job
+        # Keep the newest 20 (what list() shows) plus anything still running.
+        if len(self.jobs) > 20:
+            keep = {j.id for j in sorted(self.jobs.values(), key=lambda j: -j.started)[:20]}
+            self.jobs = {i: j for i, j in self.jobs.items() if i in keep or j.status == "running"}
         job.task = asyncio.create_task(self._run(job, max(1, min(20_000, int(max_requests)))))
         return job.info()
 
