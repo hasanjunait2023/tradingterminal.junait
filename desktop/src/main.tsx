@@ -11,6 +11,13 @@ import './lib/journalShots'; // entry and exit chart pictures for the journal
 
 const root = createRoot(document.getElementById('root')!);
 let appRendered = false;
+// Honest loading state from the first paint: the window opens instantly and
+// the engine starts behind it, so never sit on a blank dark window.
+root.render(
+  <div className="error-boundary app-level" role="status"><div className="error-boundary-card">
+    <b>Starting Trading Terminal…</b>
+    <p>The window is open and the engine is starting behind it. Prices, positions and guards appear as soon as it answers — nothing is sent to the broker meanwhile.</p>
+  </div></div>);
 connectEngine()
   .then(() => { appRendered = true; root.render(<ErrorBoundary name="Terminal" appLevel><App /></ErrorBoundary>); })
   .catch((e) => root.render(

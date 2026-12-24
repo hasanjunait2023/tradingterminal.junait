@@ -68,9 +68,10 @@ export function OrderTicket() {
   const [tp, setTp] = useState('');
   const [tpUnit, setTpUnit] = useState<Unit>('price');
   const [riskPct, setRiskPct] = useState('1');
-  // Exness-style preparation (Boss 2026-12-22): selecting Buy/Sell enters preparation —
-  // SL/TP auto-set (empty only), entry/SL/TP lines on the chart, draggable both ways.
-  const [preparing, setPreparing] = useState(true);
+  // Preparation lines are Boss-action only (2026-12-24): entering a chart/symbol
+  // must NEVER auto-create Buy/SL/TP lines. Default clean; only selecting
+  // Buy/Sell, a Prepare/preset/draft action, or typing SL/TP enters preparation.
+  const [preparing, setPreparing] = useState(false);
   const [riskUnit, setRiskUnit] = useState<'pct' | 'usd'>('pct');
   const [riskUsd, setRiskUsd] = useState('10');
   const [autoSlPips, setAutoSlPips] = useState(() => localStorage.getItem('tt.prep.slPips') || '');
@@ -112,11 +113,23 @@ export function OrderTicket() {
       .catch((e) => setInstErr(loadError(`Instrument details for ${symbol}`, e)));
   }, [accountId, symbol]);
 
+  // Entering another chart/symbol: clean by default — drop preparation lines and
+  // any auto-filled levels from the previous symbol; Boss's typed levels stay his.
+  const prevPrepSymbol = useRef(symbol);
+  useEffect(() => {
+    if (prevPrepSymbol.current === symbol) return;
+    prevPrepSymbol.current = symbol;
+    setPreparing(false); autoKeyDone.current = '';
+    if (autoFilled.current.sl != null) setSl('');
+    if (autoFilled.current.tp != null) setTp('');
+    autoFilled.current = { sl: null, tp: null };
+  }, [symbol]);
+
   // a plan sent from the Calculator fills the form; the trader still reviews it and presses Buy/Sell
   useEffect(() => {
     if (!draft || draft.symbol !== symbol) return;
     setMode('regular'); setSide(draft.side); setType(draft.type); setPrice(draft.price != null ? String(draft.price) : '');
-    setSl(String(draft.sl)); setSlUnit('price'); setTp(draft.tp != null ? String(draft.tp) : ''); setTpUnit('price'); autoFilled.current = { sl: null, tp: null };
+    setPreparing(true); setSl(String(draft.sl)); setSlUnit('price'); setTp(draft.tp != null ? String(draft.tp) : ''); setTpUnit('price'); autoFilled.current = { sl: null, tp: null };
     if (draft.volume != null) { setSizeBy('lots'); setLots(String(draft.volume)); }
     setState({ ticketDraft: null });
     toast('Plan loaded into the order form', 'info');
@@ -126,7 +139,7 @@ export function OrderTicket() {
   useEffect(() => {
     const onPrep = (e: Event) => {
       const d = (e as CustomEvent).detail;
-      if (d?.side === 'buy' || d?.side === 'sell') { setMode('regular'); setSide(d.side); setType('market'); }
+      if (d?.side === 'buy' || d?.side === 'sell') { setMode('regular'); setSide(d.side); setType('market'); setPreparing(true); autoKeyDone.current = ''; }
     };
     window.addEventListener('tt-signal-prep', onPrep);
     return () => window.removeEventListener('tt-signal-prep', onPrep);
@@ -371,11 +384,11 @@ export function OrderTicket() {
                   hint={`${effRiskPct.toFixed(2)} %`}
                   onStep={(d) => setRiskUsd(String(Math.max(1, Math.round(((Number(riskUsd) || 0) + d * 5) * 100) / 100)))} />)
             : <Field label="Lots" value={lots} onChange={setLots} onStep={(d) => setLots(Math.max(lotStep, Math.round(((Number(lots) || 0) + d * lotStep) / lotStep) * lotStep).toFixed(2))} />}
-          <Field label="Stop loss" value={sl} onChange={(v) => { autoFilled.current = { ...autoFilled.current, sl: null }; setSl(v); }} placeholder="required" unit={slUnit} units={units} onUnit={(u) => { autoFilled.current = { ...autoFilled.current, sl: null }; setSlUnit(u); }}
+          <Field label="Stop loss" value={sl} onChange={(v) => { autoFilled.current = { ...autoFilled.current, sl: null }; setSl(v); if (v.trim()) setPreparing(true); }} placeholder="required" unit={slUnit} units={units} onUnit={(u) => { autoFilled.current = { ...autoFilled.current, sl: null }; setSlUnit(u); }}
             onClear={sl.trim() !== '' ? () => { autoFilled.current = { ...autoFilled.current, sl: null }; setSl(''); } : undefined}
             hint={levels.sl && snap.entry && inst ? `${pipsBetween(snap.entry, levels.sl, inst.pip_size)} pips · ${levels.sl.toFixed(digits)}` : undefined}
             onStep={(d) => { autoFilled.current = { ...autoFilled.current, sl: null }; step(setSl, sl, slUnit, d, snap.entry); }} />
-          <Field label="Take profit" value={tp} onChange={(v) => { autoFilled.current = { ...autoFilled.current, tp: null }; setTp(v); }} unit={tpUnit} units={[...units, 'r']} onUnit={(u) => { autoFilled.current = { ...autoFilled.current, tp: null }; setTpUnit(u); }}
+          <Field label="Take profit" value={tp} onChange={(v) => { autoFilled.current = { ...autoFilled.current, tp: null }; setTp(v); if (v.trim()) setPreparing(true); }} unit={tpUnit} units={[...units, 'r']} onUnit={(u) => { autoFilled.current = { ...autoFilled.current, tp: null }; setTpUnit(u); }}
             onClear={tp.trim() !== '' ? () => { autoFilled.current = { ...autoFilled.current, tp: null }; setTp(''); } : undefined}
             hint={levels.tp && snap.entry && inst ? `${pipsBetween(snap.entry, levels.tp, inst.pip_size)} pips · ${levels.tp.toFixed(digits)}` : undefined}
             onStep={(d) => { autoFilled.current = { ...autoFilled.current, tp: null }; step(setTp, tp, tpUnit, d, snap.entry); }} />
@@ -391,6 +404,7 @@ export function OrderTicket() {
             onSlTp={(v) => { autoFilled.current = { sl: null, tp: null }; setSl(v.sl); setSlUnit(v.slUnit); setTp(v.tp); setTpUnit(v.tpUnit); }}
             current={{ side, type, sizeBy, lots, riskPct, sl, slUnit, tp, tpUnit, expiry, deviation }}
             onApplyPreset={(pr: OrderPreset) => {
+              setPreparing(true);
               autoFilled.current = { sl: null, tp: null };
               setSide(pr.side); setType(pr.type); setSizeBy(pr.sizeBy); setLots(pr.lots); setRiskPct(pr.riskPct);
               setSl(pr.sl); setSlUnit(pr.slUnit); setTp(pr.tp); setTpUnit(pr.tpUnit);

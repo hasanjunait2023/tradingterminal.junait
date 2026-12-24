@@ -8,6 +8,7 @@ const readline = require('node:readline');
 const { pathToFileURL } = require('node:url');
 const supervisorPolicy = require('./supervisor-policy.cjs');
 const closeGuardPolicy = require('./close-guard-policy.cjs');
+const hangReloadPolicy = require('./hang-reload-policy.cjs');
 
 // The UI is served from app://local instead of file:// so it has a real origin: workers (Pine runs
 // in one) load from the same origin, and the page CSP applies cleanly. Must run before 'ready'.
@@ -104,10 +105,15 @@ function savedState(key) {
 const CRASH_LIMIT = 3, CRASH_WINDOW_MS = 5 * 60 * 1000;
 function guardRenderer(win, label) {
   const crashes = [];
-  let hangKill = false;  // we killed a hung renderer ourselves and reload it below
+  // Hang reload: crash first, reload only after render-process-gone (same-tick
+  // reload races the crash and is lost — dead window, 2026-12-24).
+  const hangReloader = hangReloadPolicy.createHangReloader({
+    crash: () => win.webContents.forcefullyCrashRenderer(),
+    reload: () => { if (!win.isDestroyed()) win.webContents.reload(); },
+  });
   win.webContents.on('render-process-gone', (_e, details) => {
     logLine(`renderer gone (${label}): reason=${details.reason} exitCode=${details.exitCode}`);
-    if (hangKill) { hangKill = false; return; }
+    if (hangReloader.onRenderProcessGone()) return; // our hang kill: reload fired, no crash accounting
     if (details.reason === 'clean-exit' || win.isDestroyed()) return;
     const now = Date.now();
     while (crashes.length && now - crashes[0] > CRASH_WINDOW_MS) crashes.shift();
@@ -139,10 +145,8 @@ function guardRenderer(win, label) {
     }).then(({ response }) => {
       asking = false;
       if (response === 1 && !win.isDestroyed()) {
-        logLine(`${label} reloaded after hang`);
-        hangKill = true;
-        win.webContents.forcefullyCrashRenderer();
-        win.webContents.reload();
+        logLine(`${label} reloading after hang (crash, then reload on render-process-gone)`);
+        hangReloader.request();
       }
     }).catch(() => { asking = false; });
   });
@@ -328,12 +332,16 @@ function serveApp() {
   });
 }
 
-if (gotLock) app.whenReady().then(async () => {
+if (gotLock) app.whenReady().then(() => {
   serveApp();
-  // If the first start dies, the supervisor is already retrying; the window shows the
-  // banner and reloads when the engine comes back, so only record the error as-is.
-  try { await startEngine(); } catch (e) { if (!engine) engine = { error: String(e) }; }
+  // Window FIRST, engine behind it (permanent fix, 2026-12-24): awaiting the
+  // engine before createWindow meant a slow MT5/engine start (30 s budget)
+  // showed no window at all — "terminal load hocche na". The renderer shows an
+  // honest "engine starting" state and connects when engine:info answers.
   createWindow({ workspace: 'chart' });
+  startEngine()
+    .then((info) => { logLine('engine ready'); broadcast('engine:restarted', { info }); })
+    .catch((e) => { if (!engine) engine = { error: String(e) }; logLine(`first engine start failed: ${e}`); });
 });
 
 app.on('window-all-closed', () => { app.quit(); });
