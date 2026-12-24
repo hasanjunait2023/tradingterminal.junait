@@ -49,12 +49,30 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null; // pending retr
 const watched = new Map<string, number>();
 const ofWatched = new Map<string, number>();
 
+/** The window now opens before the engine (main.cjs), so engine:info can
+ *  answer null (still starting) or a transient error while the supervisor
+ *  retries. Wait for a real info instead of failing the first paint. */
+export async function waitForEngineInfo(
+  fetchInfo: () => Promise<EngineInfo | null>,
+  timeoutMs = 45_000, pollMs = 250,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<EngineInfo> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = 'engine is not running';
+  for (;;) {
+    const got = await fetchInfo().catch(() => null);
+    if (got && !got.error) return got;
+    if (got?.error) lastError = got.error;
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error(lastError);
+    await sleep(Math.min(pollMs, left));
+  }
+}
+
 export async function connectEngine(): Promise<EngineInfo> {
   if (info) return info;
   if (window.tt) {
-    const got = await window.tt.engine();
-    if (!got || got.error) throw new Error(got?.error || 'engine is not running');
-    info = got;
+    info = await waitForEngineInfo(() => window.tt!.engine());
   } else if (isRemote()) {
     // phone/browser through the remote gateway: same origin, the gateway adds the engine token
     info = { port: 0, token: '' };

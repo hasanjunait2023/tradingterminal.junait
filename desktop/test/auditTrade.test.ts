@@ -60,7 +60,7 @@ test('1366px topbar: meters yield, Kill stays on screen', () => {
 test('preset chips are manual levels: auto-prep must not overwrite them', () => {
   const t = read('panels/OrderTicket.tsx');
   assert.match(t, /onSlTp=\{\(v\) => \{ autoFilled\.current = \{ sl: null, tp: null \}/);
-  assert.match(t, /onApplyPreset=\{\(pr: OrderPreset\) => \{\s+autoFilled\.current = \{ sl: null, tp: null \}/);
+  assert.match(t, /onApplyPreset=\{\(pr: OrderPreset\) => \{\s+setPreparing\(true\);\s+autoFilled\.current = \{ sl: null, tp: null \}/);
 });
 
 test('prep-line sync echo does not convert pips/R levels to price', () => {
