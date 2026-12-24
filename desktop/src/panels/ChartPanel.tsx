@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { VelaWorkspace, registerLayout } from '@luxalgo/vela/workspace';
 import { createEngineProvider } from '../lib/engineProvider';
-import { attachWorkspace, detachWorkspace, syncOrderLines, syncTradeLines, showTradeLines, setShowTradeLines } from '../lib/chartBridge';
+import { attachWorkspace, detachWorkspace, syncTradeLines, showTradeLines, setShowTradeLines } from '../lib/chartBridge';
 import { stripTradeLinesFromDoc } from '../lib/tradeLineLabels';
 import { EMPTY, getState, setState, toast, useApp, warn } from '../lib/store';
 import { contract, onEvent } from '../lib/api';
