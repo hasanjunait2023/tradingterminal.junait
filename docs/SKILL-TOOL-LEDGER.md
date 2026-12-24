@@ -134,3 +134,10 @@ never invent usage after the fact.
 - Tools/connectors: git worktrees, node test runner, engine venv pytest, vite build, perf:budget, scripts/parity_counts.py; mempool.space public API (engine-side fetch, CSP untouched)
 - Specialist agents: 4 builders + 1 independent reviewer (A/D PASS WITH FINDINGS, B/C PASS, no P1), coordinator merge+proof
 - Evidence: desktop 551/551 pass, build clean (index 398.62 kB), perf:budget within (389.3/400, 1450.6/1600, 6467.7/7000 KiB), PARITY --check OK 407 items 393 present 8 partial 0 to-build, engine targeted 19/19 (onchain+orderflow). Review repairs fd1b0a3 (PARITY prose line, bench kind check, NaN heat guard). E2/Boss-screen pending PC install.
+
+## 2026-12-25 12:13 AM BD cycle (standing permission, pc-fixes aa07b5c -> b13d700)
+### tt/perf-polish4 (553bcac) / tt/review-p3s (394cae3) queued-retry + proof repairs
+- Skills loaded: none; clean-room research via web search (ATAS changelog divergence/volume-profile-heatmap/crypto depth preload; Bookmap v8 hover/dimming-sync already queued, CME-data-bound proxy only)
+- Tools/connectors: git worktrees/merge, node test runner, tsc, vite build, perf:budget, heavy-guard.sh --defer (load1 22-25 post-reboot, proof queued until headroom)
+- Specialist agents: 2 independent reviewers (both PASS WITH FINDINGS, zero overlap), coordinator merge+repair+proof
+- Evidence: desktop 592/592 pass, typecheck clean, build clean (index 407.14 kB), perf:budget within (entry 397.6/400 after OnboardingTour split, vendor 1450.6/1600, total 6532.9/7000 KiB); engine diff zero. Repairs b13d700 (Manage fallback dialog contract). E2/Boss-screen pending PC install.
