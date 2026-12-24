@@ -20,6 +20,7 @@ import {
   PROFILE_SCOPES, parseProfileScope, profileFromBars, profileFromMap, sessionSeparatorBars,
   sessionWindow, type ProfileScope, type VolumeProfile,
 } from './atasLayout';
+import { ATAS_MAP, CVD_ANCHORS, cvdFromBars, parseCvdAnchor, type CvdAnchor } from './atasCalibration';
 
 type Mode = 'heatmap' | 'footprint' | 'tpo';
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
@@ -38,6 +39,8 @@ export function OrderFlowPanel() {
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('tt.of.mode') as Mode) || 'heatmap');
   const [showDom, setShowDom] = useState(true);
   const [profileScope, setProfileScope] = useState<ProfileScope>(() => parseProfileScope(localStorage.getItem('tt.of.profile')));
+  const [cvdAnchor, setCvdAnchor] = useState<CvdAnchor>(() => parseCvdAnchor(localStorage.getItem('tt.of.cvd')));
+  const [showAtasMap, setShowAtasMap] = useState(false);
   const [showDepth, setShowDepth] = useState(() => localStorage.getItem('tt.of.depth') !== '0');
   const [showTape, setShowTape] = useState(() => localStorage.getItem('tt.of.tape.on') !== '0');
   const [tapeCfg, setTapeCfg] = useState<TapeSettings>(() => parseTapeSettings(localStorage.getItem('tt.of.tape')));
@@ -93,7 +96,7 @@ export function OrderFlowPanel() {
   const tapeProxyFor = following && resolution.kind === 'mapped' && resolution.mapping.proxy ? resolution.chart : null;
   const tapeHead = tapeLabel(effSource || source, effSymbol || symbol, tapeProxyFor);
   const ui = useRef({
-    mode, showDom, showDepth, book, showTape, tapeHead, profileScope, dirty: true,
+    mode, showDom, showDepth, book, showTape, tapeHead, profileScope, cvdAnchor, dirty: true,
     hover: null as null | { x: number; y: number }, fx, cluster,
     tapeFrozen: null as TapeEntry[] | null,
     smoothSigma, rulerOn,
@@ -102,7 +105,7 @@ export function OrderFlowPanel() {
     geom: null as null | { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number; profL?: number },
   });
   ui.current.mode = mode; ui.current.showDom = showDom; ui.current.showDepth = showDepth; ui.current.book = book;
-  ui.current.showTape = showTape; ui.current.tapeHead = tapeHead; ui.current.profileScope = profileScope;
+  ui.current.showTape = showTape; ui.current.tapeHead = tapeHead; ui.current.profileScope = profileScope; ui.current.cvdAnchor = cvdAnchor;
   ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
   ui.current.smoothSigma = smoothSigma; ui.current.rulerOn = rulerOn;
   if (!rulerOn) ui.current.ruler = null;
@@ -132,7 +135,8 @@ export function OrderFlowPanel() {
     localStorage.setItem('tt.of.tape', JSON.stringify(tapeCfg));
     localStorage.setItem('tt.of.smooth', String(smoothSigma));
     localStorage.setItem('tt.of.profile', profileScope);
-  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg, smoothSigma, profileScope]);
+    localStorage.setItem('tt.of.cvd', cvdAnchor);
+  }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg, smoothSigma, profileScope, cvdAnchor]);
 
   useEffect(() => { api('/orderflow/sources').then((s) => { setSources(s); setSrcErr(''); })
     .catch((e) => setSrcErr(loadError('Order-flow sources', e))); }, []);
@@ -211,7 +215,7 @@ export function OrderFlowPanel() {
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster, ui.current.showTape, ui.current.tapeHead, ui.current.tapeFrozen, ui.current, ui.current.profileScope);
+      draw(ctx, off, offCtx, heatCache, w, h, model.current, view.current, ui.current.mode, ui.current.showDom, ui.current.showDepth, ui.current.book, ui.current.hover, ui.current.fx, ui.current.cluster, ui.current.showTape, ui.current.tapeHead, ui.current.tapeFrozen, ui.current, ui.current.profileScope, ui.current.cvdAnchor);
     };
     raf = requestAnimationFrame(loop);
 
@@ -297,7 +301,7 @@ export function OrderFlowPanel() {
         <select value={tf} onChange={(e) => setTf(Number(e.target.value))} title="Footprint bar length">
           {TFS.map(([l, ms]) => <option key={ms} value={ms}>{l}</option>)}
         </select>
-        <input value={step} onChange={(e) => setStep(e.target.value)} onBlur={(e) => { const v = e.target.value.trim(); setStep(v === '' || !(Number(v) > 0) ? 'auto' : v); }} style={{ width: 52 }} title="Row size in price units, or auto" />
+        <label className="inline" title="Cluster step: price units per footprint row. To match ATAS values set this to the ATAS tick aggregation (e.g. BTCUSDT 10), same venue/TF — auto will not match ATAS rows/POC">Cluster step <input value={step} onChange={(e) => setStep(e.target.value)} onBlur={(e) => { const v = e.target.value.trim(); setStep(v === '' || !(Number(v) > 0) ? 'auto' : v); }} style={{ width: 52 }} /></label>
         <div className="ws-switch">
           <button className={mode === 'heatmap' ? 'on' : ''} onClick={() => setMode('heatmap')}>Heatmap</button>
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
@@ -307,6 +311,12 @@ export function OrderFlowPanel() {
           title="Volume profile columns (ATAS-style): left = session profile with POC/VAH/VAL lines, right = visible-range profile. London = London session (07:00-16:00 UTC)">
           {PROFILE_SCOPES.map(([sc, l]) => <option key={sc} value={sc}>{l}</option>)}
         </select>
+        <select value={cvdAnchor} onChange={(e) => setCvdAnchor(e.target.value as CvdAnchor)}
+          title="CVD reset anchor (ATAS CVD accumulates from a session start): match the ATAS period or the CVD level will differ even when every bar delta matches">
+          {CVD_ANCHORS.map(([a, l]) => <option key={a} value={a}>{l}</option>)}
+        </select>
+        <button className={showAtasMap ? 'on' : ''} onClick={() => setShowAtasMap(!showAtasMap)}
+          title="Which ATAS indicator each tool here is, and what must match for the same value">ATAS map</button>
         {mode === 'footprint' ? (<>
           <select aria-label="Footprint template" value={matchPreset(cluster, fx, view.current) ?? 'custom'} onChange={(e) => applyTemplate(e.target.value)}
             title="Footprint template: one-click preset cluster configuration. Tweaking cluster/analytics/row or bar size afterwards reads Custom. Display only — never orders or alerts.">
@@ -344,6 +354,15 @@ export function OrderFlowPanel() {
       {following && resolution.kind === 'unmapped'
         ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
       {srcErr && <StaleNote message={`${srcErr} Only the current source is listed.`} />}
+      {showAtasMap ? (
+        <div className="of-banner" role="note" style={{ textAlign: 'left', lineHeight: 1.5 }}>
+          <b>ATAS map — same value needs same venue + symbol + TF + cluster step + period.</b>{' '}
+          Binance spot ≠ USD-M futures; GC/6E flow is a futures proxy for spot gold/FX, never identical levels.
+          {ATAS_MAP.map((r) => (
+            <div key={r.atas}><b>{r.atas}</b> → {r.terminal} · <i>{r.exactness}</i> · {r.match}</div>
+          ))}
+        </div>
+      ) : null}
       {showMap ? <MappingTable mappings={mappings} onChange={saveMappings} /> : null}
       {showTape ? (
         <div className="of-tape-bar">
@@ -404,7 +423,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   fx: FxSettings = FX_DEFAULT, cluster: ClusterMode = 'bidask',
   showTape = false, tapeHead = '', tapeFrozen: TapeEntry[] | null = null,
   heatUi: HeatUi = { smoothSigma: 0, rulerOn: false, ruler: null, geom: null },
-  profileScope: ProfileScope = 'london') {
+  profileScope: ProfileScope = 'london', cvdAnchor: CvdAnchor = 'utc-day') {
   const domW = showDom ? DOM_W : 0;
   const tapeW = showTape && w > 760 ? TAPE_W : 0; // never squeeze the chart out for the tape
   // ATAS layout: session profile left, visible profile right of the chart,
@@ -548,7 +567,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   ctx.translate(profL, 0);
   if (mode === 'footprint') drawStats(ctx, mainW + profR, mainH, m, v);
   if (depthH) drawDepthHistory(ctx, mainW + profR, mainH, depthH, m, v, book);
-  drawCvd(ctx, mainW + profR, mainH + statsH + depthH, m, v, mode);
+  drawCvd(ctx, mainW + profR, mainH + statsH + depthH, m, v, mode, cvdAnchor);
   drawDeltaPanel(ctx, mainW + profR, mainH + statsH + depthH + CVD_H, m, v, mode);
   ctx.restore();
 
@@ -969,7 +988,7 @@ function drawStats(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: 
   ctx.fillText('Delta', mainW + 6, y0 + 9); ctx.fillText('Volume', mainW + 6, y0 + 22); ctx.fillText('Δ max/min', mainW + 6, y0 + 35);
 }
 
-function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View, mode: Mode) {
+function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: OrderFlowModel, v: View, mode: Mode, anchor: CvdAnchor = 'utc-day') {
   ctx.fillStyle = '#18191c'; ctx.fillRect(0, y0, mainW + AXIS_W, CVD_H);
   ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
   const pts: [number, number][] = [];
@@ -977,21 +996,33 @@ function drawCvd(ctx: CanvasRenderingContext2D, mainW: number, y0: number, m: Or
     const now = m.nowMs() - v.timeOff;
     for (const [t, c] of m.cvdLine) { const x = mainW - RIGHT_PAD - (now - t) / v.msPerPx; if (x >= -2 && x <= mainW) pts.push([x, c]); }
   } else {
+    // CVD anchored like ATAS (session/day start), not visible-bars-only:
+    // accumulate from the anchor over all loaded bars, then plot the visible
+    // window at its true anchored level. 'visible' keeps the old behaviour.
     const n = m.bars.length, first = Math.floor(v.barOff);
-    let cum = 0;
-    const seq: [number, number][] = [];
+    const visibleIdx: [number, number][] = []; // [x, bar index]
     for (let k = 0; ; k++) {
       const i = n - 1 - first - k;
       if (i < 0) break;
       const x = mainW - RIGHT_PAD / 2 - (k + 1) * v.barW + (v.barOff - first) * v.barW;
       if (x + v.barW < 0) break;
-      seq.push([x + v.barW / 2, m.bars[i].delta]);
+      visibleIdx.push([x + v.barW / 2, i]);
     }
-    seq.reverse();
-    for (const [x, d] of seq) { cum += d; pts.push([x, cum]); }
+    visibleIdx.reverse();
+    if (anchor === 'visible') {
+      let cum = 0;
+      for (const [x, i] of visibleIdx) { cum += m.bars[i].delta; pts.push([x, cum]); }
+    } else {
+      const series = cvdFromBars(m.bars, anchor, m.nowMs());
+      const byT = new Map(series.map((p) => [p.t, p.cvd]));
+      for (const [x, i] of visibleIdx) {
+        const c = byT.get(m.bars[i].t);
+        if (c !== undefined) pts.push([x, c]);
+      }
+    }
   }
   ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.font = '10px Inter, system-ui, sans-serif';
-  ctx.fillText(mode === 'heatmap' ? `CVD ${fmtQty(Math.abs(m.cvd)).replace(/^/, m.cvd < 0 ? '-' : '')}` : 'Cum. delta (visible)', mainW + 6, y0 + 10);
+  ctx.fillText(mode === 'heatmap' ? `CVD (stream) ${fmtQty(Math.abs(m.cvd)).replace(/^/, m.cvd < 0 ? '-' : '')}` : `CVD (${anchor})${pts.length ? ' ' + fmtQty(Math.abs(pts[pts.length - 1][1])).replace(/^/, pts[pts.length - 1][1] < 0 ? '-' : '') : ''}`, mainW + 6, y0 + 10);
   if (pts.length < 2) return;
   let lo = Infinity, hi = -Infinity;
   for (const [, c] of pts) { lo = Math.min(lo, c); hi = Math.max(hi, c); }
