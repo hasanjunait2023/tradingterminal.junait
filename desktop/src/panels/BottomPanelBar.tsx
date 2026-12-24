@@ -21,18 +21,38 @@ export const BottomPanelBar = memo(function BottomPanelBar({ onExpand }: { onExp
   );
 });
 
-// Chevron in the bottom group's dockview tab bar. Rendered for every group by
-// dockview; only the group holding Positions/Journal/Strategy tester shows it.
+// Chevron in a group's dockview tab bar (whole-panel minimize toggle, Boss
+// 2026-12-24). Rendered for every group; the bottom group (Positions/…) gets
+// the Alt+B chevron, the right group (Order/Watchlist/…) the Alt+O chevron
+// that minimizes it to the icon rail. Other groups show nothing.
 export function BottomChevron({ panels }: { panels: { id: string }[] }) {
   const [collapsed, setCollapsed] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tt.bottomPanel') || '{}').collapsed === true; } catch { return false; }
   });
+  const [rightCollapsed, setRightCollapsed] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('tt.rightPanel') || '{}').collapsed === true; } catch { return false; }
+  });
   useEffect(() => {
     const f = (e: Event) => setCollapsed((e as CustomEvent).detail?.collapsed === true);
+    const fr = (e: Event) => setRightCollapsed((e as CustomEvent).detail?.collapsed === true);
     window.addEventListener('tt:bottom-state', f);
-    return () => window.removeEventListener('tt:bottom-state', f);
+    window.addEventListener('tt:right-state', fr);
+    return () => { window.removeEventListener('tt:bottom-state', f); window.removeEventListener('tt:right-state', fr); };
   }, []);
   const ids = panels.map((p) => p.id);
+  if (ids.includes('ticket') || ids.includes('watchlist')) {
+    return (
+      <button
+        type="button"
+        className="bottom-chev"
+        title={rightCollapsed ? 'Expand right panel (Alt+O)' : 'Minimize right panel to icon rail (Alt+O)'}
+        aria-label={rightCollapsed ? 'Expand right panel' : 'Minimize right panel'}
+        onClick={() => window.dispatchEvent(new CustomEvent('tt:toggle-right'))}
+      >
+        {rightCollapsed ? '‹' : '›'}
+      </button>
+    );
+  }
   if (!ids.includes('positions') && !ids.includes('journal') && !ids.includes('backtest')) return null;
   return (
     <button

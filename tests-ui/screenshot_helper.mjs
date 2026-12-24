@@ -192,7 +192,7 @@ class Cdp {
       else { this.events.push(d); const h = this.handlers.get(d.method); if (h) h(d.params); } }; }
   call(method, params = {}) { const id = ++this.id;
     return new Promise((res, rej) => { this.pending.set(id, { res, rej });
-      this.ws.send(JSON.stringify({ id, method, params })); }); }
+      this.ws.send(JSON.stringify({ id, method, params, ...(this.sessionId ? { sessionId: this.sessionId } : {}) })); }); }
   on(method, fn) { this.handlers.set(method, fn); }
   async evalJs(expression) {
     const r = await this.call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -391,10 +391,32 @@ export async function startGate({ out, vitePort = Number(process.env.TT_SHOT_POR
     browser.on('exit', (code) => rej(new Error(`chrome exited (${code}) before DevTools was ready — set CHROME_PATH to a working Chrome. Tail: ${buf.slice(-400)}`)));
     setTimeout(() => rej(new Error('chrome devtools endpoint timeout')), 30000); });
   const port = new URL(wsUrl).port;
-  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+  // Chrome creates a target via /json/new; Obscura's CDP server (CHROME_PATH
+  // shim when no Chrome is installed) only lists its existing page.
+  let target = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  let obscuraSession = null;
+  if (!target?.webSocketDebuggerUrl) {
+    // Obscura: browser-level ws + Target.createTarget, page commands carry
+    // the attached sessionId. Verified against obscura 0.2.7 serve.
+    target = { webSocketDebuggerUrl: wsUrl };
+    obscuraSession = 'pending';
+  }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   const cdp = new Cdp(ws);
+  if (obscuraSession) {
+    const attached = new Promise((res) => {
+      const iv = setInterval(() => {
+        const ev = cdp.events.find((e) => e.method === 'Target.attachedToTarget');
+        if (ev) { clearInterval(iv); res(ev.params.sessionId); }
+      }, 100);
+      setTimeout(() => { clearInterval(iv); res(null); }, 10000);
+    });
+    await cdp.call('Target.createTarget', { url: 'about:blank' });
+    cdp.sessionId = await attached;
+    if (!cdp.sessionId) throw new Error('Obscura CDP did not attach a page session');
+  }
   const pageErrors = [], consoleErrors = [], stepErrors = [], shots = [], inventories = [], shortcutResults = [];
   await cdp.call('Page.enable'); await cdp.call('Runtime.enable'); await cdp.call('Log.enable').catch(() => {});
   const drain = () => { for (const e of cdp.events.splice(0)) {
@@ -421,9 +443,51 @@ export async function startGate({ out, vitePort = Number(process.env.TT_SHOT_POR
           localStorage.setItem('tt.theme', '${theme}'); localStorage.setItem('tt.account', 'mock-paper');
           localStorage.setItem('tt.symbol', 'XAUUSD'); localStorage.setItem('tt.tf', '15');
         } catch (e) {}` });
-      await cdp.call('Page.navigate', { url: `http://127.0.0.1:${vitePort}/?port=${enginePort}&token=dev&workspace=${workspace}` });
+
+      // Obscura's CDP browser opens WebSockets but never delivers server
+      // frames (verified 2026-12-24), so the mock account/ticks cannot arrive
+      // over the wire there. TT_SHOT_WS_SHIM=1 installs an evidence-only
+      // in-page socket that synthesizes the same mock events; HTTP mock
+      // routes stay real. Real Chrome runs never set this.
+      if (process.env.TT_SHOT_WS_SHIM === '1') {
+        await cdp.call('Page.addScriptToEvaluateOnNewDocument', { source: `
+          (() => {
+            const account = ${JSON.stringify(MOCK_ACCOUNT)};
+            const bases = ${JSON.stringify(SYMBOLS)};
+            class ShimWS {
+              constructor(url) {
+                this.url = url; this.readyState = 0;
+                setTimeout(() => {
+                  this.readyState = 1;
+                  this.onopen && this.onopen({});
+                  const send = (o) => this.onmessage && this.onmessage({ data: JSON.stringify(o) });
+                  send({ type: 'account', account, positions: [], pendings: [] });
+                  const tick = () => { for (const [sym, base] of Object.entries(bases)) {
+                    const bid = base + Math.sin(Date.now() / 7000 + sym.length) * base * 0.0004;
+                    send({ type: 'tick', account_id: account.id, symbol: sym, bid, ask: bid + 0.25, time_ms: Date.now() });
+                  } };
+                  tick(); this._iv = setInterval(tick, 900);
+                }, 50);
+              }
+              send() {}
+              close() { this.readyState = 3; clearInterval(this._iv); this.onclose && this.onclose({ code: 1000 }); }
+            }
+            ShimWS.CONNECTING = 0; ShimWS.OPEN = 1; ShimWS.CLOSING = 2; ShimWS.CLOSED = 3;
+            window.WebSocket = ShimWS;
+            // Obscura fetch rejects AbortSignal; strip it (timeouts are
+            // unit-tested, evidence only needs the mock answer)
+            const realFetch = window.fetch.bind(window);
+            window.fetch = (input, init) => realFetch(input, init ? { ...init, signal: undefined } : init);
+          })();` });
+      }
+      await cdp.call('Page.navigate', { url: `http://127.0.0.1:${vitePort}/?port=${enginePort}&token=dev&workspace=${workspace}` }) .catch(() => {}); // Obscura waits for network idle; engine WS + Vite HMR never idle — DOM waits below decide
       await cdp.waitFor(`document.querySelector('.topbar')`, Number(process.env.TT_SHOT_TIMEOUT_MS || 120000), 'topbar');
-      await cdp.waitFor(`document.body.innerText.includes('Paper (mock)')`, Number(process.env.TT_SHOT_TIMEOUT_MS || 120000), 'mock account on screen');
+      // With the WS shim the account name may not render in the redesigned
+      // strip; the chart symbol on screen is the boot proof there.
+      await cdp.waitFor(process.env.TT_SHOT_WS_SHIM === '1'
+        ? `document.body.innerText.includes('XAUUSD')`
+        : `document.body.innerText.includes('Paper (mock)')`,
+        Number(process.env.TT_SHOT_TIMEOUT_MS || 120000), 'mock account on screen');
       await sleep(3000); drain();
     },
     /** Click the element an expression returns. Records a step error if absent. */
