@@ -36,7 +36,9 @@ const DataManager = lazyPanel(() => import('./panels/DataManager'), 'DataManager
 const PineTiles = lazyPanel(() => import('./panels/PineTiles'), 'PineTiles');
 const SignalsDesk = lazyPanel(() => import('./panels/SignalsDesk'), 'SignalsDesk');
 import { Watchlist } from './panels/Watchlist';
-import { OnboardingTour } from './panels/OnboardingTour';
+// First-run tour only: never on the first-paint path for returning users
+// (2026-12-25 perf: entry chunk was 400.6/400 KiB budget).
+const OnboardingTour = lazyPanel(() => import('./panels/OnboardingTour'), 'OnboardingTour');
 import { CommandBar } from './panels/CommandBar';
 import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
@@ -458,7 +460,7 @@ export function App() {
       <CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} />
       <TradeHotkeysHost />
       {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
-      <OnboardingTour />
+      <Suspense fallback={null}><OnboardingTour /></Suspense>
       {remotePending.map((d) => (
         <div key={d.id} className="remote-ask">
           <b>New remote sign-in</b> {d.name.slice(0, 80)} from {d.ip} at {new Date(d.at).toLocaleTimeString()}.

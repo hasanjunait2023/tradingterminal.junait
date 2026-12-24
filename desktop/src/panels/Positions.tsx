@@ -13,6 +13,22 @@ import { UnknownOrders } from './UnknownOrders';
 import { digitsFor, formatPrice } from './watchlistRules';
 import { StaleNote, loadError } from './PanelState';
 import { PairIcon } from './PairIcon';
+import { useDialogFocus } from './dialogFocus';
+
+/** Loading card for the lazy Manage modal: same dialog contract as the real
+ * modal (focus trap, Escape closes, card click does not dismiss). */
+function ManageFallback({ onClose }: { onClose: () => void }) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(cardRef, onClose);
+  return (
+    <div className="modal" onClick={onClose}>
+      <div ref={cardRef} className="modal-card wide manage" role="dialog" aria-modal="true" aria-busy="true"
+        aria-label="Manage position" onClick={(e) => e.stopPropagation()}>
+        <div className="muted" style={{ padding: 12 }}>Loading manage panel…</div>
+      </div>
+    </div>
+  );
+}
 
 type Tab = 'open' | 'pending' | 'closed';
 type Which = CloseWhich;
@@ -280,13 +296,7 @@ export function Positions() {
         </table>
       )}
       {managing && (
-        <Suspense fallback={(
-          <div className="modal" onClick={() => setManaging(null)}>
-            <div className="modal-card wide manage" role="dialog" aria-modal="true" aria-busy="true" aria-label="Manage position">
-              <div className="muted" style={{ padding: 12 }}>Loading manage panel…</div>
-            </div>
-          </div>
-        )}>
+        <Suspense fallback={<ManageFallback onClose={() => setManaging(null)} />}>
           <ManagePosition accountId={acc} ticket={managing.ticket} symbol={managing.symbol} onClose={() => setManaging(null)} onChanged={mg.reload} />
         </Suspense>
       )}
