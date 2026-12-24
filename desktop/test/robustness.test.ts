@@ -83,7 +83,7 @@ test('every dock panel, mobile tab, AI column and the app root sit behind a boun
 test('named malformed-payload spots guard their fields', () => {
   const spots: [string, RegExp][] = [
     ['panels/UnknownOrders.tsx', /asArray<Unknown>\(r\?\.orders\)/],
-    ['panels/Journal2.tsx', /asArray\(x\?\.drivers\)/],
+    ['panels/TiltMeter.tsx', /asArray\(x\?\.drivers\)/],
     ['panels/Copier.tsx', /asArray<Follower>\(d\?\.config\?\.followers\)/],
     ['panels/PropTracker.tsx', /asArray\(d\.checks\)/],
     ['panels/AIChat.tsx', /asArray\(s\?\.ai\?\.providers\)/],
