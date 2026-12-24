@@ -27,6 +27,7 @@ from . import news_lock
 from .orderflow import OrderFlowService
 from .orderflow.sources import make_source
 from .alerts import AccountNotifier, AlertService
+from .selfheal import SelfHealer
 from .brokers.base import BrokerError, BrokerOrder
 from .brokers.sim import SimBroker
 from .brokers.worker import InProcessWorker, ProcessWorker, WorkerQueueFull, WorkerQueueTimeout
@@ -183,6 +184,11 @@ class Engine(ResearchMixin):
         self.trade_signals = TradeSignalService(store, settings, self.emit)
         from .sara_bridge import SaraBridgeService  # Sara panel chat via HTTPS relay (propose-only)
         self.sara = SaraBridgeService(store, settings, self.emit)
+        # Self-healing (Boss 2026-12-24): every error classified, deduped,
+        # playbook-recovered and ledgered; warnings centre only, never frontline.
+        self.healer = SelfHealer(store, self.emit)
+        self._stopping = False
+        self._loop_tasks: dict[str, asyncio.Task] = {}
 
     # ----- lifecycle -------------------------------------------------------------
     async def start(self, poll: bool = True) -> None:
@@ -199,12 +205,10 @@ class Engine(ResearchMixin):
             self._seed_latency(rt)
             await self._connect(rt)
         if poll:
-            self._tasks.append(asyncio.create_task(self._poll_loop()))
-            self._tasks.append(asyncio.create_task(self._tick_loop()))
-            self._tasks.append(asyncio.create_task(self._journal_loop()))
-            self._tasks.append(asyncio.create_task(self._alert_loop()))
-            self._tasks.append(asyncio.create_task(self._calendar_loop()))
-            self._tasks.append(asyncio.create_task(self.mcp_guard.run(self.emit)))
+            for name, factory in self._loop_factories().items():
+                self._loop_tasks[name] = asyncio.create_task(factory(), name=f"tt-{name}")
+                self.healer.beat(name)
+            self._tasks.append(asyncio.create_task(self._watchdog_loop(), name="tt-watchdog"))
             self.signals.start()  # relay poller; idle while no relay URL is set
             self.trade_signals.start()  # relay poller; idle until enabled with a relay URL
             self.sara.start()  # Sara bridge flush+reply poller; idle while no relay URL is set
@@ -249,10 +253,11 @@ class Engine(ResearchMixin):
         return {"account_id": account_id, **self.rt(account_id).latency_tracker.summary()}
 
     async def stop(self) -> None:
+        self._stopping = True
         self.signals.stop()
         self.trade_signals.stop()
         self.sara.stop()
-        for t in self._tasks:
+        for t in list(self._tasks) + list(self._loop_tasks.values()):
             t.cancel()
         for t in self._poll_tasks.values():
             t.cancel()
@@ -270,6 +275,8 @@ class Engine(ResearchMixin):
             await asyncio.to_thread(rt.worker.start)
             rt.status, rt.error = "connected", ""
             rt.reconnect_attempts, rt.next_reconnect_at = 0, 0.0
+            self.healer.resolve_account(rt.cfg.id)
+            self.healer.breaker(f"refresh:{rt.cfg.id}").success()
             self._back_online(rt)
             await self.refresh(rt.cfg.id)
         except Exception as e:  # noqa: BLE001
@@ -280,6 +287,7 @@ class Engine(ResearchMixin):
             # (money chapter: self-heal, never wait for a human) but never spawn-stormed
             rt.next_reconnect_at = time.monotonic() + min(30.0, 2.0 ** min(rt.reconnect_attempts, 5))
             log.warning("account %s failed to connect (attempt %d): %s", rt.cfg.id, rt.reconnect_attempts, e)
+            self.healer.record("broker", f"account worker connect failed: {e}", rt.cfg.id)
         finally:
             rt.connecting = False
         self.emit({"type": "account_status", "account_id": rt.cfg.id, "status": rt.status, "error": rt.error})
@@ -332,6 +340,7 @@ class Engine(ResearchMixin):
             if not rt.worker.alive():
                 rt.status, rt.error = "down", str(e)
                 rt.down_since_ms = rt.down_since_ms or now_ms()
+                self.healer.record("broker", f"account worker is not running: {e}", rt.cfg.id)
                 self.emit({"type": "account_status", "account_id": rt.cfg.id, "status": "down", "error": str(e)})
             raise
 
@@ -1331,15 +1340,22 @@ class Engine(ResearchMixin):
             if time.monotonic() >= rt.next_reconnect_at:
                 await self._connect(rt)
             return
+        breaker = self.healer.breaker(f"refresh:{rt.cfg.id}")
+        if not breaker.allow():
+            return  # circuit open: no retry storm; supervisor/probe recovers it
         try:
             await self.refresh(rt.cfg.id)
+            breaker.success()
             if rt.fail_since_ms:
                 rt.fail_since_ms = 0
+                self.healer.resolve_account(rt.cfg.id)
                 self._back_online(rt)
             self._emit_account(rt)
             await self._refresh_instruments(rt)
         except Exception as e:  # noqa: BLE001
+            breaker.failure()
             rt.fail_since_ms = rt.fail_since_ms or now_ms()
+            self.healer.record("broker", f"broker refresh failed: {e}", rt.cfg.id)
             log.debug("refresh %s failed: %s", rt.cfg.id, e)
 
     async def _poll_once(self) -> None:
@@ -1364,15 +1380,43 @@ class Engine(ResearchMixin):
 
         await asyncio.gather(*(one(rt) for rt in list(self.accounts.values())))
 
+    def _loop_factories(self) -> dict[str, Callable[[], Any]]:
+        return {"poll": self._poll_loop, "tick": self._tick_loop, "journal": self._journal_loop,
+                "alert": self._alert_loop, "calendar": self._calendar_loop,
+                "mcp_guard": lambda: self.mcp_guard.run(self.emit)}
+
+    async def _watchdog_loop(self) -> None:
+        """Watchdog supervisor: a crashed engine loop is restarted within
+        seconds, ledgered as an incident, and resolved on restart — Boss
+        never sees a silently dead guard/poll/tick loop."""
+        while not self._stopping:
+            await asyncio.sleep(2.0)
+            self.healer.beat("watchdog")
+            for name, factory in self._loop_factories().items():
+                task = self._loop_tasks.get(name)
+                if task is None or not task.done() or self._stopping:
+                    continue
+                exc = None if task.cancelled() else task.exception()
+                inc = self.healer.record("engine", f"{name} loop crashed: {exc or 'ended unexpectedly'}",
+                                         category="loop_crash")
+                self._loop_tasks[name] = asyncio.create_task(factory(), name=f"tt-{name}")
+                self.healer.beat(name)
+                self.healer.resolve("engine", "loop_crash", "",
+                                    f"{name} loop restarted by watchdog",
+                                    fingerprint=inc["fingerprint"])
+                log.warning("watchdog restarted %s loop", name)
+
     async def _poll_loop(self) -> None:
         while True:
+            self.healer.beat("poll")
             try:
                 await self._poll_once()
                 self.kick_manager()
                 keepawake.update(any(rt.positions for rt in self.accounts.values()))  # no Windows sleep while exposed
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 - one bad pass must never end polling (equity guard, manager)
+            except Exception as e:  # noqa: BLE001 - one bad pass must never end polling (equity guard, manager)
+                self.healer.record("engine", f"poll loop pass failed: {e}", category="loop_crash")
                 log.exception("poll pass failed; the next pass runs in 0.5 s")
             await asyncio.sleep(0.5)
 
@@ -1384,6 +1428,7 @@ class Engine(ResearchMixin):
         small batches. The old serial sweep of all ~45 subs saturated the account
         pipe and chart bars queued behind it (blank chart, 2026-12-22 night)."""
         while True:
+            self.healer.beat("tick")
             subs = list(self._tick_subs)
             chart = [k for k in subs if k in self._chart_subs]
             rest = [k for k in subs if k not in self._chart_subs]
@@ -1412,27 +1457,32 @@ class Engine(ResearchMixin):
 
     async def _alert_loop(self) -> None:
         while True:
+            self.healer.beat("alert")
             try:
                 await self.alerts.check_all()
             except Exception as e:  # noqa: BLE001
+                self.healer.record("engine", f"alert loop pass failed: {e}", category="loop_crash")
                 log.warning("alert pass failed: %s", e)
             await asyncio.sleep(2.0)
 
     async def _calendar_loop(self) -> None:
         """Keep the calendar fresh and the risk engine's news lock fed with high-impact events."""
         while True:
+            self.healer.beat("calendar")
             try:
                 cal = await self.market.calendar()
                 syms = sorted({rt.canonical(s) for rt in self.accounts.values() for s in rt.instruments} | {s for (_, s) in self._tick_subs})
                 ok = self.market.calendar_ok()
                 self.news = market.lock_events(cal, syms or ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY"]) if ok else None
             except Exception as e:  # noqa: BLE001
+                self.healer.record("engine", f"calendar loop failed: {e}", category="loop_crash")
                 log.warning("calendar loop: %s", e)
             await asyncio.sleep(600)
 
 
     async def _journal_loop(self) -> None:
         while True:
+            self.healer.beat("journal")
             for rt in list(self.accounts.values()):
                 if rt.status == "connected":
                     try:

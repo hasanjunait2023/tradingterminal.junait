@@ -268,8 +268,18 @@ def register(app: FastAPI, engine: Any, deps: list[Any], settings_file: Any = No
 
     @app.get("/reliability/status", dependencies=deps)
     async def status():
+        healer = getattr(engine, "healer", None)
         return {"keep_awake": keepawake.status(), "backups": sched.status() if sched else None,
-                "report_ok": rel.report["ok"] if rel.report else None}
+                "report_ok": rel.report["ok"] if rel.report else None,
+                "self_heal": healer.status() if healer else None}
+
+    @app.get("/reliability/incidents", dependencies=deps)
+    async def incidents(limit: int = 100):
+        """Self-healing incident ledger: every error, its playbook, recovery
+        time and regression flag (Boss 2026-12-24 — never repetitive)."""
+        healer = getattr(engine, "healer", None)
+        return {"incidents": healer.incidents(max(1, min(limit, 500))) if healer else [],
+                "status": healer.status() if healer else None}
 
     inner = app.router.lifespan_context
 

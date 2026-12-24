@@ -246,6 +246,15 @@ onEvent((e: EngineEvent) => {
       }
       break;
     }
+    case 'incident': {
+      // Self-healing incident: warnings centre ONLY (never frontline, no
+      // sound). One deduped entry per episode; recovery clears it.
+      const key = `incident:${e.fingerprint}`;
+      if (e.status === 'resolved') { resolveWarn(key); break; }
+      warn(`Self-healing: ${e.message}`, e.severity === 'high' ? 'high' : 'warn',
+           { key, source: 'self-heal', detail: e.playbook });
+      break;
+    }
     case 'account_status': {
       const a = state.accounts[e.account_id];
       if (a) setState({ accounts: { ...state.accounts, [a.id]: { ...a, status: e.status, error: e.error } } });
