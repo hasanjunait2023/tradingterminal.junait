@@ -702,7 +702,7 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
   if (i1 > i0 && mainW > 220 && mainH > 60) {
     const stops = stopsForDim(dim);
     const lw = 96, lx = 6, ly = mainH - 22;
-    const label = `0 → ${fmtExactQty(cache.scale)}${dim > 0 ? ` · dim ${Math.round(dim * 100)}%` : ''}`;
+    const label = `0 → ${fmtExactQty(cache.scale)} (p97, saturates above; hover = exact)${dim > 0 ? ` · dim ${Math.round(dim * 100)}%` : ''}`;
     ctx.font = '10px Inter, system-ui, sans-serif';
     // background sized to the measured label: a large exact scale never spills past it
     ctx.fillStyle = '#000000a8'; ctx.fillRect(lx, ly - 4, lw + 16 + ctx.measureText(label).width, 20);
