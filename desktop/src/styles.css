@@ -422,7 +422,7 @@ th.pick-col + th, td.pick-col + td { text-align:left; }
 .chart-col:fullscreen { background:var(--panel); }
 /* redundant dock "Chart" tab hidden when the group holds only the chart:
    the pair-tab bar above is the chart's header (Boss 2026-12-24) */
-.dock .tt-solo-chart > .dv-tabs-and-actions-container { display:none !important; }
+.dock .tt-solo-chart .dv-tabs-and-actions-container { display:none !important; }
 /* right panel minimized to a vertical icon rail (Boss 2026-12-24) */
 .dock { position:relative; }
 .right-rail { position:absolute; top:0; right:0; bottom:0; width:46px; z-index:30;

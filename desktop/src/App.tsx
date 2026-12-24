@@ -169,7 +169,9 @@ function markSoloChartGroup(api: DockviewApi) {
     const el: HTMLElement | undefined = group?.element ?? group?.api?.element;
     if (!el?.classList) return;
     const ids: string[] = (group.panels ?? group.model?.panels ?? []).map((p: any) => p.id);
-    el.classList.toggle('tt-solo-chart', ids.length === 1 && ids[0] === 'chart');
+    const solo = ids.length === 1 && ids[0] === 'chart';
+    el.classList.toggle('tt-solo-chart', solo);
+    el.closest?.('.dv-groupview')?.classList.toggle('tt-solo-chart', solo);
   } catch { /* dockview internals moved: tab strip simply stays */ }
 }
 
