@@ -15,7 +15,7 @@ function wave(type: string, label: string, labels: string[], group = 'patterns',
     style: closedFill ? { fill: 'rgba(41,98,255,0.12)' } : undefined,
     settings: closedFill ? [...LINE_FIELDS, ...FILL_FIELDS] : [...LINE_FIELDS],
     shapes: (c: any) => {
-      const pts = c.points as P[];
+      const pts = (c.points as P[]).slice(0, labels.length); // extra anchors must not make undefined labels
       if (pts.length < 2) return [];
       const out: any[] = [path(pts, false)];
       if (closedFill && pts.length >= 4) out.unshift(path(pts, true, { stroke: null, fill: true, hit: false }));

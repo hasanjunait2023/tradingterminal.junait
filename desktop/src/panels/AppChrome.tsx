@@ -16,12 +16,22 @@ import { useDialogFocus } from './dialogFocus';
 // ----- bottom status bar: equity, free margin, balance, margin, margin level, total P/L -----
 export function DiskGuard() {
   const [disk, setDisk] = useState<{ free_bytes: number; level: string } | null>(null);
+  const [diskErr, setDiskErr] = useState('');
   useEffect(() => {
     let alive = true;
-    const load = () => api('/disk').then((d) => { if (alive) setDisk(d); }).catch(() => {});
+    const load = () => api('/disk').then((d) => { if (!alive) return;
+        if (typeof d?.level === 'string') { setDisk(d); setDiskErr(''); }
+        else setDiskErr('the engine answer was unreadable');
+      }).catch((e) => { if (alive) setDiskErr(e.message); });
     load(); const t = setInterval(load, 60_000);
     return () => { alive = false; clearInterval(t); };
   }, []);
+  useEffect(() => {
+    // A failed disk check is not "disk fine": one warnings-centre entry
+    // (never frontline), replaced in place by key on the next failure.
+    if (diskErr) warn(`Disk check could not be loaded (${diskErr}) — free space is unknown, not confirmed fine.`,
+      'warn', { source: 'Disk', key: 'disk-unknown' });
+  }, [diskErr]);
   useEffect(() => {
     if (!disk || disk.level === 'ok' || disk.level === 'unknown') return;
     const gib = (disk.free_bytes / 1073741824).toFixed(1);
@@ -37,14 +47,18 @@ export function StatusBar() {
   const connected = useApp((s) => s.connected);
   // which commit is running (engine /health build stamp); warns if not repo HEAD
   const [build, setBuild] = useState<BuildInfo | null>(null);
+  const [buildErr, setBuildErr] = useState('');
   useEffect(() => {
     if (!connected) return;
     let live = true;
-    api('/health').then((h) => { if (live) setBuild(h?.build ?? null); }).catch(() => {});
+    api('/health').then((h) => { if (live) { setBuild(h?.build ?? null); setBuildErr(''); } })
+      .catch((e) => { if (live) setBuildErr(e.message); });
     return () => { live = false; };
   }, [connected]);
   const stale = staleWarning(build);
-  const buildSpan = <span className={stale ? 'warn' : 'muted'} title={stale ?? 'Commit this build is running (docs/PACKAGING.md)'}>{buildLabel(build)}{stale ? ' ⚠ stale' : ''}</span>;
+  const buildSpan = <span className={stale ? 'warn' : 'muted'} title={stale ?? (buildErr
+    ? `Build check could not be loaded (${buildErr}) — which commit is running is unknown.`
+    : 'Commit this build is running (docs/PACKAGING.md)')}>{buildErr && !build ? 'build check failed' : buildLabel(build)}{stale ? ' ⚠ stale' : ''}</span>;
   if (!a) return <footer className="statusbar"><span className="muted">{connected ? 'No account yet' : 'Engine not connected'}</span>{buildSpan}<span className="spacer" /><a className="credit" href="https://github.com/LuxAlgo/Vela" target="_blank" rel="noreferrer">Charts by Vela™ (LuxAlgo)</a></footer>;
   const cur = a.currency ?? '';
   const f = (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -88,13 +102,14 @@ export function Bell() {
     if (!open) return;
     setState({ unread: 0 });
     const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener('mousedown', off);
-    return () => window.removeEventListener('mousedown', off);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('mousedown', off); window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', off); window.removeEventListener('keydown', onKey); };
   }, [open]);
   const shown = list.filter((n) => filter === 'all' || n.kind === filter).slice(0, 100);
   return (
     <div className="bell" ref={ref}>
-      <button aria-label="Notifications" title="Notifications" onClick={() => setOpen(!open)}><Icon name="bell" />{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</button>
+      <button aria-label="Notifications" title="Notifications" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="bell" />{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</button>
       {open && (
         <div className="bell-panel">
           <div className="panel-bar">
@@ -162,12 +177,13 @@ export function AppMenu({ onShortcuts }: { onShortcuts: () => void }) {
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener('mousedown', off);
-    return () => window.removeEventListener('mousedown', off);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('mousedown', off); window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', off); window.removeEventListener('keydown', onKey); };
   }, [open]);
   return (
     <div className="appmenu" ref={ref}>
-      <button aria-label="Menu" title="Menu" onClick={() => setOpen(!open)}><Icon name="menu" /></button>
+      <button aria-label="Menu" title="Menu" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}><Icon name="menu" /></button>
       {open && (
         <div className="menu right">
           <button type="button" className="menu-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>Theme <span className="muted">{theme === 'dark' ? 'Dark' : 'Light'} <span className="kbd">Alt+T</span></span></button>

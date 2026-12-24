@@ -94,8 +94,10 @@ export const PANEL_COMMANDS: Command[] = [
   ['strength', 'Currency strength', 'strength meter'], ['orderflow', 'Order flow', 'footprint dom tape atas'],
   ['venues', 'Multi-venue', 'binance bybit okx venues'], ['derivs', 'Crypto derivatives', 'funding open interest'],
   ['technicals', 'Technicals', 'ratings pivots indicators summary'], ['calculator', 'Calculator', 'position size pip value risk'],
+  ['options', 'Options P&L', 'options call put strike break-even implied volatility heatmap theoretical'],
   ['prop', 'Prop firm tracker', 'prop firm challenge drawdown'], ['copier', 'Trade copier', 'copy trades accounts'],
   ['data', 'Data manager', 'local market data download history'],
+  ['tiles', 'Tiles', 'pine tiles table chart script output bottom panel'],
 ].map(([panelId, title, keywords]) => ({
   id: `panel:${panelId}`, kind: 'panel' as const, panelId, title, label: `Open ${title}`, keywords,
 }));

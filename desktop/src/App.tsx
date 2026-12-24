@@ -25,11 +25,13 @@ const Strength = lazyPanel(() => import('./panels/MarketPanels'), 'Strength');
 const CryptoDerivs = lazyPanel(() => import('./panels/MarketPanels'), 'CryptoDerivs');
 const Technicals = lazyPanel(() => import('./panels/Technicals'), 'Technicals');
 const Calculator = lazyPanel(() => import('./panels/Calculator'), 'Calculator');
+const OptionsPnl = lazyPanel(() => import('./panels/OptionsPnl'), 'OptionsPnl');
 const OrderFlowPanel = lazyPanel(() => import('./orderflow/OrderFlow'), 'OrderFlowPanel');
 const MultiVenuePanel = lazyPanel(() => import('./orderflow/MultiVenue'), 'MultiVenuePanel');
 const PropTracker = lazyPanel(() => import('./panels/PropTracker'), 'PropTracker');
 const Copier = lazyPanel(() => import('./panels/Copier'), 'Copier');
 const DataManager = lazyPanel(() => import('./panels/DataManager'), 'DataManager');
+const PineTiles = lazyPanel(() => import('./panels/PineTiles'), 'PineTiles');
 import { Watchlist } from './panels/Watchlist';
 import { OnboardingTour } from './panels/OnboardingTour';
 import { CommandBar } from './panels/CommandBar';
@@ -37,36 +39,53 @@ import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
 import { dismissToast, answerRemote, useApp } from './lib/store';
 import { BottomChevron, BottomPanelBar } from './panels/BottomPanelBar';
-import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
+import { ErrorBoundary } from './panels/ErrorBoundary';
+import { BOTTOM_COLLAPSED_HEIGHT, bottomTargetHeight, clampBottomHeight, parseBottomPanel, serializeBottomPanel, tilesMigrationRef, toggleBottomPanel, type BottomPanelState } from './panels/bottomPanel';
 
 // Fallback fills the panel so a first-open chunk load never shifts layout.
 const panelFallback = <div className="muted" style={{ padding: 12, height: '100%', boxSizing: 'border-box' }}>Loading…</div>;
 const split = (C: React.ComponentType<any>): React.FC<IDockviewPanelProps> =>
   () => <Suspense fallback={panelFallback}><C /></Suspense>;
 
+// Every dock panel sits behind an error boundary (robustness audit
+// 2026-12-23): a malformed engine payload stops that panel with a calm
+// Retry card instead of blanking the whole terminal.
+const PANEL_NAMES: Record<string, string> = {
+  chart: 'Chart', grid4: 'Charts', ticket: 'Order', positions: 'Positions',
+  journal: 'Journal', ai: 'AI', watchlist: 'Watchlist', calendar: 'Calendar',
+  news: 'News', backtest: 'Strategy tester', alerts: 'Alerts', screener: 'Screener',
+  strength: 'Strength', orderflow: 'Order flow', venues: 'Multi-venue',
+  derivs: 'Crypto derivatives', technicals: 'Technicals', calculator: 'Calculator',
+  prop: 'Prop firm', copier: 'Copier', data: 'Data manager', tiles: 'Tiles', options: 'Options P&L',
+};
+const guarded = (id: string, C: React.FC<IDockviewPanelProps>): React.FC<IDockviewPanelProps> =>
+  (props) => <ErrorBoundary name={PANEL_NAMES[id] ?? id}><C {...props} /></ErrorBoundary>;
+
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
-  chart: () => <ChartPanel />,
-  grid4: () => <ChartPanel layout="4" />,
-  ticket: () => <OrderTicket />,
-  positions: () => <Positions />,
-  journal: split(Journal),
+  chart: guarded('chart', () => <ChartPanel />),
+  grid4: guarded('grid4', () => <ChartPanel layout="4" />),
+  ticket: guarded('ticket', () => <OrderTicket />),
+  positions: guarded('positions', () => <Positions />),
+  journal: guarded('journal', split(Journal)),
   // kept registered only so a pre-2026-12-22 saved layout still parses; load() removes it (AI lives left now)
-  ai: () => <Suspense fallback={null}><AIChat /></Suspense>,
-  watchlist: () => <Watchlist />,
-  calendar: split(Calendar),
-  news: split(News),
-  backtest: split(StrategyTester),
-  alerts: split(Alerts),
-  screener: split(Screener),
-  strength: split(Strength),
-  orderflow: split(OrderFlowPanel),
-  venues: split(MultiVenuePanel),
-  derivs: split(CryptoDerivs),
-  technicals: split(Technicals),
-  calculator: split(Calculator),
-  prop: split(PropTracker),
-  copier: split(Copier),
-  data: split(DataManager),
+  ai: guarded('ai', () => <Suspense fallback={null}><AIChat /></Suspense>),
+  watchlist: guarded('watchlist', () => <Watchlist />),
+  calendar: guarded('calendar', split(Calendar)),
+  news: guarded('news', split(News)),
+  backtest: guarded('backtest', split(StrategyTester)),
+  alerts: guarded('alerts', split(Alerts)),
+  screener: guarded('screener', split(Screener)),
+  strength: guarded('strength', split(Strength)),
+  orderflow: guarded('orderflow', split(OrderFlowPanel)),
+  venues: guarded('venues', split(MultiVenuePanel)),
+  derivs: guarded('derivs', split(CryptoDerivs)),
+  technicals: guarded('technicals', split(Technicals)),
+  calculator: guarded('calculator', split(Calculator)),
+  options: guarded('options', split(OptionsPnl)),
+  prop: guarded('prop', split(PropTracker)),
+  copier: guarded('copier', split(Copier)),
+  data: guarded('data', split(DataManager)),
+  tiles: guarded('tiles', split(PineTiles)),
 };
 
 // Preset layouts. The user's own arrangement of each workspace is saved and restored.
@@ -87,6 +106,7 @@ function preset(api: DockviewApi, ws: string) {
   }
   if (ws === 'quant') {
     api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester' });
+    api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: 'backtest', direction: 'within' }, inactive: true });
     api.addPanel({ id: 'chart', component: 'chart', title: 'Chart', position: { referencePanel: 'backtest', direction: 'right' } });
     api.addPanel({ id: 'screener', component: 'screener', title: 'Screener', position: { referencePanel: 'backtest', direction: 'below' }, initialHeight: 260 });
     api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'screener', direction: 'within' } });
@@ -121,11 +141,13 @@ function preset(api: DockviewApi, ws: string) {
   api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'calculator', component: 'calculator', title: 'Calculator', position: { referencePanel: 'ticket', direction: 'within' } });
+  api.addPanel({ id: 'options', component: 'options', title: 'Options P&L', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 180 });
   api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'prop', component: 'prop', title: 'Prop firm', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'copier', component: 'copier', title: 'Copier', position: { referencePanel: 'positions', direction: 'within' } });
+  api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: 'positions', direction: 'within' } });
   api.getPanel('ticket')?.api.setActive();
   api.getPanel('positions')?.api.setActive();
 }
@@ -147,12 +169,22 @@ export function App() {
     const api = apiRef.current;
     if (!api) return;
     const saved = localStorage.getItem(`tt.layout.${ws}`);
+    let restored = false;
     try {
-      if (saved) api.fromJSON(JSON.parse(saved)); else preset(api, ws);
+      if (saved) { api.fromJSON(JSON.parse(saved)); restored = true; } else preset(api, ws);
     } catch { preset(api, ws); }
     // AI moved to its own left panel (2026-12-22): drop it from any saved dock layout
     const stray = api.getPanel('ai');
     if (stray) api.removePanel(stray);
+    // Tiles tab (2026-12-24): a layout saved before it existed never gains it from
+    // the preset, so add it once into the bottom group (positions, else the quant
+    // strategy tester), inactive so the restored tab stays front. Once only per
+    // workspace: closing the tab afterwards sticks instead of resurrecting.
+    if (restored && !localStorage.getItem(`tt.layout.tilesMigrated.${ws}`)) {
+      const ref = tilesMigrationRef(api.panels.map((p) => p.id));
+      if (ref) api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: ref, direction: 'within' }, inactive: true });
+      if (ref || api.getPanel('tiles')) localStorage.setItem(`tt.layout.tilesMigrated.${ws}`, '1');
+    }
   }, []);
 
   const bottomGroup = useCallback(() => {
@@ -238,7 +270,7 @@ export function App() {
     });
     e.api.onDidActivePanelChange((ev: any) => {
       const id = ev?.panel?.id;
-      if (id && ['positions', 'journal', 'backtest', 'prop', 'copier'].includes(id) && id !== bottomRef.current.tab) {
+      if (id && ['positions', 'journal', 'backtest', 'prop', 'copier', 'tiles'].includes(id) && id !== bottomRef.current.tab) {
         saveBottom({ ...bottomRef.current, tab: id });
       }
     });
@@ -319,9 +351,11 @@ function LeftAiPanel({ state, mounted, onToggle, onResize }: {
       </nav>
       {mounted && (
         <aside ref={ref} className="ai-left" style={{ width: state.width, display: state.open ? undefined : 'none' }} aria-label="AI">
-          <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}>
-            <AIChat />
-          </Suspense>
+          <ErrorBoundary name="AI">
+            <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}>
+              <AIChat />
+            </Suspense>
+          </ErrorBoundary>
           <div className="ai-left-grip" role="separator" aria-orientation="vertical" title="Drag to resize"
             onPointerDown={drag} onDoubleClick={() => onResize(360)} />
         </aside>
@@ -335,12 +369,12 @@ function MobileView() {
   const [tab, setTab] = useState('chart');
   const tabs: [string, string, React.ReactNode][] = [
     ['chart', 'Chart', <ChartPanel />], ['ticket', 'Order', <OrderTicket />], ['positions', 'Positions', <Positions />],
-    ['tech', 'Technicals', <Technicals />], ['calc', 'Calc', <Calculator />],
+    ['tech', 'Technicals', <Technicals />], ['calc', 'Calc', <Calculator />], ['options', 'Options', <OptionsPnl />],
     ['ai', 'AI', <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading AI…</div>}><AIChat /></Suspense>], ['alerts', 'Alerts', <Alerts />], ['calendar', 'News', <Calendar />], ['journal', 'Journal', <Journal />],
   ];
   return (
     <div className="mobile">
-      <div className="mobile-body"><Suspense fallback={panelFallback}>{tabs.find((t) => t[0] === tab)![2]}</Suspense></div>
+      <div className="mobile-body"><ErrorBoundary key={tab} name={tabs.find((t) => t[0] === tab)![1]}><Suspense fallback={panelFallback}>{tabs.find((t) => t[0] === tab)![2]}</Suspense></ErrorBoundary></div>
       <nav className="mobile-tabs">{tabs.map(([id, label]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>)}</nav>
     </div>
   );

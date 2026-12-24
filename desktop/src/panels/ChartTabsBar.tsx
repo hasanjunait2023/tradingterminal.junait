@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { getState } from '../lib/store';
 import { StaleNote, loadError } from './PanelState';
 import { LAYOUT_ROWS, type ChartTab, type LinkState, type TabsState } from './chartTabs';
+import { moveFavourite, toggleFavourite, toolLabel, toolShortLabel } from './drawingTools';
 
 const FALLBACK_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD',
   'EURGBP', 'EURJPY', 'GBPJPY', 'XAGUSD', 'BTCUSD', 'ETHUSD', 'USOIL', 'US30', 'NAS100', 'SPX500'];
@@ -19,6 +20,11 @@ interface Props {
   onMove: (id: string, to: number) => void;
   onLayout: (layoutId: string) => void;
   onLinks: (links: LinkState) => void;
+  // Drawing favourites live in this bar (not over the chart): the floating bar
+  // covered Vela's own toolbar (symbol search, timeframe, Indicators).
+  favs?: string[];
+  onFavs?: (favs: string[]) => void;
+  onFavArm?: (tool: string) => void;
 }
 
 export function ChartTabsBar(p: Props) {
@@ -81,6 +87,21 @@ export function ChartTabsBar(p: Props) {
         <button type="button" className="tt-tab-add" title="Open a symbol in a new tab" onClick={openPicker}>+</button>
       </div>
 
+      {p.favs && p.favs.length > 0 && (
+        <div className="fav-tools fav-inline" aria-label="Favourite drawing tools">
+          <span className="fav-star" aria-hidden>★</span>
+          {p.favs.map((t, i) => (
+            <span key={t} className="fav-tool" draggable
+              onDragStart={(e) => e.dataTransfer.setData('text/plain', t)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); p.onFavs?.(moveFavourite(p.favs!, e.dataTransfer.getData('text/plain'), i)); }}>
+              <button title={toolLabel(t)} onClick={() => p.onFavArm?.(t)}>{toolShortLabel(t)}</button>
+              <button className="fav-x" title={`Remove ${toolLabel(t)} from favourites`}
+                onClick={() => p.onFavs?.(toggleFavourite(p.favs!, t))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
       <div className="tt-tabsbar-right">
         <button type="button" className="tt-layout-btn" title="Chart layout + link charts"
           onClick={() => { setMenu((v) => !v); setPicker(false); }}>
@@ -111,7 +132,7 @@ export function ChartTabsBar(p: Props) {
               {row.presets.map((preset) => (
                 <button key={preset.id} type="button" title={preset.label}
                   className={`tt-layout-preset${preset.id === p.layoutId ? ' active' : ''}`}
-                  onClick={() => p.onLayout(preset.id)}>
+                  onClick={() => { p.onLayout(preset.id); setMenu(false); }}>
                   <LayoutGlyph id={preset.id} cells={preset.cells} />
                 </button>
               ))}

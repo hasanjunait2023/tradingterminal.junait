@@ -57,3 +57,14 @@ button.rec-on { border-color:var(--bad); background:color-mix(in srgb, var(--bad
 .of-tape-bar label { display:inline-flex; align-items:center; gap:4px; color:var(--muted); }
 .of-tape-bar select { padding:2px 4px; }
 .of-tape-label { color:var(--warn); max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* order-flow toolbar density: one wrap row at most in the flow workspace;
+   the keyboard hint yields first (it also lives in button titles) */
+.of-panel .panel-bar { row-gap:4px; }
+.of-panel .panel-bar select { max-width:158px; }
+@media (max-width: 1800px) { .of-hint { display:none; } }
+@media (max-width: 1500px) {
+  .of-panel .panel-bar { gap:4px; padding:0 6px; }
+  .of-panel .panel-bar button, .of-panel .panel-bar select, .of-panel .panel-bar input { padding:2px 5px; font-size:12px; }
+  .of-panel .panel-bar select { max-width:118px; }
+}

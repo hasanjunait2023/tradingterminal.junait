@@ -1,1 +1,18 @@
-{"note":"Measured 2026-12-23 on pc-fixes @ 6feda25 (Linux; engine Python 3.12, coverage.py 7.18.0/pytest-cov 7.1.0; desktop Node v24.22.1). See docs/COVERAGE.md for scope and the ratchet rule: raise when coverage genuinely grows, never lower silently. Engine run was 6-shard under heavy machine load: 819 passed, 20 failed, 1 error (timing/load-sensitive and worktree git-ancestry tests; one pre-existing stale contract.generated.ts) -- all 65 test files ran, so the baseline is a slight under-measure; a green CI run should meet or exceed it. Re-baseline from the first green full run.","sections":{"desktop":{"branch_pct":81.86,"files":58,"function_pct":93.1,"line_pct":94.76,"tolerance_pp":2.0},"engine":{"branch_pct":75.97,"files":100,"line_pct":86.07,"tolerance_pp":2.0}}}
+{
+  "note": "Desktop re-baselined 2026-12-24 on tt/coverage-rebaseline @ eb23b1a (local Linux green run, Node v24.22.1, 435/435 tests pass; NOT a CI run -- GitHub CI has still not run this gate). Line/branch/files ratcheted up to measured (95.02/82.94/67 files); function measured 92.88 vs previous floor 93.10, floor kept (never lower silently; within 2pp tolerance). Engine baseline unchanged from 2026-12-23 pc-fixes @ 6feda25 red-under-load measurement: coverage.py/pytest-cov not present in any local venv on 2026-12-24, so no engine re-measure; engine re-baseline still owed on first green run with tooling. See docs/COVERAGE.md.",
+  "sections": {
+    "desktop": {
+      "branch_pct": 82.94,
+      "files": 67,
+      "function_pct": 93.1,
+      "line_pct": 95.02,
+      "tolerance_pp": 2.0
+    },
+    "engine": {
+      "branch_pct": 75.97,
+      "files": 100,
+      "line_pct": 86.07,
+      "tolerance_pp": 2.0
+    }
+  }
+}

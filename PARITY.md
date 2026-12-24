@@ -19,9 +19,9 @@ is the only way to claim the top tier, and it must be backed by a PASS in `docs/
 | browser-test | Exercised by a headless-Chrome `tests-ui/` script; not on his PC | 3 |
 | pending-boss | Cannot be checked without his PC, account, demo, GPU or keys (VERIFY-ON-PC) | 6 |
 | vela | Via the external Vela 0.11.4 library, not code in this repo; spot-check pending | 191 |
-| code | Code present in this repo (unit-tested where STATUS.md says so); not yet seen on his PC | 198 |
+| code | Code present in this repo (unit-tested where STATUS.md says so); not yet seen on his PC | 200 |
 
-Honest reading: 388 ✅ = built/available, **0 individually GUI-verified on his PC yet**; the GUI
+Honest reading: 392 ✅ = built/available, **0 individually GUI-verified on his PC yet**; the GUI
 checks in `docs/PC_SETUP_AGENT.md` (V-APP-*/V-DEMO-*) are still PENDING BOSS, and automated PC
 smoke passes in VERIFY_LOG (MT5 connect, demo bench orders, feeds, packaging) do not upgrade a
 row to gui-verified. The browser-test count is a floor (only rows naming their test); STATUS.md
@@ -46,11 +46,11 @@ run `python scripts/parity_counts.py --check` after changing any row.
 
 | Area | Items | ✅ | 🟡 | 🔧 | ❌ |
 | --- | --- | --- | --- | --- | --- |
-| Technical indicators | 152 | 148 | 2 | 0 | 2 |
+| Technical indicators | 152 | 149 | 1 | 0 | 2 |
 | Crypto derivatives and on-chain data | 5 | 3 | 1 | 0 | 1 |
 | Chart types | 21 | 21 | 0 | 0 | 0 |
 | Drawing tools | 84 | 84 | 0 | 0 | 0 |
-| Platform features | 34 | 28 | 3 | 0 | 3 |
+| Platform features | 36 | 31 | 2 | 0 | 3 |
 | Reference terminals (Pravex, Exness Web Terminal, Junait's TradingView chart) | 28 | 28 | 0 | 0 | 0 |
 | Open-source survey ideas | 18 | 18 | 0 | 0 | 0 |
 | Trade management and account protection | 19 | 19 | 0 | 0 | 0 |
@@ -58,9 +58,9 @@ run `python scripts/parity_counts.py --check` after changing any row.
 | AI assistant | 25 | 25 | 0 | 0 | 0 |
 | Operations and reliability | 10 | 7 | 3 | 0 | 0 |
 | Journal | 5 | 5 | 0 | 0 | 0 |
-| **Total** | 404 | 388 | 10 | 0 | 6 |
+| **Total** | 406 | 392 | 8 | 0 | 6 |
 
-TradingView parity alone (first five areas): 296 items, 284 ✅, 6 🟡, 6 ❌.
+TradingView parity alone (first five areas): 298 items, 288 ✅, 4 🟡, 6 ❌.
 
 Vela also has indicators TradingView lists under other names or not at all: chaikin-volatility, gator-oscillator, intraday-intensity, schaff-trend-cycle, ttm-squeeze, volume-flow-indicator, elder-ray.
 
@@ -109,7 +109,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Correlation Coefficient | ✅ present | correlation-coefficient |
 | Correlation - Log | ✅ present | correlation-log |
 | Cumulative Volume Delta | ✅ present | order-flow panel (real trades: crypto, CME via Rithmic) + tt.cvd tick-rule estimate on CFDs |
-| Cumulative Volume Index | 🟡 partial | tt.cumulative-volume-index over a basket (no exchange breadth) |
+| Cumulative Volume Index | ✅ present | tt.cumulative-volume-index over a basket of your symbols (cumulative advancing minus declining volume, Raw or Normalised by each symbol's mean volume; no exchange breadth exists on FX/crypto, the basket is the breadth) |
 | Detrended Price Oscillator | ✅ present | detrended-price-oscillator |
 | Directional Movement (DMI) | ✅ present | average-directional-index (DI+/DI-) |
 | Donchian Channels | ✅ present | donchian-channels |
@@ -363,11 +363,13 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Chart & indicator templates | ✅ present | Vela presets |
 | Indicator on indicator | ✅ present | tt.indicator-on-indicator (MA/BB/stdev/linreg on RSI, CCI, ATR, OBV...); any chain in Pine |
 | Pine Editor | ✅ present | CodeMirror editor + PineTS worker, Ctrl+Enter runs on the chart |
+| Pine Tiles (script table/chart tiles in bottom panel, Dec 2026) | ✅ present | Tiles bottom tab, up to 3 tiles; literal tile.table()/tile.chart() syntax expanded onto the plot channel before PineTS (display=display.none) plus the tile:chart:/tile:table: plot-title API; snapshot of last script run, re-run refreshes (not per-tick) |
+| Options P&L drawings (long/short call/put heatmap, Dec 2026) | ✅ present | Options P&L panel: Black-Scholes theoretical heatmap price x days, strike/break-even markers, PoP; manual inputs, no options feed, no orders |
 | Pine Script indicators (open-source scripts) | 🟡 partial | PineTS v5/v6; v6 experimental, some built-ins missing |
 | Invite-only / protected scripts | ❌ not possible free | source is hidden by TradingView |
 | Strategy Tester (list of trades, metrics, equity) | ✅ present | Strategy tester panel: Pine strategies and engine rule backtests |
 | Deep backtesting / bar magnifier | ✅ present | engine backtester with a 1-minute bar magnifier |
-| Built-in strategies (TV's Pine strategy library) | 🟡 partial | 34 bundled strategy templates (8 originals + 26 classic: trend, breakout, reversal, candle; incl. Ichimoku cloud, EMA pullback, opening range, OBV breakout, BB/Keltner squeeze, VWAP reversion, CCI and RSI(2) reversion), 36 Pine templates with the 2 indicators, 9 engine rule templates backtest-checked in pytest; any other open-source Pine strategy can be pasted |
+| Built-in strategies (TV's Pine strategy library) | ✅ present | 42 bundled strategy templates (8 originals + 34 classic: trend, breakout, reversal, candle, oscillator; incl. Ichimoku cloud, EMA pullback, opening range, OBV breakout, BB/Keltner squeeze, VWAP reversion, CCI and RSI(2) reversion, Chaikin oscillator, Elder impulse, Envelopes, Hull cross, Williams %R, Stochastic RSI, Aroon and ADX/DI cross), 44 Pine templates with the 2 indicators, 9 engine rule templates backtest-checked in pytest; any other open-source Pine strategy can be pasted |
 | Alerts: price, indicator, drawing, multi-condition | ✅ present | engine alert service + Alerts panel |
 | Alert delivery: app, sound, Telegram, webhook | ✅ present | toast + sound, Telegram bot, https webhook |
 | Screener (forex/crypto) | ✅ present | Screener panel over your MT5 symbols |
@@ -533,7 +535,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Weekly auto review (plain arithmetic, per ISO week) | ✅ present | `journal_review.py`, `GET /journal/reviews`; Journal > Weekly review |
 
 ## What is left
-- 🟡 Breadth indicators (A/D ratio, CVI) use a basket of your own symbols: FX and crypto have no exchange breadth.
+- Breadth indicators (A/D ratio/bars/line, CVI) use a basket of your own symbols: FX and crypto have no exchange breadth, so the basket is the breadth (stated on each row).
 - 🟡 Rob Booker scripts and other TradingView library strategies: paste their open-source Pine into the Pine Editor.
 - 🟡 Pine v6: PineTS covers most built-ins; a script using a missing one shows the error in the editor.
 - 🟡 On-chain metrics and news: only free sources (basic chain stats, RSS).

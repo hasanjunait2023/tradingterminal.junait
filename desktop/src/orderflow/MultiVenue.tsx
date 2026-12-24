@@ -62,10 +62,15 @@ export function MultiVenuePanel() {
         view.current.dirty = true;
         if (e.venues) setTick((x) => x + 1);
       } else if (e.type === 'engine_connected' && key) {
-        api('/orderflow/venues/open', { json: { symbol: effSymbol, venues, rows: 160 } }).then((st) => model.current.load(st)).catch(() => {});
+        setStatus('reconnecting');
+        api('/orderflow/venues/open', { json: { symbol: effSymbol, venues, rows: 160 } })
+          .then((st) => { model.current.load(st); setStatus('live'); })
+          .catch((err) => { setStatus('error'); toast(`Multi-venue stream could not be reopened after the engine restart: ${err.message}. The heatmap is frozen, not live.`, 'bad'); });
       }
     });
-    const ka = setInterval(() => { if (key) api('/orderflow/venues/keepalive', { json: { key } }).catch(() => {}); }, 15000);
+    const ka = setInterval(() => { if (key) api('/orderflow/venues/keepalive', { json: { key } })
+      .then(() => setStatus((s) => (s === 'keepalive failed' ? 'live' : s)))
+      .catch(() => setStatus('keepalive failed')); }, 15000); // status line says so; next success clears it
     return () => { cancelled = true; off(); clearInterval(ka); };
   }, [effSymbol]);
 

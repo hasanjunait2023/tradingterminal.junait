@@ -3,6 +3,7 @@
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { api, contract, onEvent } from './api';
 import { getState, setState, toast, type Position } from './store';
+import { expandTileCalls } from './pineTileSyntax';
 
 let ws: VelaWorkspace | null = null;
 const AI_MARK = 'tt-ai';
@@ -111,9 +112,15 @@ async function onDrawingEdited(e: any) {
   for (const id of ids) {
     const prepKind = prepKindOf(id);
     if (prepKind) { // drag released: final price to the ticket
+      if (prepSyncing) continue;
       const d = (chart().drawings.all() as any[]).find((x) => x.id === id);
       const price = d?.anchors?.[0]?.price;
-      if (typeof price === 'number' && price > 0) prepOnEdit?.(prepKind, price);
+      // echo of our own sync (ticket typing moved the line): not a drag — it must
+      // not write back and convert a pips/R level into a price level
+      if (typeof price === 'number' && price > 0 && price !== prepState.get(prepKind)?.price) {
+        prepState.set(prepKind, { price, label: prepState.get(prepKind)?.label ?? '' });
+        prepOnEdit?.(prepKind, price);
+      }
       continue;
     }
     const line = orderLines.get(id);
@@ -220,7 +227,7 @@ function onPrepDragging(e: any) {
   for (const doc of e.docs) {
     const kind = prepKindOf(doc.id);
     const price = doc.anchors?.[0]?.price;
-    if (kind && typeof price === 'number' && price > 0) {
+    if (kind && typeof price === 'number' && price > 0 && price !== prepState.get(kind)?.price) {
       prepState.set(kind, { price, label: prepState.get(kind)?.label ?? '' });
       prepOnEdit(kind, price);
     }
@@ -285,7 +292,10 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
       return { png_base64: url.split(',')[1] };
     }
     case 'run_indicator': {
-      const res = await c.runScript(params.source);
+      let source: string;
+      try { source = expandTileCalls(String(params.source ?? '')).source; }
+      catch (e) { return { ok: false, error: (e as Error).message }; }
+      const res = await c.runScript(source);
       if (!res.ok) return { ok: false, error: String(res.error?.message ?? res.error) };
       const run = res.run;
       const plots = run?.plots ? Object.fromEntries(Object.entries(run.plots).slice(0, 12)) : undefined;
@@ -303,7 +313,12 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
     case 'drawings_remove':
       c.drawings.removeMany(params.ids || []); return { ok: true, removed: (params.ids || []).length };
     case 'indicator_add': {
-      if (params.source) { const r = await c.runScript(params.source); return { ok: !!r.ok, attached: true, error: r.ok ? undefined : String(r.error?.message ?? r.error) }; }
+      if (params.source) {
+        let source: string;
+        try { source = expandTileCalls(String(params.source)).source; }
+        catch (e) { return { ok: false, attached: false, error: (e as Error).message }; }
+        const r = await c.runScript(source); return { ok: !!r.ok, attached: true, error: r.ok ? undefined : String(r.error?.message ?? r.error) };
+      }
       const add = (c as any).indicators?.add ?? (c as any).addIndicator;
       if (!add) return { error: 'built-in indicator add not exposed; pass Pine source' };
       return { ok: true, result: await add.call((c as any).indicators ?? c, params.name, params.settings || {}) };
@@ -343,7 +358,9 @@ onEvent(async (e) => {
 
 export function setChartSymbol(symbol: string, timeframe?: string) {
   setState({ activeSymbol: symbol, ...(timeframe ? { activeTimeframe: timeframe } : {}) });
-  if (ws) (ws.chart as any).setMarket({ symbol, ...(timeframe ? { timeframe } : {}) }).catch(() => {});
+  if (ws) (ws.chart as any).setMarket({ symbol, ...(timeframe ? { timeframe } : {}) })
+    .catch((e: unknown) => toast(
+      `Chart could not switch to ${symbol}${timeframe ? ` ${timeframe}` : ''} (${e instanceof Error ? e.message : 'unknown error'}) — the chart may still show the previous market. Check the symbol on the chart before trading.`, 'bad'));
 }
 
 /** The active chart workspace of this window (null when no chart panel is open). */

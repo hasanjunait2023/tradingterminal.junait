@@ -1,0 +1,1717 @@
+{
+ "generatedAt": "2026-12-23T14:12:01.803Z",
+ "commit": "df53b0c",
+ "chrome": "/home/hatch/.cache/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell",
+ "dataSource": "MOCK engine (in-process, deterministic) — layout evidence only",
+ "viewports": [
+  "1920x1080",
+  "1366x768"
+ ],
+ "shots": [
+  {
+   "file": "ticket-positions-1920x1080.png",
+   "bytes": 220288,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1191,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "accounts-menu-1920x1080.png",
+   "bytes": 230380,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1267,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "screenshot-menu-1920x1080.png",
+   "bytes": 217621,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1198,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "positions-pending-1920x1080.png",
+   "bytes": 208948,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1124,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "positions-closed-1920x1080.png",
+   "bytes": 207651,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1128,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "positions-manage-1920x1080.png",
+   "bytes": 233482,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1319,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "positions-close-menu-1920x1080.png",
+   "bytes": 221495,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1194,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    },
+    {
+     "w": 1562,
+     "h": 645
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "bottom-minimized-1920x1080.png",
+   "bytes": 199707,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1075,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    },
+    {
+     "w": 1562,
+     "h": 731
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "calculator-1920x1080.png",
+   "bytes": 214475,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1150,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "oneclick-settings-1920x1080.png",
+   "bytes": 184511,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1038,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "oneclick-strip-1920x1080.png",
+   "bytes": 189414,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1081,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "click-place-1920x1080.png",
+   "bytes": 234392,
+   "width": 1920,
+   "height": 1080,
+   "depth": 8,
+   "sampledColors": 1276,
+   "canvases": [
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    },
+    {
+     "w": 1562,
+     "h": 638
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "ticket-1366-1366x768.png",
+   "bytes": 175054,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 990,
+   "canvases": [
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    },
+    {
+     "w": 1090,
+     "h": 404
+    }
+   ],
+   "hard": [],
+   "warn": []
+  },
+  {
+   "file": "ticket-light-1366x768.png",
+   "bytes": 141761,
+   "width": 1366,
+   "height": 768,
+   "depth": 8,
+   "sampledColors": 831,
+   "canvases": [
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    },
+    {
+     "w": 1008,
+     "h": 341
+    }
+   ],
+   "hard": [],
+   "warn": []
+  }
+ ],
+ "pageErrors": [],
+ "consoleErrors": [],
+ "stepErrors": [],
+ "interactions": [
+  {
+   "name": "BUY button inside ticket (1920)",
+   "ok": true,
+   "note": "{\"buyRight\":1907,\"ticketRight\":1920,\"ticketW\":280,\"innerWidth\":1920}"
+  },
+  {
+   "name": "ticket SELL quote selects sell",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket BUY quote selects buy",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Pending shows limit/stop/stop-limit",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket stop type + price input/steppers",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket stop-limit + limit price input/stepper",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket limit type",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Market restore",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket risk input + steppers",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket risk unit %->USD->%",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Fixed lots + lots input/steppers",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Size by risk restore",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket SL input + steppers",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket SL unit price->pips->price",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket TP input + steppers + clear",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket TP unit R then price+value",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Auto SL pips + RR inputs",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Advanced toggle open",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket expiry select disabled on market",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket deviation input",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket SL/TP preset chip fills pips",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket preset save",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket preset apply (fills only)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket preset delete",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Advanced toggle close",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket setup + plan note inputs",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket SL clear shows disabled reason",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Confirm disabled without SL (no send)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket SL restore enables Confirm",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Cancel preparation",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Confirm Buy sends to MOCK only",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Hotkeys mode view (never armed)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Regular form restore",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "accounts menu open",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "accounts chip switch to prop (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "accounts menu still open after switch",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "accounts chip switch back to paper",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "accounts menu Esc closes",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "accounts strip chip switch (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "screenshot menu open",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "screenshot menu Esc closes",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "screenshot Download item",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "screenshot Copy item",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "screenshot Select portion + drag",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "screenshot Alt+C copy",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "screenshot Alt+Shift+S select + Esc cancels",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "screenshot Alt+S download",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Pending tab",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions OCO pick two",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Link OCO (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Cancel pending (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Closed tab formatted",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Open tab",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions edit SL/TP open",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions edit Save (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions edit Cancel",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions BE (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Part open+cancel",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Part close (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Manage dialog",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "manage BE/trailing toggles + selects (mock, unsaved)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "manage Save rules (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Manage close",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions symbol link",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions close one (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions close menu open",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions close menu Esc",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions bulk Close profitable (mock, confirm auto-accepted)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions bulk Close losing (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions bulk Close buy (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions bulk Close sell (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions bulk Close positions on this symbol (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions bulk Cancel pending (mock)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "positions Close all (mock, confirm auto-accepted)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "bottom chevron minimize",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "bottom slim bar expand",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "bottom Alt+B toggle x2",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator tab (real mouse, dockview)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator Short/Long",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator balance input",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator risk unit toggle",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator risk unit back",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator SL input -> plan",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 1 ATR",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 1.5 ATR",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 2 ATR",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 0.5%",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 1%",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 2%",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator SL restore after chips",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator TP input",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 1R",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 2R",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator chip 3R",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator add target",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator target share input",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator remove target",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator details open",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator leverage/commission/stop-out inputs",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator entry Live toggle off/on",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator Draw on chart",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator Copy",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator Send to order form",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "calculator Reset",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "order tab back",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket One-click mode",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "one-click enable (mock paper) shows strip",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "one-click lots/SL/TP inputs",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "one-click strip lots input",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "one-click SELL sends to MOCK only",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "one-click BUY sends to MOCK only",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "one-click disable hides strip",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "ticket Regular mode restore",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "click-place toggle on/off",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "click-place popover (DEV hook, mock preview)",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "click-place Sell/Buy seg",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "click-place Esc closes",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "click-place Place sends to MOCK only",
+   "ok": true,
+   "note": ""
+  },
+  {
+   "name": "click-place Cancel",
+   "ok": true,
+   "note": ""
+  }
+ ],
+ "mockRoutesHit": {
+  "/accounts/mock-paper/close_all": 9,
+  "/alerts": 69,
+  "/alerts/log": 70,
+  "/bars": 16,
+  "/copier": 116,
+  "/copier/links": 80,
+  "/copier/log": 80,
+  "/disk": 10,
+  "/health": 8,
+  "/instrument/mock-paper/EURUSD": 4,
+  "/instrument/mock-paper/XAUUSD": 11,
+  "/instrument/mock-prop/XAUUSD": 3,
+  "/journal/playbooks": 6,
+  "/journal/sources": 2,
+  "/journal/tilt": 23,
+  "/journal/trades": 8,
+  "/level_price": 3,
+  "/manage": 11,
+  "/manage/defaults/mock-paper": 4,
+  "/mcp-guard": 36,
+  "/orders": 4,
+  "/orders/mock-paper/201/cancel": 2,
+  "/orders/oco": 2,
+  "/orders/preview": 8,
+  "/orders/unknown": 36,
+  "/plan": 22,
+  "/positions/mock-paper/101/close": 2,
+  "/positions/mock-paper/101/manage": 10,
+  "/positions/mock-paper/101/modify": 2,
+  "/prop/mock-prop/tracker": 44,
+  "/reliability/startup_report": 4,
+  "/screener": 24,
+  "/signals/latest": 5,
+  "/signals/status": 5,
+  "/symbols/mock-paper": 8,
+  "/symbols/mock-prop": 2
+ },
+ "hardTotal": 0,
+ "warnTotal": 0,
+ "verdict": "PASS (pending non-builder review, §2.3)"
+}

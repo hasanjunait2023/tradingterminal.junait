@@ -91,12 +91,12 @@ export function ProvidersTab() {
   const [addFb, setAddFb] = useState('');
   const [english, setEnglish] = useState(false);
 
-  const load = () => api('/ai/presets').then((d) => { setData(d); setFallback(d.fallback); }).catch(err);
+  const load = () => api('/ai/presets').then((d) => { setData(d); setFallback(Array.isArray(d?.fallback) ? d.fallback : []); }).catch(err);
   useEffect(() => { load(); }, []);
   if (!data) return <div className="muted">Loading providers…</div>;
-  const presets: Preset[] = data.presets;
+  const presets: Preset[] = Array.isArray(data.presets) ? data.presets : [];
   const byId = (id: string) => presets.find((p) => p.id === id);
-  const providers: any[] = data.providers;
+  const providers: any[] = Array.isArray(data.providers) ? data.providers : [];
   const label = (id: string) => providers.find((p) => p.id === id)?.label || id;
   const remote = !!data.remote;
 

@@ -24,8 +24,9 @@ export class MultiVenueModel {
     this.key = st.key; this.symbol = st.symbol; this.step = st.step || 0; this.rows = st.rows || 150;
     this.everyMs = st.every_ms || 500;
     this.venues = st.venues || [];
-    this.cols = (st.cols || []).map(toCol);
-    this.cvd = (st.cvd || []).map((p: any[]) => ({ t: p[0], v: p[1] }));
+    // Snapshot loads obey the same caps apply() enforces, newest kept.
+    this.cols = (st.cols || []).slice(-MultiVenueModel.MAX_COLS).map(toCol);
+    this.cvd = (st.cvd || []).slice(-MultiVenueModel.MAX_CVD).map((p: any[]) => ({ t: p[0], v: p[1] }));
     const last = this.cols[this.cols.length - 1];
     if (last) { this.step = last.step; this.mid = last.base + (this.rows + 0.5) * last.step; }
     this.version++;
@@ -56,7 +57,20 @@ export class MultiVenueModel {
   }
 }
 
-function toCol(c: any[]): MvCol { return { t: c[0], base: c[1], step: c[2], sizes: c[3] || {} }; }
+// Per-venue grid sizes: engine rows <= 400, so <= 801 legit; cap a runaway column at 1024
+// (no copy when within the cap, which is the normal path).
+const MAX_COL_SIZES = 1024;
+function toCol(c: any[]): MvCol {
+  const raw: Record<string, number[]> = c[3] || {};
+  let sizes = raw;
+  for (const [v, arr] of Object.entries(raw)) {
+    if (arr.length > MAX_COL_SIZES) {
+      if (sizes === raw) sizes = { ...raw };
+      sizes[v] = arr.slice(0, MAX_COL_SIZES);
+    }
+  }
+  return { t: c[0], base: c[1], step: c[2], sizes };
+}
 
 /** Resting size per row summed over the enabled venues. */
 export function sumColumn(col: MvCol, enabled: Set<string>): number[] {

@@ -1,12 +1,19 @@
 /* First-run onboarding tour card. Reuses .modal/.modal-card from styles.css. */
-.modal.onboarding { z-index: 70; }
-.onboarding-card { width: min(480px, 94vw); }
+.modal.onboarding { z-index: 70; padding-top: 12vh; }
+.onboarding-card { width: min(480px, 94vw); max-height: calc(100dvh - 32px); overflow: auto; }
 .onboarding-body { margin: 4px 0 2px; line-height: 1.55; color: var(--text-2); }
-.onboarding-dots { display: flex; gap: 8px; justify-content: center; padding: 6px 0 2px; }
+/* 28x24 hit area, 8px dot drawn by ::after (audit: base button min-height
+   stretched the old 8px buttons into tall ovals) */
+.onboarding-dots { display: flex; gap: 2px; justify-content: center; padding: 2px 0; }
 .onboarding-dots button {
-  width: 8px; height: 8px; border-radius: 50%; padding: 0;
-  border: 1px solid var(--line); background: var(--raised);
+  width: 28px; height: 24px; min-height: 0; border-radius: var(--r-pill); padding: 0;
+  border: 0; background: transparent; position: relative; flex: none;
 }
-.onboarding-dots button.on { background: var(--accent); border-color: var(--accent); }
+.onboarding-dots button::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px;
+  transform: translate(-50%, -50%); border-radius: 50%;
+  border: 1px solid var(--line-strong); background: var(--raised);
+}
+.onboarding-dots button.on::after { background: var(--accent); border-color: var(--accent); }
 .onboarding-actions { align-items: center; }
 .onboarding-actions .spacer { flex: 1; }

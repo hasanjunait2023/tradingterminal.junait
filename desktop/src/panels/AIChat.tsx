@@ -3,6 +3,7 @@ import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
 import { StaleNote, loadError } from './PanelState';
+import { asArray, asRecord, unreadable } from '../lib/payload';
 import { McpConnect } from './McpConnect';
 import { pendingView, type PendingAction } from './aiPending.ts';
 import { servedByNote } from './aiProviderPresets.ts';
@@ -230,6 +231,13 @@ export function AIChat() {
   const [search, setSearch] = useState('');
   const [setupOpen, setSetupOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => { // More menu: Escape / outside click closes, like every other menu
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    const onDoc = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('.aiq-menuwrap')) setMenuOpen(false); };
+    document.addEventListener('keydown', onKey); document.addEventListener('mousedown', onDoc);
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDoc); };
+  }, [menuOpen]);
   const fileRef = useRef<HTMLInputElement>(null);
   const saveQuant = (next: QuantState) => { setQuant(next); localStorage.setItem(QUANT_KEY, serializeQuant(next)); };
   const proposals = useApp((s) => s.proposals);
@@ -242,13 +250,18 @@ export function AIChat() {
 
   const [provErr, setProvErr] = useState('');
   function loadProviders() {
-    return Promise.all([api('/settings'), api('/ai/instructions').catch(() => ({}))]).then(([s, r]) => {
-      setProviders(s.ai.providers);
-      setFallback(s.ai.default_provider);
-      setRouting(r || {});
+    return Promise.all([api('/settings'),
+      api('/ai/instructions').then((r) => ({ r, err: '' })).catch((e) => ({ r: {}, err: loadError('AI model routing', e) })),
+    ]).then(([s, { r, err: routingErr }]) => {
+      const providers = asArray(s?.ai?.providers);
+      if (!providers) { setProvErr(unreadable('AI providers')); return; }
+      setProviders(providers);
+      setFallback(typeof s.ai.default_provider === 'string' ? s.ai.default_provider : '');
+      setRouting(asRecord(r) ?? {});
       // no choice saved yet: the chat route (AI settings > Model routing), or Auto when an analysis provider is set
       if (!localStorage.getItem('tt.ai')) setProvider(r?.analysis_provider ? 'auto' : '');
-      setProvErr('');
+      // routing failure is shown, not silently treated as "no routing saved"
+      setProvErr(routingErr ? `${routingErr} Model routing below may be missing; providers themselves loaded.` : '');
     }).catch((e) => setProvErr(loadError('AI providers', e)));
   }
   useEffect(() => { loadProviders(); }, []);
@@ -260,7 +273,9 @@ export function AIChat() {
   }), []);
   async function openBriefs() {
     setBriefNew(0);
-    try { setBriefs((await api('/ai/brief?limit=10')).history); } catch (err: any) { toast(err.message, 'bad'); }
+    try { const h = asArray((await api('/ai/brief?limit=10'))?.history);
+      if (h) setBriefs(h); else toast(unreadable('Morning briefs'), 'bad');
+    } catch (err: any) { toast(err.message, 'bad'); }
   }
   async function showBrief(id: number) {
     try { setBriefOpen(await api(`/ai/briefs/${id}`)); } catch (err: any) { toast(err.message, 'bad'); }
@@ -449,11 +464,11 @@ ${body.slice(0, 8000)}`.trim());
   return (
     <div className="ai">
       <div className="aiq-tabs" role="tablist" aria-label="AI chats">
-        <button type="button" role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>✦ Chat</button>
+        <button type="button" role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>Chat</button>
         <button type="button" role="tab" aria-selected={tab === 'all'} className={tab === 'all' ? 'on' : ''} onClick={() => setTab('all')}>All chats</button>
         <button type="button" role="tab" aria-selected={tab === 'quant'} className={tab === 'quant' ? 'on' : ''} onClick={() => setTab('quant')}>Quant</button>
         <span className="ai-grow" />
-        <button type="button" className="aiq-icon" aria-label="New chat" title="New chat" onClick={newChat}>＋</button>
+        <button type="button" className="aiq-icon" aria-label="New chat" title="New chat" onClick={newChat}>+</button>
         <button type="button" className="aiq-icon" aria-label="Morning briefs" title="Morning briefs" onClick={() => (briefs ? setBriefs(null) : openBriefs())}>
           <Icon name="bell" />{briefNew > 0 && <span className="ai-brief-badge">{briefNew}</span>}</button>
         <span className="aiq-menuwrap">
@@ -465,13 +480,6 @@ ${body.slice(0, 8000)}`.trim());
             <button type="button" onClick={() => { setMenuOpen(false); newChat(); }}>New chat</button>
           </span>}
         </span>
-      </div>
-      <div className="panel-bar">
-        <select aria-label="AI provider" value={provider} onChange={(e) => { setProvider(e.target.value); localStorage.setItem('tt.ai', e.target.value); setSession(null); }}>
-          <option value="">Chat route (AI settings)</option>
-          {routing.analysis_provider && <option value="auto">Auto (analysis → {providers.find((p) => p.id === routing.analysis_provider)?.label || routing.analysis_provider})</option>}
-          {providers.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}{p.key_ref && !p.has_key ? ' (no key)' : ''}</option>)}
-        </select>
       </div>
       {provErr && <StaleNote message={`${provErr} The provider list may be empty even though providers are set up.`} onRetry={loadProviders} />}
       {showMcp && <McpConnect />}
@@ -521,7 +529,7 @@ ${body.slice(0, 8000)}`.trim());
           <div className="aiq-folders">
             <button type="button" className={!folder ? 'on' : ''} onClick={() => setFolder('')}>All</button>
             {quant.folders.map((f) => <button key={f} type="button" className={folder === f ? 'on' : ''} onClick={() => setFolder(f)}>{f}</button>)}
-            <button type="button" onClick={() => { const f = prompt('Folder name'); if (f?.trim()) saveQuant({ ...quant, folders: [...new Set([...quant.folders, f.trim()])] }); }}>＋ Folder</button>
+            <button type="button" onClick={() => { const f = prompt('Folder name'); if (f?.trim()) saveQuant({ ...quant, folders: [...new Set([...quant.folders, f.trim()])] }); }}>+ Folder</button>
           </div>
           <ul className="aiq-chatlist">
             {searchChats(myChats.filter((c) => !folder || c.folder === folder), search).map((c) => (
@@ -537,17 +545,19 @@ ${body.slice(0, 8000)}`.trim());
                 <button type="button" className="aiq-icon" aria-label={`Delete ${c.title}`} title="Delete" onClick={() => saveQuant({ ...quant, chats: quant.chats.filter((x) => x.id !== c.id) })}>✕</button>
               </li>))}
             {!myChats.length && <li className="muted">No chats yet — start one in the Chat tab.</li>}
+            {myChats.length > 0 && searchChats(myChats.filter((c) => !folder || c.folder === folder), search).length === 0 &&
+              <li className="muted">No chat matches{search ? ` “${search}”` : ''}{folder ? ` in ${folder}` : ''}.</li>}
           </ul>
         </div>
       ) : (
       <div className="ai-log">
         {empty && (
           <div className="aiq-empty">
-            <div className="aiq-logo" aria-hidden="true">✦</div>
+            
             <h2>{greeting(new Date().getHours())}</h2>
             <div className="muted">Chat for {accountName ?? '—'} ({accountKind}). The AI can only propose; you confirm.</div>
             <div className="aiq-chips">
-              <button type="button" onClick={() => askTemplate(`Analyse my current chart ${getState().activeSymbol} ${getState().activeTimeframe}: bias, key levels, invalidation, and a plan. Propose only.`)}>◎ Try <b>My chart</b></button>
+              <button type="button" onClick={() => askTemplate(`Analyse my current chart ${getState().activeSymbol} ${getState().activeTimeframe}: bias, key levels, invalidation, and a plan. Propose only.`)}>Try <b>My chart</b></button>
               {latestChat && <button type="button" onClick={() => resumeChat(latestChat.id)}>Your latest chat<b>{latestChat.title}</b></button>}
             </div>
             {!quant.setup.done && !quant.setup.dismissed && !setupOpen && (
@@ -675,16 +685,16 @@ ${body.slice(0, 8000)}`.trim());
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} />
         <div className="aiq-composer-bottom">
-          <button type="button" className="aiq-icon" aria-label="Attach text file" title="Attach a text file" onClick={() => fileRef.current?.click()}>＋</button>
+          <button type="button" className="aiq-icon" aria-label="Attach text file" title="Attach a text file" onClick={() => fileRef.current?.click()}>+</button>
           <input ref={fileRef} type="file" accept=".txt,.md,.json,.csv,.png,.jpg,.jpeg,.webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) attach(f); e.target.value = ''; }} />
-          <select className="aiq-model" aria-label="AI model" value={provider}
+          <select className="aiq-model" aria-label="AI provider" value={provider}
             onChange={(e) => { setProvider(e.target.value); localStorage.setItem('tt.ai', e.target.value); setSession(null); }}>
             <option value="">Chat route (AI settings)</option>
             {routing.analysis_provider && <option value="auto">Auto</option>}
             {providers.map((pr) => <option key={pr.id} value={pr.id}>{pr.label || pr.id}{pr.model ? ` · ${pr.model}` : ''}{pr.key_ref && !pr.has_key ? ' (no key)' : ''}</option>)}
           </select>
           <span className="ai-grow" />
-          <button type="button" className="aiq-icon" aria-label="Voice input" title="Voice input" onClick={mic}>🎙</button>
+          <button type="button" className="aiq-icon" aria-label="Voice input" title="Voice input" onClick={mic}>Mic</button>
           <button className="primary aiq-send" disabled={busy || !text.trim()} onClick={ask}>{busy ? '…' : deep ? 'Estimate' : '↑'}</button>
         </div>
       </div>

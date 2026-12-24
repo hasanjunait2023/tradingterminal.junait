@@ -190,3 +190,55 @@ Two review P1s closed on top of this system:
   Start-up report, Shortcuts, Onboarding, Journal modal, CommandBar) plus
   the screenshot lightbox and Signals popover. Before: most had Escape only,
   Tab walked out behind the backdrop and focus landed on `<body>`.
+
+## Follow-through, 2026-12-23 (tt/audit-robust)
+
+Robustness audit on top of this system:
+
+- **Error boundary.** A malformed engine payload (or a failed lazy chunk)
+  used to throw during render and blank the whole app. Every dock panel,
+  the mobile tabs and the AI column now sit behind
+  `panels/ErrorBoundary.tsx`: the failing surface stops with a calm card
+  (raised surface, hairline, `--r-xl`, muted body text, one Retry that
+  truly remounts) and the rest of the terminal keeps working. The app root
+  has the same card at full screen with Reload, stating plainly that the
+  engine and open positions are untouched by a display failure. No warning
+  colour, no toast, no banner over the chart, nothing blinks; the error
+  detail is collapsed. Payload guards (`lib/payload.ts`: `asArray` /
+  `asRecord` / `asNumber` / `parseEngineEvent`) are the first line at the
+  known spots (UnknownOrders, Tilt, Copier, PropTracker, AI providers,
+  Backups, store account/tick events, WS/NDJSON frames): unreadable reads
+  as "could not be read — this does not mean there are none", never as
+  empty, and last-good state is kept.
+- **Silent catches 22 → 4.** The remaining user-facing ones (alert log,
+  copier log/status, tilt, order-flow analytics/reopen/keepalive, replay
+  clock, disk/build checks, pip-size guess, playbook suggestions, chart
+  symbol switch, candle seed, Pine worker check, position lines, plus
+  catch-to-null spots in Manage defaults, ticket ATR/plan figures, Pine
+  repaint secondary series and indicator series) now show an honest
+  in-panel state, a labelled stale/guess figure, or a warnings-centre
+  entry — never a frontline warning. The 4 left are service-worker
+  registration and fullscreen toggles, commented; no UI state depends on
+  them. The ratchet ceiling is 4.
+- **Contrast probe vs the 4.5:1 checklist.** The screenshot probe used a
+  3:1 threshold; it now checks 4.5:1 (3:1 only for WCAG large text),
+  skips disabled/faded controls, and tags Vela chart-legend DOM as vendor
+  colours. First run found real failures the token test missed because it
+  only checked dark-on-panel: `--bad` text 4.32:1 on `--raised`, light
+  `--muted` ~4.49:1 on `--bg`, light `--bad`/`--warn` fills under 4.5:1
+  with white text. Tokens adjusted (`--bad` dark `#f45b68`; light
+  `--muted #5f646e`, `--bad`/`--sell-fill #c81e30`, `--warn #975a00`,
+  `--good #056a58`; white-on-red fills use `--sell-fill`), and the guard
+  test now checks both themes on bg/panel/raised/hover.
+- **Phone proof.** The mobile screenshot could pass with a shrunk desktop
+  layout. The gate now proves the phone layout is engaged (tab bar
+  visible, dock gone, `.narrow`, viewport meta, touch on, PNG at
+  deviceScaleFactor 2, innerWidth == 390) and reloads once if mobile
+  emulation left a stale innerWidth.
+- **Screenshot gate helper.** `tests-ui/screenshot_helper.mjs` is the
+  shared session (mock engine + CDP + probe + click inventory) any stream
+  can capture any surface with; documented in `tests-ui/README.md`. The
+  gate itself is exhaustive: every workspace/panel/menu/dialog, global
+  shortcuts pressed for real, every visible interactive element
+  inventoried and the safe ones click-tested (trading/state-changing
+  controls skipped with reasons, never clicked).

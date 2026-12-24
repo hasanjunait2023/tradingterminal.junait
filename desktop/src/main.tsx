@@ -2,6 +2,7 @@
 import './styles.css';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { ErrorBoundary } from './panels/ErrorBoundary';
 import { connectEngine, isRemote, reconnectEngine } from './lib/api';
 import { getState } from './lib/store';
 import { positionsToReport } from './lib/positionsReport';
@@ -11,8 +12,14 @@ import './lib/journalShots'; // entry and exit chart pictures for the journal
 const root = createRoot(document.getElementById('root')!);
 let appRendered = false;
 connectEngine()
-  .then(() => { appRendered = true; root.render(<App />); })
-  .catch((e) => root.render(<div className="fatal">Engine is not running: {String(e.message || e)}<br />See engine.log in the data folder.</div>));
+  .then(() => { appRendered = true; root.render(<ErrorBoundary name="Terminal" appLevel><App /></ErrorBoundary>); })
+  .catch((e) => root.render(
+    <div className="error-boundary app-level" role="alert"><div className="error-boundary-card">
+      <b>The engine is not running</b>
+      <p>The app window opened, but the engine behind it did not answer, so no prices, positions or guards can be shown. Nothing was sent to the broker. Start the engine (or reload once it is up); the detail is in engine.log in the data folder.</p>
+      <div className="error-boundary-actions"><button type="button" className="primary" onClick={() => location.reload()}>Reload the app</button></div>
+      <details className="error-boundary-detail"><summary>Error detail</summary><code>{String(e.message || e).slice(0, 300)}</code></details>
+    </div></div>));
 
 // Engine supervisor banner (audit F1): one bar, updated in place. The main process
 // auto-restarts a dead engine with backoff and tells us the new port/token; the
@@ -77,4 +84,4 @@ if (window.tt) {
 }
 
 // Phone/browser through the remote gateway: cache the app shell so it opens fast (never API data).
-if (isRemote() && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (isRemote() && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // background cache only: no UI state depends on it, failure just means no offline shell

@@ -107,10 +107,13 @@ function register(spec: Spec) {
         ctx.setStatus?.('loading');
         const bars = ctx.bars() as Bar[];
         const range = { from: (bars[0]?.time ?? Date.now()) - 400 * 86_400_000, to: Date.now() };
-        const got = await Promise.all(want.map(async (w) => [`${w.symbol}|${w.timeframe}`, await ctx.fetchSeries(w.symbol, w.timeframe, range).catch(() => [])] as const));
+        const failed: string[] = [];
+        const got = await Promise.all(want.map(async (w) => [`${w.symbol}|${w.timeframe}`,
+          await ctx.fetchSeries(w.symbol, w.timeframe, range).catch(() => { failed.push(`${w.symbol} ${w.timeframe}`); return []; })] as const));
         if (my !== fetchToken || !ctx) return;
         extra = Object.fromEntries(got);
-        ctx.setStatus?.('idle');
+        // missing series are labelled, not silently computed as empty
+        ctx.setStatus?.(failed.length ? `missing data: ${failed.join(', ')}` : 'idle');
         run();
       };
       return {

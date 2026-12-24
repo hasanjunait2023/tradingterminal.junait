@@ -62,6 +62,21 @@ export function analyticsQuery(key: string, fx: FxSettings): string {
   return `/orderflow/analytics?${q.toString()}`;
 }
 
+/** What to do with one analytics answer for the open stream.
+ *  'ignore-stale-key': the answer names a different stream — the normal race
+ *  after a symbol switch, not an error; drop it silently and let the next
+ *  poll for the current stream land. 'unreadable': no usable key, or the
+ *  current stream's answer has a malformed shape — only then is the stale
+ *  label honest. */
+export function analyticsVerdict(a: unknown, streamKey: string): 'apply' | 'ignore-stale-key' | 'unreadable' {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return 'unreadable';
+  const rec = a as Record<string, unknown>;
+  if (typeof rec.key !== 'string' || !rec.key) return 'unreadable';
+  if (rec.key !== streamKey) return 'ignore-stale-key';
+  const fields = ['stacked', 'naked_pocs', 'unfinished', 'walls', 'absorption'];
+  return fields.every((f) => Array.isArray(rec[f])) ? 'apply' : 'unreadable';
+}
+
 export function anyOverlay(fx: FxSettings): boolean {
   return fx.stacked || fx.npoc !== 'none' || fx.unfinished || fx.walls || fx.absorption;
 }
@@ -126,7 +141,7 @@ export function drawFootprintOverlay(ctx: CanvasRenderingContext2D, g: FpGeom, b
   if (fx.stacked) {
     // the zone's own bar gets a clear marker; the extension to the right (until price trades through it)
     // is a faint band, so a dozen zones never bury the footprint numbers
-    for (const z of visibleZones(a.stacked)) {
+    for (const z of visibleZones(a.stacked ?? [])) {
       const sp = spanX(bars, z.t, z.ended_t, g.xOfIndex, g.barW, right);
       if (!sp) continue;
       const y0 = g.rowY(z.hi - (a.step || 0)), y1 = g.rowY(z.lo) + g.rowH;
@@ -152,7 +167,7 @@ export function drawFootprintOverlay(ctx: CanvasRenderingContext2D, g: FpGeom, b
     }
   }
   if (fx.npoc !== 'none') {
-    for (const p of a.naked_pocs) {
+    for (const p of a.naked_pocs ?? []) {
       if (fx.npoc !== 'both' && p.scope !== fx.npoc) continue;
       const day = p.scope === 'day';
       const i = day ? 0 : barIndexAt(bars, p.t);
@@ -168,7 +183,7 @@ export function drawFootprintOverlay(ctx: CanvasRenderingContext2D, g: FpGeom, b
     }
   }
   if (fx.unfinished) {
-    for (const u of a.unfinished) {
+    for (const u of a.unfinished ?? []) {
       const i = barIndexAt(bars, u.t);
       if (i < 0) continue;
       const x = g.xOfIndex(i), y = u.edge === 'high' ? g.rowY(u.price) : g.rowY(u.price) + g.rowH;
@@ -179,7 +194,7 @@ export function drawFootprintOverlay(ctx: CanvasRenderingContext2D, g: FpGeom, b
     }
   }
   if (fx.absorption) {
-    for (const h of a.absorption) {
+    for (const h of a.absorption ?? []) {
       const i = barIndexAt(bars, h.t);
       if (i < 0) continue;
       const x = g.xOfIndex(i) + 5, y = g.rowY(h.price) + g.rowH / 2;

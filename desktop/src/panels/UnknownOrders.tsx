@@ -7,6 +7,7 @@ import { api, onEvent } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import './hotkeys.css';
 import { StaleNote, loadError } from './PanelState';
+import { asArray, unreadable } from '../lib/payload';
 
 interface Unknown { client_order_id: string; symbol: string; side: string; type: string; volume: number; price: number | null; message: string | null; created_ms: number }
 
@@ -21,7 +22,9 @@ export function UnknownOrders() {
     if (!acc) return;
     let dead = false;
     const load = () => api<{ orders: Unknown[] }>(`/orders/unknown?account_id=${encodeURIComponent(acc)}`)
-      .then((r) => { if (!dead) { setList(r.orders); setLoadErr(''); } })
+      .then((r) => { if (dead) return; const orders = asArray<Unknown>(r?.orders);
+        if (orders) { setList(orders); setLoadErr(''); }
+        else setLoadErr(unreadable('Unknown-outcome orders')); })
       .catch((e) => { if (!dead) setLoadErr(loadError('Unknown-outcome orders', e)); });
     load();
     const off = onEvent((e) => { if (e.type === 'order' && e.account_id === acc) load(); });

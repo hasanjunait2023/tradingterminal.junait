@@ -56,38 +56,55 @@ change a reviewer should stop. Lowering is allowed only as a deliberate,
 explained decision (e.g. a large untested module lands with a dated plan),
 recorded next to the number in the baseline file's `note` field.
 
-## Baseline — measured 2026-12-23 on `pc-fixes` @ `6feda25`
+## Baseline — desktop re-baselined 2026-12-24; engine still 2026-12-23
 
-Environment: Linux, Python 3.12 (engine `.venv`), coverage.py 7.18.0 /
-pytest-cov 7.1.0 (the `constraints.txt` pins), Node v24.22.1. CI uses
-Node 22; V8 branch counting can differ slightly between Node majors, which
-is part of what the 2pp tolerance absorbs.
+Desktop: re-measured 2026-12-24 on `tt/coverage-rebaseline` @ `eb23b1a`
+(off `pc-fixes`), local Linux green run, Node v24.22.1. Honest basis:
+this is a local run, **not CI** — GitHub CI has still not run this gate
+(no push yet), and CI uses Node 22; V8 branch counting can differ
+slightly between Node majors, which is part of what the 2pp tolerance
+absorbs. Engine: baseline below is still the 2026-12-23 measurement on
+`pc-fixes` @ `6feda25` (Linux, Python 3.12, coverage.py 7.18.0 /
+pytest-cov 7.1.0, the `constraints.txt` pins). On 2026-12-24
+coverage.py/pytest-cov were not present in any local venv, so the
+engine was **not** re-measured; its re-baseline from the first green
+full run is still owed.
 
-### Desktop — full suite
+### Desktop — full suite, green (2026-12-24)
 
-`node --experimental-test-coverage --test-coverage-include='src/**/*.ts'`
-over all 51 test files: **331 tests, 331 pass, 0 fail** (~90 s).
+`python scripts/run_coverage.py --desktop-only` (Node
+`--experimental-test-coverage --test-coverage-include='src/**/*.ts'`)
+over all 63 test files: **435 tests, 435 pass, 0 fail** (~80 s, under
+heavy machine load, load average ~25). Budget gate: OK against the
+ratcheted baseline.
 
-| Metric | Measured |
-| --- | --- |
-| Line | **94.76%** |
-| Branch | **81.86%** |
-| Function | **93.10%** |
-| Files reported | **58** of 71 `src/**/*.ts` |
+| Metric | Measured 2026-12-24 | Baseline floor in gate |
+| --- | --- | --- |
+| Line | **95.02%** (10,198 / 10,732) | 95.02% (was 94.76%) |
+| Branch | **82.94%** (4,138 / 4,989) | 82.94% (was 81.86%) |
+| Function | **92.88%** (1,031 / 1,110) | 93.10% (kept, not lowered) |
+| Files reported | **67** of 78 `src/**/*.ts` | 67 (was 58) |
 
-Honest scope: Node reports only files loaded by the tests. The 13
+Ratchet applied per the rule above: line, branch and file count grew
+genuinely (new tested modules since 2026-12-23), so their floors rose
+to the measured values. Function coverage measured 92.88%, slightly
+below the previous 93.10% floor — the floor was **kept** rather than
+lowered to fit the run; the 0.22pp gap is inside the 2pp tolerance,
+and the floor only moves down as a deliberate, explained decision.
+
+Honest scope: Node reports only files loaded by the tests. The 11
 `src/**/*.ts` files no test imports are invisible in the percentages (not
 counted as 0%): `lib/chartBridge.ts`, `lib/engineProvider.ts`,
-`lib/journalReplay.ts`, `lib/journalShots.ts`, `lib/pineLibrary.ts`,
-`lib/pineRepaint.ts`, `lib/pineStrategies.ts`, `lib/store.ts`,
-`panels/ticketShare.ts`, `plugins/chartTypes/register.ts`,
-`plugins/drawings/register.ts`, `plugins/index.ts`, and the type-only
-`vite-env.d.ts`. The 48 `src/**/*.tsx` React components are also outside
+`lib/journalReplay.ts`, `lib/journalShots.ts`, `lib/pineRepaint.ts`,
+`lib/store.ts`, `panels/ticketShare.ts`,
+`plugins/chartTypes/register.ts`, `plugins/drawings/register.ts`,
+`plugins/index.ts`, and the type-only `vite-env.d.ts`. The 52
+`src/**/*.tsx` React components are also outside
 this measurement (the node test runner loads `.ts` rule modules, not JSX);
 they are covered by `tests-ui/` browser tests, which have no coverage
 instrumentation. So read the desktop number as "the pure-logic layer the
 unit tests touch is well covered", not "the UI is 95% covered". The
-file-count floor (58) stops that scope from silently shrinking.
+file-count floor (67) stops that scope from silently shrinking.
 
 ### Engine — full suite, sharded
 
@@ -112,6 +129,10 @@ touched by A-4). Every test file ran, so the percentages are a slight
 *under*-measure (aborted asserts skip later lines): a green CI run should
 meet or exceed this baseline, and the 2pp tolerance absorbs the rest.
 Re-baseline from the first green full run and raise the numbers then.
+Still owed as of 2026-12-24: that day's re-baseline cycle re-measured
+the desktop only, because coverage.py/pytest-cov were absent from every
+local venv (no install was made); the engine numbers above and their
+gate floors are unchanged.
 Notable uncovered: `tt_engine/verify.py` at 0% (CLI-only, no test imports
 it); `risk.py` 94% combined.
 

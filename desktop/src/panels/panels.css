@@ -1,0 +1,53 @@
+/* Panels audit 2026-12-23 (journal/alerts/screener/news/tester/research):
+   scoped fixes on design tokens only — no new colours, sizes or motion. */
+
+/* Alerts live in a narrow dock (280px in the chart workspace): the old
+   five-column table pushed Pause/Delete off-screen. Symbol + condition
+   (with a meta line) + wrapped actions fit at any dock width. */
+.alerts-panel .alerts-table { table-layout: fixed; }
+.alerts-panel .alerts-table th:first-child,
+.alerts-panel .alerts-table td:first-child { width: 64px; }
+.alerts-panel .alerts-table th:last-child,
+.alerts-panel .alerts-table td:last-child { width: 132px; }
+.alerts-panel .alert-cond { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.alerts-panel .alert-meta { display: block; color: var(--muted); font-size: var(--fs-label); }
+.alerts-panel .alert-paused {
+  display: inline-block; padding: 0 var(--s-2); border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill); color: var(--text-2); font-size: var(--fs-label); font-weight: var(--fw-semibold);
+}
+.alerts-panel .row-actions { display: flex; flex-wrap: wrap; gap: var(--s-1); justify-content: flex-end; }
+.alerts-panel .row-actions button { margin-left: 0; }
+.alerts-panel .alerts-log td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+.alerts-panel .alerts-log td:first-child { width: 92px; color: var(--muted); font-size: var(--fs-label); }
+.alerts-panel .alerts-log td:last-child { width: 64px; text-align: right; }
+.alerts-panel .alerts-sound { font-size: var(--fs-label); white-space: nowrap; }
+
+/* News tags used --accent (fill colour) as text: below AA on --panel.
+   --accent-text is the token meant for accent-coloured text. */
+.news-tags { color: var(--accent-text); }
+
+/* Screener sort headers are real buttons now (keyboard reachable). */
+th .th-sort {
+  min-height: 0; padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; cursor: pointer; white-space: nowrap;
+}
+th .th-sort:hover { color: var(--text); }
+
+/* Calendar event names read left, like the cells under them. */
+.cal-event { text-align: left; }
+
+/* Strength heat cells: soft tint + coloured value instead of a saturated
+   fill with near-white text (contrast collapsed at the extremes). */
+.heat-cell .heat-val.pos { color: color-mix(in srgb, var(--good) 55%, var(--text)); }
+.heat-cell .heat-val.neg { color: color-mix(in srgb, var(--bad) 55%, var(--text)); }
+.strength-note { padding: 0 var(--s-3) var(--s-2); }
+
+/* Derivatives is a wide table in a possibly narrow dock: keep columns
+   readable and let the panel scroll sideways instead of crushing. */
+.derivs-table { min-width: 860px; }
+
+/* Optimizer heat cells are buttons (keyboard reachable), filling the cell. */
+table.heat td .heat-pick {
+  min-height: 0; width: 100%; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; cursor: pointer;
+}

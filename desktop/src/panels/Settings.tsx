@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDialogFocus } from './dialogFocus';
 import { PanelState, StaleNote, loadError } from './PanelState';
+import { asArray, asRecord, unreadable } from '../lib/payload';
 import { api, isRemote } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { NOTIFY_LABEL, buildNotify, fmtBytes, notifyToForm, restoreConfirmed, type NotifyForm } from './manageRules';
@@ -57,8 +58,15 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
   });
   const [keyFor, setKeyFor] = useState('');
   const [keyVal, setKeyVal] = useState('');
+  const [providersErr, setProvidersErr] = useState('');
 
-  const load = () => api('/settings').then(setS).catch((e) => toast(e.message, 'bad'));
+  const load = () => api('/settings').then((r) => {
+      if (!asRecord(r) || !asArray(r.accounts)) { toast(unreadable('Settings'), 'bad'); return; }
+      // Accounts can still be shown, but an unreadable provider list must not
+      // masquerade as "no providers" in the AI-keys dropdown below.
+      setProvidersErr(asArray(r.ai?.providers) ? '' : unreadable('AI providers'));
+      setS(r);
+    }).catch((e) => toast(e.message, 'bad'));
   useEffect(() => { load(); }, []);
   const cardRef = useRef<HTMLDivElement>(null);
   // Escape closes, except in the search box where it first clears the query
@@ -118,7 +126,9 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
   }
 
   async function saveKey() {
-    const p = s?.ai.providers.find((x: any) => x.id === keyFor);
+    const providers = asArray<any>(s?.ai?.providers);
+    if (!providers) { toast(unreadable('AI providers'), 'bad'); return; }
+    const p = providers.find((x: any) => x.id === keyFor);
     if (!p?.key_ref || !keyVal) return;
     const confirm = confirmReplace(p.key_ref, !!p.has_key);
     if (!confirm) { toast('Key not replaced: confirmation did not match', 'bad'); return; }
@@ -203,11 +213,12 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
           {' '}<button onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'ai', title: 'AI' } })); }}>Open AI panel</button></div>
         <div className="form-grid">
           <label>Provider<select value={keyFor} onChange={(e) => setKeyFor(e.target.value)}>
-            <option value="">choose…</option>
-            {s?.ai.providers.filter((p: any) => p.key_ref).map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.has_key ? ' (key saved)' : ''}</option>)}
+            <option value="">{providersErr ? 'providers could not be read' : 'choose…'}</option>
+            {(asArray<any>(s?.ai?.providers) ?? []).filter((p: any) => p.key_ref).map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.has_key ? ' (key saved)' : ''}</option>)}
           </select></label>
           <label>API key<input type="password" autoComplete="off" value={keyVal} onChange={(e) => setKeyVal(e.target.value)} /></label>
         </div>
+        {providersErr && <StaleNote message={`${providersErr} An empty provider list above does not mean no providers are configured.`} onRetry={load} />}
         <div className="muted">Base URL and model of each provider (OpenAI, OpenRouter, Ollama, your proxy, Claude CLI) are in settings.json in the data folder.</div>
         <div className="modal-actions"><button onClick={saveKey} disabled={!keyFor || !keyVal}>Save key</button></div>
         </section>
@@ -530,7 +541,11 @@ function BackupSettings() {
   const [withSettings, setWithSettings] = useState(false);
   const [restored, setRestored] = useState<string | null>(null);
   const remote = isRemote();
-  const load = () => api<any>('/backups').then(setD).catch((e) => setD({ error: e.message, backups: [] }));
+  const load = () => api<any>('/backups').then((r) => {
+      const backups = asArray(r?.backups);
+      // unreadable list must not read as "No backups yet"
+      setD(backups ? { ...r, backups } : { error: unreadable('Backups'), backups: null });
+    }).catch((e) => setD({ error: loadError('Backups', e), backups: null }));
   useEffect(() => { load(); }, []);
   if (!d) return null;
   const now = async () => {
@@ -564,7 +579,7 @@ function BackupSettings() {
       <table className="backups">
         <thead><tr><th>Made</th><th>Why</th><th>Size</th><th>Check</th><th>Settings</th><th /></tr></thead>
         <tbody>
-          {d.backups.map((b: any) => (
+          {(d.backups ?? []).map((b: any) => (
             <tr key={b.name}>
               <td title={b.name}>{when(b.created_ms)}</td><td>{b.reason}</td><td>{fmtBytes(b.db_bytes)}</td>
               <td className={b.ok ? 'good' : 'bad'} title={b.integrity}>{b.ok ? 'OK' : b.integrity || 'failed'}</td>
@@ -572,7 +587,8 @@ function BackupSettings() {
               <td className="row-actions">{!remote && b.ok && <button onClick={() => { setRestoring(b.name); setWord(''); setWithSettings(false); }}>Restore…</button>}</td>
             </tr>
           ))}
-          {!d.backups.length && <tr><td colSpan={6} className="muted">No backups yet</td></tr>}
+          {d.backups && !d.backups.length && <tr><td colSpan={6} className="muted">No backups yet</td></tr>}
+          {!d.backups && <tr><td colSpan={6} className="muted">Backup list unknown — see the note above. This does not mean there are none.</td></tr>}
         </tbody>
       </table>
       {restoring && (

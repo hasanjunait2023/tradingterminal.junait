@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import './tradeside.css';
-import { StaleNote, loadError } from './PanelState';
+import { PanelState, StaleNote, loadError } from './PanelState';
+import { asArray, asRecord, unreadable } from '../lib/payload';
 
 type Tab = 'tracker' | 'rules' | 'ledger';
 const KINDS = [['fee', 'Fee'], ['reset', 'Reset'], ['payout', 'Payout'], ['refund', 'Refund'], ['other_cost', 'Other cost'], ['other_income', 'Other income']] as const;
@@ -48,16 +49,21 @@ function Tracker({ acc }: { acc: string }) {
   const [err, setErr] = useState('');
   useEffect(() => {
     let on = true;
-    const load = () => api(`/prop/${encodeURIComponent(acc)}/tracker`).then((d) => { if (on) { setT(d); setErr(''); } }).catch((e) => on && setErr(e.message));
+    const load = () => api(`/prop/${encodeURIComponent(acc)}/tracker`).then((d) => { if (!on) return;
+      if (!asRecord(d) || !asArray(d.checks) || !asArray(d.days_traded) || !asArray(d.profitable_days)) {
+        setErr(unreadable('Prop tracker')); return; }
+      setT(d); setErr(''); }).catch((e) => on && setErr(loadError('Prop tracker', e)));
     load();
     const id = setInterval(load, 10_000);
     return () => { on = false; clearInterval(id); };
   }, [acc]);
-  if (err) return <div className="bad pad">{err}</div>;
+  if (err && !t) return <PanelState message={`${err} Rule checks are unknown right now, not passed.`} />;
+  // with last-good data the stale note below speaks instead of blanking the tracker
   if (!t) return <div className="muted pad">Loading…</div>;
   const prog = t.target ? Math.max(0, Math.min(100, t.target.progress_pct)) : 0;
   return (
     <div className="pad prop-tracker">
+      {err && <StaleNote message={`${err} The checks below may be out of date.`} />}
       {!t.is_prop && <div className="muted">This account has no prop rules. Pick a firm preset in "Rules &amp; presets".</div>}
       {t.is_prop && <div className="prop-head">
         <b>{t.firm || 'Prop'}</b> <span className="muted">{t.phase}</span>

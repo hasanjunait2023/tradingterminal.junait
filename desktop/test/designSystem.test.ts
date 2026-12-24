@@ -41,14 +41,35 @@ test('spacing, type, density and radius tokens are defined on scale', () => {
   assert.equal(token('--row'), '28px');
 });
 
-test('dark text and signal colours pass AA (4.5:1) on the panel', () => {
-  const panel = token('--panel');
-  for (const name of ['--text', '--text-2', '--muted', '--accent-text', '--good', '--bad', '--warn']) {
-    const ratio = contrast(token(name), panel);
-    assert.ok(ratio >= 4.5, `${name} on panel is ${ratio.toFixed(2)}:1, needs 4.5:1`);
+function lightToken(name: string): string {
+  const block = styles.slice(styles.indexOf(':root[data-theme="light"]'));
+  const m = block.match(new RegExp(`${name}\\s*:\\s*([^;]+);`));
+  assert.ok(m, `light token ${name} is defined`);
+  return m[1].trim();
+}
+
+test('text and signal colours pass AA (4.5:1) on every surface, both themes', () => {
+  // Robustness audit 2026-12-23: the rendered probe found --bad text at
+  // 4.32:1 on --raised and light --muted at ~4.49:1 on --bg while the old
+  // test only checked dark-on-panel. Checklist is 4.5:1 everywhere text sits.
+  for (const [theme, tok] of [['dark', token], ['light', lightToken]] as const) {
+    for (const surface of ['--bg', '--panel', '--raised', '--hover']) {
+      for (const name of ['--text', '--text-2', '--muted']) {
+        const ratio = contrast(tok(name), tok(surface));
+        assert.ok(ratio >= 4.5, `${theme} ${name} on ${surface} is ${ratio.toFixed(2)}:1, needs 4.5:1`);
+      }
+    }
+    for (const surface of ['--bg', '--panel', '--raised']) {
+      for (const name of ['--accent-text', '--good', '--bad', '--warn']) {
+        const ratio = contrast(tok(name), tok(surface));
+        assert.ok(ratio >= 4.5, `${theme} ${name} on ${surface} is ${ratio.toFixed(2)}:1, needs 4.5:1`);
+      }
+    }
+    assert.ok(contrast(tok('--on-accent'), tok('--accent')) >= 4.5, `${theme} white on accent fill`);
+    assert.ok(contrast(tok('--on-accent'), tok('--sell-fill')) >= 4.5, `${theme} white on sell fill`);
+    assert.ok(contrast('#ffffff', tok('--warn')) >= 4.5 || theme === 'dark',
+      `${theme} white on warn fill (count badges)`);
   }
-  assert.ok(contrast(token('--on-accent'), token('--accent')) >= 4.5, 'white on accent fill');
-  assert.ok(contrast(token('--on-accent'), token('--sell-fill')) >= 4.5, 'white on sell fill');
 });
 
 test('panel and orderflow CSS carry no hardcoded colours', () => {

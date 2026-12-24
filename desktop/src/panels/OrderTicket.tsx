@@ -81,6 +81,8 @@ export function OrderTicket() {
   const atrCache = useRef<{ key: string; atr: number | null }>({ key: '', atr: null });
   const [decision, setDecision] = useState<Decision | null>(null);
   const [extra, setExtra] = useState<{ margin: number; pip_value: number; sl_pips: number } | null>(null);
+  const [extraErr, setExtraErr] = useState(false);
+  const [atrErr, setAtrErr] = useState(false);
   const [inst, setInst] = useState<Inst | null>(null);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
@@ -91,10 +93,12 @@ export function OrderTicket() {
   const [setup, setSetup] = useState('');
   const [planNote, setPlanNote] = useState('');
   const [playbooks, setPlaybooks] = useState<string[]>([]);
+  const [playbooksErr, setPlaybooksErr] = useState(false);
   const [instErr, setInstErr] = useState('');
   useEffect(() => { api<any[]>('/journal/playbooks')
-    .then((b) => setPlaybooks((Array.isArray(b) ? b : []).map((x) => x.name).filter(Boolean)))
-    .catch(() => {}); }, []); // optional journal suggestions only; typing a setup still works
+    .then((b) => { if (Array.isArray(b)) { setPlaybooks(b.map((x) => x.name).filter(Boolean)); setPlaybooksErr(false); }
+      else setPlaybooksErr(true); })
+    .catch(() => setPlaybooksErr(true)); }, []); // suggestions only; the label below says when they could not load
   useEffect(() => { setSetup(localStorage.getItem(`tt.ticket.setup.${symbol}`) || ''); setPlanNote(''); }, [symbol]);
 
   useEffect(() => { localStorage.setItem('tt.ticket.mode', mode); }, [mode]);
@@ -185,8 +189,12 @@ export function OrderTicket() {
       const tf = getState().activeTimeframe || '15';
       const cacheKey = `${accountId}|${symbol}|${tf}`;
       if (atrCache.current.key !== cacheKey) {
-        const bars = await api<any[]>(`/bars?${new URLSearchParams({ account_id: accountId, symbol, timeframe: tf, limit: '60' })}`).catch(() => null);
-        atrCache.current = { key: cacheKey, atr: atr14(bars) };
+        const bars = await api<any[]>(`/bars?${new URLSearchParams({ account_id: accountId, symbol, timeframe: tf, limit: '60' })}`)
+          .then((b) => { setAtrErr(false); return Array.isArray(b) ? b : null; })
+          .catch(() => { setAtrErr(true); return null; });
+        // a failed ATR fetch is not cached: the next prep retries instead of
+        // silently using preset levels for the rest of the session
+        atrCache.current = bars ? { key: cacheKey, atr: atr14(bars) } : { key: '', atr: null };
       }
       if (dead || autoKeyDone.current === prepKey) return;
       autoKeyDone.current = prepKey;
@@ -250,8 +258,12 @@ export function OrderTicket() {
         if (my !== seq.current) return;
         setDecision(d); setForKey(myKey);
         if (d.volume > 0 && req.sl && d.entry_price) {
-          const p = await api('/plan', { json: { account_id: accountId, symbol, side, entry: d.entry_price, sl: req.sl, volume: d.volume } }).catch(() => null);
-          if (p?.ok && my === seq.current) setExtra({ margin: p.margin, pip_value: p.pip_value, sl_pips: p.sl_pips });
+          const p = await api('/plan', { json: { account_id: accountId, symbol, side, entry: d.entry_price, sl: req.sl, volume: d.volume } })
+            .catch(() => null);
+          if (my === seq.current) {
+            if (p?.ok) { setExtra({ margin: p.margin, pip_value: p.pip_value, sl_pips: p.sl_pips }); setExtraErr(false); }
+            else { setExtra(null); setExtraErr(true); }
+          }
         }
       } catch (e: any) {
         if (my === seq.current) { setDecision({ allowed: false, volume: 0, entry_price: null, risk_money: 0, risk_pct: 0, reward_risk: null, reasons: [e.message], warnings: [], limits: {} }); setForKey(myKey); }
@@ -376,22 +388,24 @@ export function OrderTicket() {
           </div>
           <TicketExtras symbol={symbol} pending={type !== 'market'} expiry={expiry} onExpiry={setExpiry}
             deviation={deviation} onDeviation={setDeviation}
-            onSlTp={(v) => { setSl(v.sl); setSlUnit(v.slUnit); setTp(v.tp); setTpUnit(v.tpUnit); }}
+            onSlTp={(v) => { autoFilled.current = { sl: null, tp: null }; setSl(v.sl); setSlUnit(v.slUnit); setTp(v.tp); setTpUnit(v.tpUnit); }}
             current={{ side, type, sizeBy, lots, riskPct, sl, slUnit, tp, tpUnit, expiry, deviation }}
             onApplyPreset={(pr: OrderPreset) => {
+              autoFilled.current = { sl: null, tp: null };
               setSide(pr.side); setType(pr.type); setSizeBy(pr.sizeBy); setLots(pr.lots); setRiskPct(pr.riskPct);
               setSl(pr.sl); setSlUnit(pr.slUnit); setTp(pr.tp); setTpUnit(pr.tpUnit);
               setExpiry(pr.expiry); setDeviation(pr.deviation);
               toast(`Preset "${pr.name}" loaded; check the prices, then send`, 'info');
             }} />
-          <label className="field"><span>Setup / playbook <small className="muted">(journal, optional)</small></span>
-            <span className="field-in"><input value={setup} onChange={(e) => setSetup(e.target.value)} list="tt-playbooks" placeholder="e.g. London breakout" maxLength={60} /></span>
+          <label className="field"><span>Setup / playbook <small className="muted">(journal, optional{playbooksErr ? '; saved playbooks could not be loaded — typing still works' : ''})</small></span>
+            <span className="field-in"><input className="text-in" value={setup} onChange={(e) => setSetup(e.target.value)} list="tt-playbooks" placeholder="e.g. London breakout" maxLength={60} /></span>
             <datalist id="tt-playbooks">{playbooks.map((n) => <option key={n} value={n} />)}</datalist>
           </label>
           <label className="field"><span>Plan note <small className="muted">(journal, optional)</small></span>
-            <span className="field-in"><input value={planNote} onChange={(e) => setPlanNote(e.target.value)} placeholder="one line: why this trade, where you are wrong" maxLength={500} /></span>
+            <span className="field-in"><input className="text-in" value={planNote} onChange={(e) => setPlanNote(e.target.value)} placeholder="one line: why this trade, where you are wrong" maxLength={500} /></span>
           </label>
           {instErr && <StaleNote message={`${instErr} Pip and lot-step figures may be missing; the server preview and risk check still decide.`} />}
+          {atrErr && <StaleNote message="Recent bars for the ATR auto-levels could not be loaded, so auto SL/TP used the pip preset instead. Check the levels before sending." />}
           <div className="preview" aria-live="off">
             {extrasError && <div className="bad">✕ {extrasError}</div>}
             {levels.err && <div className="bad">✕ {levels.err}</div>}
@@ -400,7 +414,7 @@ export function OrderTicket() {
                 <div>Lot <b>{decision.volume || '—'}</b> · Risk <b>{decision.risk_money}</b> ({decision.risk_pct}%){decision.reward_risk != null && <> · R:R <b>{decision.reward_risk}</b></>}</div>
                 {extra
                   ? <div className="muted">Margin ≈ {extra.margin} · pip {extra.pip_value} · SL {extra.sl_pips} pips</div>
-                  : local?.ok && <div className="muted">Margin ≈ {local.margin ?? '—'} · pip {local.pipValue} · SL {local.slPips} pips</div>}
+                  : local?.ok && <div className="muted">Margin ≈ {local.margin ?? '—'} · pip {local.pipValue} · SL {local.slPips} pips{extraErr ? ' (instant estimate — server margin/pip figures could not be loaded)' : ''}</div>}
                 {local?.ok && localVsServer(local, decision) === 'differs' && decision.volume > 0 &&
                   <div className="muted">Server size differs from the instant estimate — server numbers shown</div>}
               </>
@@ -415,6 +429,7 @@ export function OrderTicket() {
             title={!gate.canSend && gate.reason ? gate.reason : undefined}>
             {busy ? 'Sending…' : `Confirm ${side === 'buy' ? 'Buy' : 'Sell'}${shownVolume != null ? ` ${shownVolume} lots` : ''}`}
           </button>
+          {!gate.canSend && !busy && gate.reason && <div className="send-reason">{gate.reason}</div>}
           {preparing && <button className="prep-cancel" onClick={() => setPreparing(false)}>Cancel</button>}
           <div className="muted prep-fees">
             <span>Fees: —</span>
@@ -433,7 +448,7 @@ const QuoteButtons = memo(function QuoteButtons({ side, onSide, digits: instDigi
 }) {
   const quote = useApp((s) => s.quotes[`${s.activeAccount}|${s.activeSymbol}`]);
   const now = useNow();
-  const digits = instDigits ?? (quote ? Math.max(2, (String(quote.bid).split('.')[1] || '').length) : 2);
+  const digits = instDigits ?? (quote ? Math.min(5, Math.max(2, (String(quote.bid).split('.')[1] || '').length)) : 2);
   const spread = quote ? quote.ask - quote.bid : null;
   const stale = pricesStale(quoteFreshness(quote?.time_ms, now));
   return (

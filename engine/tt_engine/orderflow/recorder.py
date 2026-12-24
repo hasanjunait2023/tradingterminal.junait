@@ -34,6 +34,13 @@ SNAP, DELTA = 0, 1
 DEFAULT_SESSION_CAP = 1024 * 1024 * 1024
 DEFAULT_TOTAL_CAP = 10 * 1024 * 1024 * 1024
 DEFAULT_RETENTION_DAYS = 30
+# In-memory buffer caps. The flush loop drains these about once a second, so they only grow
+# if a flush stalls (hung disk write) while the source keeps delivering. Dropping recorded
+# trades silently would corrupt the session, so overflow stops the recording instead —
+# status "capped", like the disk guard — keeping everything buffered up to the cap.
+# (book_buf needs no cap: it is appended only by the flush loop itself, which drains it.)
+MAX_TRADES_BUF = 500_000
+MAX_LIQ_BUF = 10_000
 _ID_RX = re.compile(r"^[A-Z0-9][A-Z0-9_.-]{0,120}$")
 
 
@@ -337,6 +344,7 @@ class Recording:
     bytes: int = 0
     tasks: list[asyncio.Task] = field(default_factory=list)
     stopped: bool = False
+    overflow: bool = False  # a buffer cap tripped; stop is already scheduled, drop the rest
 
     def info(self) -> dict[str, Any]:
         m = self.writer.meta
@@ -528,8 +536,20 @@ class Recorder:
                 pass
 
     async def _run_source(self, rec: Recording, src: Any) -> None:
+        def overflow(what: str) -> None:
+            if not rec.overflow:
+                rec.overflow = True
+                asyncio.create_task(self.stop(
+                    rec.sid, "capped",
+                    f"{what} buffer overflow (flush stalled); recording stopped, orders unaffected"))
+
         def on_trades(trades: list[Trade]) -> None:
+            if rec.overflow:
+                return
             rec.trades_buf.extend(trades)
+            if len(rec.trades_buf) > MAX_TRADES_BUF:
+                del rec.trades_buf[MAX_TRADES_BUF:]
+                overflow("trade")
 
         def on_book(bids, asks, snapshot: bool) -> None:
             (rec.book.reset if snapshot else rec.book.apply)(bids, asks)
@@ -540,7 +560,12 @@ class Recorder:
             rec.detail = detail
 
         def on_liq(liq: list) -> None:
+            if rec.overflow:
+                return
             rec.liq_buf.append(liq)
+            if len(rec.liq_buf) > MAX_LIQ_BUF:
+                del rec.liq_buf[MAX_LIQ_BUF:]
+                overflow("liquidation")
 
         try:
             await src.run(on_trades, on_book, on_status, on_liq)

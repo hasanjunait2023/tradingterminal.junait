@@ -8,6 +8,7 @@ import {
   type OrderRequest, type OrderResult, type PlaceOrderResponse, type PositionsResponse,
   type RiskDecision,
 } from './contract.generated.ts';
+import { parseEngineEvent } from './payload.ts';
 
 export type {
   AccountView, CloseAllBody, GroupOrderResult, HealthResponse, Instrument, InstrumentInfoResponse,
@@ -203,7 +204,11 @@ export async function* apiStream(path: string, json: unknown): AsyncGenerator<En
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim();
       buf = buf.slice(i + 1);
-      if (line) yield JSON.parse(line);
+      if (line) {
+        const ev = parseEngineEvent(line);
+        if (ev) yield ev;
+        else noteMalformedFrame('stream line');
+      }
     }
   }
 }
@@ -243,7 +248,13 @@ function openSocket() {
     }
     emitLocal({ type: 'engine_connected' });
   };
-  ws.onmessage = (m) => { if (gen === socketGen) emitLocal(JSON.parse(m.data)); };
+  ws.onmessage = (m) => {
+    if (gen !== socketGen) return;
+    // A malformed frame must not throw inside the socket handler or reach
+    // listeners as a shape they cannot read: skip it, count it, keep going.
+    const ev = parseEngineEvent(m.data);
+    if (ev) emitLocal(ev); else noteMalformedFrame('websocket frame');
+  };
   ws.onclose = (ev) => {
     if (gen !== socketGen) return; // replaced by a supervisor restart; not a disconnect
     if (isRemote() && (ev.code === 4401 || ev.code === 4403)) { location.href = '/login'; return; }
@@ -256,6 +267,15 @@ function openSocket() {
       if (gen === socketGen) openSocket();
     }, 1000);
   };
+}
+
+let malformedFrames = 0;
+/** Skipped-frame counter, exported for tests/diagnostics. */
+export function malformedFrameCount() { return malformedFrames; }
+function noteMalformedFrame(kind: string) {
+  malformedFrames++;
+  if (malformedFrames === 1 || malformedFrames % 100 === 0)
+    console.warn(`[engine] skipped ${malformedFrames} malformed ${kind}(s) — unreadable engine payload, last-good state kept`);
 }
 
 function emitLocal(e: EngineEvent) {

@@ -10,7 +10,7 @@ import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percenti
 import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
-import { SMOOTH_SIGMAS, classifyBook, depthSeries, heatCellAt, heatHoverLines, heatScale, newHeatScratch, parseSmoothSigma, rasterizeHeat, rulerLabel, thinDepth, uniformCols, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
+import { SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, heatCellAt, heatHoverLines, heatRuns, heatScale, newHeatScratch, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
 import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templates';
 import { ReplayBar } from './ReplayBar';
 import { StaleNote, loadError } from '../panels/PanelState';
@@ -160,8 +160,12 @@ export function OrderFlowPanel() {
         ui.current.dirty = true;
         if (e.status) setStatus(e.status);
       } else if (e.type === 'engine_connected' && key) {
-        // engine restarted: the stream is gone there, reopen it
-        api('/orderflow/open', { json: { source: effSource, symbol: effSymbol, bar_ms: tf, step: stepNum } }).then((st) => { model.current.load(st); }).catch(() => {});
+        // engine restarted: the stream is gone there, reopen it; a failed
+        // reopen must not leave a frozen heatmap reading as live
+        setStatus('reconnecting');
+        api('/orderflow/open', { json: { source: effSource, symbol: effSymbol, bar_ms: tf, step: stepNum } })
+          .then((st) => { model.current.load(st); setStatus(st.status || 'live'); })
+          .catch((e) => { setStatus('error'); toast(`Order flow stream could not be reopened after the engine restart: ${(e as Error).message}. The heatmap is frozen, not live.`, 'bad'); });
       }
     });
     return () => { cancelled = true; off(); if (key) watchOrderFlow(key, false); setStreamKey(''); };
@@ -173,7 +177,7 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
-    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false };
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: -1, scratch: newHeatScratch(), smoothed: false, stride: 1 };
     let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1;
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
@@ -273,13 +277,13 @@ export function OrderFlowPanel() {
           {(sources.length ? sources : [{ id: effSource || source, label: effSource || source }]).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>
         <form onSubmit={(e) => { e.preventDefault(); const s = symInput.trim().toUpperCase(); if (s) pickManual(effSource || source, s); }}>
-          <input value={following && effSymbol ? effSymbol : symInput} onChange={(e) => { if (follow) setFollow(false); setSymInput(e.target.value.toUpperCase()); }} style={{ width: 110 }} title="Flow symbol, e.g. GC or BTCUSDT (typing + Enter turns Follow chart off)" />
+          <input value={following && effSymbol ? effSymbol : symInput} onChange={(e) => { if (follow) setFollow(false); setSymInput(e.target.value.toUpperCase()); }} style={{ width: 84 }} title="Flow symbol, e.g. GC or BTCUSDT (typing + Enter turns Follow chart off)" />
         </form>
         <button className={showMap ? 'on' : ''} onClick={() => setShowMap(!showMap)} title="Edit the chart-symbol to order-flow mapping table">Mapping</button>
         <select value={tf} onChange={(e) => setTf(Number(e.target.value))} title="Footprint bar length">
           {TFS.map(([l, ms]) => <option key={ms} value={ms}>{l}</option>)}
         </select>
-        <input value={step} onChange={(e) => setStep(e.target.value)} onBlur={(e) => { const v = e.target.value.trim(); setStep(v === '' || !(Number(v) > 0) ? 'auto' : v); }} style={{ width: 64 }} title="Row size in price units, or auto" />
+        <input value={step} onChange={(e) => setStep(e.target.value)} onBlur={(e) => { const v = e.target.value.trim(); setStep(v === '' || !(Number(v) > 0) ? 'auto' : v); }} style={{ width: 52 }} title="Row size in price units, or auto" />
         <div className="ws-switch">
           <button className={mode === 'heatmap' ? 'on' : ''} onClick={() => setMode('heatmap')}>Heatmap</button>
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
@@ -318,7 +322,7 @@ export function OrderFlowPanel() {
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan{rulerOn && mode === 'heatmap' ? ' · ruler drag: measure' : ''} · double-click: follow</span>
       </div>
       {book?.warn
-        ? <div className="of-banner" role="note">⚠ {following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}</div> : null}
+        ? <div className="of-banner" role="note">{following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}</div> : null}
       {following && resolution.kind === 'unmapped'
         ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
       {srcErr && <StaleNote message={`${srcErr} Only the current source is listed.`} />}
@@ -345,7 +349,7 @@ export function OrderFlowPanel() {
           <label className="inline" title="Only prints flagged as possible absorption (heavy aggressive volume, price held)">
             <input type="checkbox" checked={tapeCfg.absorptionOnly} onChange={(e) => setTapeCfg({ ...tapeCfg, absorptionOnly: e.target.checked })} /> absorption only
           </label>
-          <button className={tapePaused ? 'on' : ''} onClick={toggleTapePause} title="Freeze the tape display (the stream keeps recording underneath)">{tapePaused ? '▶ live' : '❚❚ pause'}</button>
+          <button className={tapePaused ? 'on' : ''} onClick={toggleTapePause} title="Freeze the tape display (the stream keeps recording underneath)">{tapePaused ? 'Resume live' : 'Pause'}</button>
           {tapePaused ? <span className="warn">paused — display frozen</span> : null}
         </div>
       ) : null}
@@ -356,7 +360,7 @@ export function OrderFlowPanel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean }
+interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: number; scratch: HeatScratch; smoothed: boolean; stride: number }
 interface HeatUi {
   smoothSigma: number; rulerOn: boolean;
   ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
@@ -445,7 +449,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
       const now = m.nowMs() - v.timeOff;
       const t = now - (mainW - RIGHT_PAD - hover.x) * v.msPerPx;
       const cell = heatCellAt(m.heat, t, p, m.heatEveryMs);
-      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma, cache.smoothed);
+      [txt, txt2] = heatHoverLines(cell, book, dec, heatUi.smoothSigma, cache.smoothed, cache.stride);
       const traded = vol ? ` · traded here ${fmtQty(vol[0] + vol[1])}` : '';
       txt += traded;
     }
@@ -476,7 +480,7 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
   const step = m.step;
   // visible columns by binary search (no scan/slice/filter allocation per frame)
   const [i0, i1] = visibleRange(m.heat, now - (mainW + 8) * v.msPerPx, now + RIGHT_PAD * v.msPerPx);
-  cache.smoothed = false; // until a raster below proves smoothing was applied to THIS view
+  cache.smoothed = false; cache.stride = 1; // until a raster below proves what THIS view did
   if (i1 > i0) {
     // Colour scale + raster are recomputed only when a column lands or the price window
     // moves — a pure time-scroll frame reuses the raster and costs one drawImage.
@@ -485,9 +489,12 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
     // index-keyed cache would freeze the raster (and scale) for the rest of the session.
     const lastT = m.heat[i1 - 1].t;
     if (cache.scaleAt !== lastT) { cache.scale = heatScale(m.heat, i0, i1); cache.scaleAt = lastT; }
-    const key = `${m.heat[i0].t}:${lastT}:${topRow}:${step}:${nRows}:${cache.scale}:${smoothSigma}`;
+    // column count in the key too: stride/runs derive from it, and endpoints alone can
+    // repeat across a replay seek with a different number of columns between them
+    const key = `${m.heat[i0].t}:${lastT}:${i1 - i0}:${topRow}:${step}:${nRows}:${cache.scale}:${smoothSigma}`;
     if (cache.key !== key) {
-      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster, { smoothSigma, scratch: cache.scratch });
+      cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, LUT, cache.raster,
+        { smoothSigma, scratch: cache.scratch, everyMs: m.heatEveryMs });
       if (off.width !== cache.raster.width || off.height !== cache.raster.height) {
         off.width = cache.raster.width; off.height = cache.raster.height; cache.img = null;
       }
@@ -497,18 +504,21 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
       cache.key = key;
     }
     cache.smoothed = cache.raster?.smoothed ?? false;
+    cache.stride = cache.raster?.stride ?? 1;
     ctx.imageSmoothingEnabled = cache.smoothed; // Gaussian already blurred the raster; exact (incl. over-cap) stays crisp
     const yTop = rowY(topRow), hPx = nRows * v.rowH;
-    if (uniformCols(m.heat, i0, i1, m.heatEveryMs)) {
-      const x0 = xOf(m.heat[i0].t);
-      const x1 = Math.min(mainW - RIGHT_PAD, xOf(m.heat[i1 - 1].t) + m.heatEveryMs / v.msPerPx);
-      if (x1 > x0) ctx.drawImage(off, 0, 0, i1 - i0, nRows, x0, yTop, Math.max(1, x1 - x0), hPx);
-    } else {
-      for (let x = i0; x < i1; x++) {
-        const x0 = xOf(m.heat[x].t);
-        const x1 = x + 1 < i1 ? xOf(m.heat[x + 1].t) : Math.min(mainW - RIGHT_PAD, x0 + m.heatEveryMs / v.msPerPx);
-        if (x1 - x0 > 0) ctx.drawImage(off, x - i0, 0, 1, nRows, x0, yTop, Math.max(1, x1 - x0), hPx);
-      }
+    // One drawImage per evenly-spaced run, never per column: a single disconnect gap used
+    // to flip a 3600-column view to 3600 drawImages per live frame until it scrolled out.
+    // Runs are stretched only over their own time span, so nothing smears across a gap;
+    // source buckets follow the raster's stride (bucket alignment restarts at each run).
+    let sx = 0;
+    for (const [a, b] of heatRuns(m.heat, i0, i1, m.heatEveryMs)) {
+      const sw = Math.ceil((b - a) / cache.stride);
+      const x0 = xOf(m.heat[a].t);
+      const x1 = b < i1 ? xOf(m.heat[b].t)
+        : Math.min(mainW - RIGHT_PAD, xOf(m.heat[b - 1].t) + m.heatEveryMs / v.msPerPx);
+      if (x1 > x0) ctx.drawImage(off, sx, 0, sw, nRows, x0, yTop, Math.max(1, x1 - x0), hPx);
+      sx += sw;
     }
   }
   // book-kind corner label: the canvas itself says real vs proxy, even in a screenshot
@@ -591,7 +601,7 @@ function drawDepthHistory(ctx: CanvasRenderingContext2D, mainW: number, y0: numb
   ctx.strokeStyle = '#27292e'; ctx.beginPath(); ctx.moveTo(0, y0 + 0.5); ctx.lineTo(mainW + AXIS_W, y0 + 0.5); ctx.stroke();
   const now = m.nowMs() - v.timeOff;
   const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
-  const pts = thinDepth(depthSeries(m.heat, now - mainW * v.msPerPx, now), Math.max(60, Math.floor(mainW / 2)));
+  const pts = depthSeriesWindow(m.heat, now - mainW * v.msPerPx, now, Math.max(60, Math.floor(mainW / 2)));
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = C.muted;
   const last = pts[pts.length - 1];
   const label = last
@@ -886,7 +896,7 @@ function drawTape(ctx: CanvasRenderingContext2D, x0: number, w: number, h: numbe
   // header: provenance first — real venue prints, proxy named, never broker flow
   ctx.fillStyle = '#1d1e22'; ctx.fillRect(x0, 0, w, 52);
   ctx.font = 'bold 11px Inter, system-ui, sans-serif'; ctx.fillStyle = C.text; ctx.textAlign = 'left';
-  ctx.fillText(frozen ? 'SMART TAPE ❚❚ paused' : 'SMART TAPE', x0 + pad, 11);
+  ctx.fillText(frozen ? 'SMART TAPE — paused' : 'SMART TAPE', x0 + pad, 11);
   ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = '#f0c040';
   const words = head.split(' ');
   let line = '', ly = 26;
@@ -901,17 +911,18 @@ function drawTape(ctx: CanvasRenderingContext2D, x0: number, w: number, h: numbe
   const sp = m.tape.speed(m.nowMs());
   const gy = 62;
   ctx.font = '10px "JetBrains Mono", Consolas, monospace'; ctx.fillStyle = C.muted;
-  ctx.fillText(`speed ${sp.tps1}/s · avg5 ${sp.tps5.toFixed(1)}/s · qty5 ${fmtQty(sp.qps5)}/s`, x0 + pad, gy);
+  ctx.fillText(`${sp.tps1}/s · avg ${sp.tps5.toFixed(1)}/s · qty ${fmtQty(sp.qps5)}/s`, x0 + pad, gy);
   const ratio = sp.ratio > 0 ? sp.ratio : 0;
   ctx.fillStyle = '#26282d'; ctx.fillRect(x0 + pad, gy + 8, innerW, 6);
   const fill = Math.min(1, ratio / 4);
   ctx.fillStyle = sp.burst ? '#ff9800' : ratio >= 1.5 ? '#f0c040' : C.buy;
   ctx.fillRect(x0 + pad, gy + 8, innerW * fill, 6);
-  ctx.fillStyle = sp.burst ? '#ff9800' : C.muted; ctx.textAlign = 'right';
-  ctx.fillText(sp.burst ? `BURST ×${ratio.toFixed(1)}` : ratio > 0 ? `×${ratio.toFixed(1)} normal` : 'warming up', x0 + w - pad, gy);
-  ctx.textAlign = 'left';
-  const bigTxt = m.bigTrade > 0 ? `big ≥ ${fmtQty(m.bigTrade)} · huge ≥ ${fmtQty(m.bigTrade * 3)}` : 'big size unknown yet — showing clustered prints';
+  const bigTxt = m.bigTrade > 0 ? `big ≥${fmtQty(m.bigTrade)} · huge ≥${fmtQty(m.bigTrade * 3)}` : 'big size unknown yet';
   ctx.fillStyle = C.muted; ctx.fillText(bigTxt, x0 + pad, gy + 24);
+  // ratio on its own line end — sharing the speed line overlapped at tape width
+  ctx.fillStyle = sp.burst ? '#ff9800' : C.muted; ctx.textAlign = 'right';
+  ctx.fillText(sp.burst ? `BURST ×${ratio.toFixed(1)}` : ratio > 0 ? `×${ratio.toFixed(1)}` : 'warming up', x0 + w - pad, gy);
+  ctx.textAlign = 'left';
   // column heads
   const top = gy + 38, rowH = 17;
   ctx.fillStyle = C.muted; ctx.font = '10px Inter, system-ui, sans-serif';

@@ -7,7 +7,7 @@ import { defaults, type Spec } from '../src/plugins/indicators/spec.ts';
 import { OSCILLATOR_SPECS, aroonOscillator, linRegCurve } from '../src/plugins/indicators/oscillators.ts';
 import { AUTO_SPECS, keyLevels, lastSwing } from '../src/plugins/indicators/auto.ts';
 import { SESSION_SPECS, inSession, SESSIONS, volumeProfile, vwapAutoAnchored, twap } from '../src/plugins/indicators/sessions.ts';
-import { STAT_SPECS, advanceDecline, basketMoves, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
+import { STAT_SPECS, advanceDecline, basketMoves, cumulativeVolumeIndex, cumulativeVolumeIndexValues, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
 
 const close = (a: number | null | undefined, b: number, eps = 1e-9) => assert.ok(a != null && Math.abs(a - b) <= eps * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 
@@ -112,6 +112,44 @@ test('advance/decline basket: ratio, bars and line modes count advancers and dec
   assert.deepEqual(run('Ratio'), [null, 1, null, 0.5]);
   assert.deepEqual(run('Bars'), [null, 0, 3, -1]);
   assert.deepEqual(run('Line'), [0, 0, 3, 2]);
+});
+
+test('cumulative volume index: raw and normalised basket sums, null until volume contributes', () => {
+  const t0 = Date.UTC(2024, 0, 1), h = 3_600_000;
+  const mk = (closes: number[], vols: number[]): Bar[] =>
+    closes.map((c, i) => ({ time: t0 + i * h, open: c, high: c, low: c, close: c, volume: vols[i] }));
+  const chart = mk([1, 1, 1, 1], [0, 0, 0, 0]);
+  // A (mean vol 100): up +100, up +200, down -100.  B (mean vol 10): down -10, up +10, down -10.
+  // C flat throughout: its volume joins neither side.
+  const series = [mk([10, 11, 12, 11], [100, 100, 200, 100]), mk([10, 9, 10, 9], [10, 10, 10, 10]), mk([5, 5, 5, 5], [999, 999, 999, 999])];
+  // raw net per bar: -, +90, +210, -110 -> cumulative 90, 300, 190
+  assert.deepEqual(cumulativeVolumeIndexValues(chart, series, 'Raw'), [null, 90, 300, 190]);
+  // normalised net: -, 100/125-10/10, 200/125+10/10, -100/125-10/10 = -0.2, +2.6, -1.8
+  // (A mean = (100+100+200+100)/4 = 125, B mean = 10) -> cumulative -0.2, 2.4, 0.6
+  const norm = cumulativeVolumeIndexValues(chart, series, 'Normalised');
+  assert.equal(norm[0], null);
+  close(norm[1], -0.2); close(norm[2], 2.4); close(norm[3], 0.6);
+  // spec wiring: mode input reaches the values, zero level present
+  const byKey = Object.fromEntries(series.map((s, i) => [`S${i}|60`, s]));
+  const out = cumulativeVolumeIndex.compute(chart, { basket: 'A,B,C', mode: 'Raw' }, { series: byKey, timeframe: '60' });
+  assert.deepEqual(out.plots![0]!.values, [null, 90, 300, 190]);
+  assert.equal(out.levels![0]!.price, 0);
+  // no volume anywhere: never starts, no fake flat zero
+  const dry = [mk([10, 11, 12, 11], [0, 0, 0, 0])];
+  assert.deepEqual(cumulativeVolumeIndexValues(chart, dry, 'Raw'), [null, null, null, null]);
+});
+
+test('basket moves: NaN close is absent (not unchanged), junk volume cannot poison the CVI', () => {
+  const t0 = Date.UTC(2024, 0, 1), h = 3_600_000;
+  const mk = (closes: number[], vols: any[]): Bar[] =>
+    closes.map((c, i) => ({ time: t0 + i * h, open: c, high: c, low: c, close: c, volume: vols[i] }));
+  const chart = mk([1, 1, 1, 1], [0, 0, 0, 0]);
+  const a = mk([10, 11, 12, 11], [50, NaN, -5, 30]); // up(junk vol), up(negative vol), down 30
+  const b = mk([10, NaN, 12, 13], [10, 10, 10, 10]); // bar1/bar2 change unknowable, bar3 up 10
+  const mv = basketMoves(chart, [a, b]);
+  assert.deepEqual(mv.map((m) => [m.adv, m.dec, m.unch]), [[0, 0, 0], [1, 0, 0], [1, 0, 0], [1, 1, 0]]);
+  // junk volumes contribute 0, so the cumulative stays finite: -, 0(no vol yet), 0, -30+10
+  assert.deepEqual(cumulativeVolumeIndexValues(chart, [a, b], 'Raw'), [null, null, null, -20]);
 });
 
 test('rci equals Spearman rank correlation computed as Pearson on ranks', () => {

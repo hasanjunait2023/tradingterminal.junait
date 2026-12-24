@@ -88,14 +88,17 @@ export function Watchlist() {
     const entry = toListSym(sym);
     setSt((s) => ({ ...s, lists: s.lists.map((l) => (l.id === s.activeListId ? { ...l, symbols: l.symbols.filter((x) => x !== entry) } : l)) }));
   }, [toListSym]);
-  const rowCtx = useCallback((sym: string, x: number, y: number) => setCtx({ sym, x, y }), []);
+  const rowCtx = useCallback((sym: string, x: number, y: number) => setCtx({
+    sym, x: Math.max(4, Math.min(x, window.innerWidth - 198)),
+    y: Math.max(4, Math.min(y, window.innerHeight - 170)),
+  }), []);
   // Double-click: open the pair in a NEW chart tab (single click loads it in
   // the current tab). The main chart panel handles the event and signals so
   // with preventDefault; if none is mounted (Market workspace grid), queue it
   // and open the Chart panel, which drains the queue on mount. Either way the
   // Chart panel is brought forward so the new tab is what Boss sees.
   const rowOpenTab = useCallback((sym: string) => {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); // show the new tab
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); // background: tab still opens; fullscreen state is visible on screen
     const ev = new CustomEvent(PAIR_TAB_EVENT, { detail: { symbol: sym }, cancelable: true });
     if (window.dispatchEvent(ev)) pairTabQueue.push(sym); // unhandled: no chart panel yet
     window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'chart', title: 'Chart' } }));
@@ -136,6 +139,7 @@ export function Watchlist() {
         <button className="wl-icon-btn" title="Add symbol" onClick={(e) => { e.stopPropagation(); setAdding(!adding); }}>+</button>
         <button className="wl-icon-btn" title="Expand" onClick={(e) => {
           e.stopPropagation();
+          // background: fullscreen is a view nicety; failure leaves the panel as-is, visibly not fullscreen
           if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
           else rootRef.current?.requestFullscreen?.().catch(() => {});
         }}>⛶</button>
@@ -193,7 +197,9 @@ export function Watchlist() {
       {symErr && <StaleNote message={`${symErr} Symbols are shown unlocked; availability cannot be checked.`} />}
       {statsErr && <StaleNote message={`${statsErr} Prices still update; change and rating may be missing or stale.`} />}
       <div className="wl-scroll">
-        <table>
+        <table className={st.extraCols ? 'wl-extra' : undefined}>
+          {!st.extraCols && <colgroup><col className="wl-c-sym" /><col className="wl-c-last" />
+            <col className="wl-c-chg" /><col className="wl-c-pct" /><col className="wl-c-x" /></colgroup>}
           <thead><tr>
             <th>Symbol</th><th>Last</th><th>Chg</th><th>Chg%</th>
             {st.extraCols && <><th>Bid</th><th>Ask</th><th>Spread</th><th>Age</th><th>Rating</th></>}
@@ -218,7 +224,7 @@ export function Watchlist() {
                 ))}
               </Fragment>
             ))}
-            {!visible.length && <tr><td colSpan={5} className="placeholder">No symbols in this list. Use + to add one; its live price will appear here.</td></tr>}
+            {!visible.length && <tr><td colSpan={st.extraCols ? 10 : 5} className="placeholder">No symbols in this list. Use + to add one; its live price will appear here.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -272,7 +278,7 @@ const Row = memo(function Row(p: {
   const stale = !!q && now - q.time_ms > 5000;
   const age = q ? Math.max(0, Math.round((now - q.time_ms) / 1000)) : null;
   return (
-    <tr className={`wl-row ${p.active ? 'active' : ''} ${p.locked ? 'locked' : ''} ${stale ? 'stale' : ''} ${p.dragging ? 'dragging' : ''}`}
+    <tr className={`wl-row ${p.active ? 'active' : ''} ${p.locked ? 'wl-locked' : ''} ${stale ? 'stale' : ''} ${p.dragging ? 'dragging' : ''}`}
       draggable={!p.locked}
       onDragStart={() => p.onDragStart(p.sym)} onDragEnd={p.onDragEnd}
       onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); p.onDrop(p.sym); }}
@@ -291,7 +297,7 @@ const Row = memo(function Row(p: {
         {p.sym}
       </span></td>
       {p.locked ? (
-        <td colSpan={p.extraCols ? 8 : 3}><span className="lock">🔒</span></td>
+        <td colSpan={p.extraCols ? 8 : 3}><span className="lock">Locked</span></td>
       ) : (<>
         <td>{main}{sup && <sup>{sup}</sup>}</td>
         <td className={tone}>{formatChange(dc?.change, digits)}</td>

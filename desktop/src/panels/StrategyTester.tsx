@@ -7,8 +7,15 @@ import { useApp, toast } from '../lib/store';
 import { getWorkspace } from '../lib/chartBridge';
 import { PINE_TEMPLATES, RULE_TEMPLATES } from '../lib/pineLibrary';
 import { PineEditor } from './PineEditor';
+import { clearTiles, publishTilesFromPlots } from './pineTilesModel';
+import { expandTileCalls } from '../lib/pineTileSyntax';
 import { CostsView, DataSourceLine, ForwardTests, PineRepaintCheck, RulesResearch } from './ResearchTools';
 import { realismLine } from '../lib/repaintCheck';
+import './panels.css';
+
+// Canvas colours mirror the design tokens (read live so light theme follows).
+const token = (name: string, fallback: string) =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 interface Metrics { [k: string]: number | string }
 interface TradeRow { side: string; entry_time: number; entry: number; exit_time?: number; exit?: number; pnl: number; r?: number; reason?: string; volume?: number }
@@ -19,9 +26,17 @@ const num = (v: unknown, d = 2) => (typeof v === 'number' && Number.isFinite(v) 
 
 function Equity({ points }: { points: { time: number; equity: number }[] }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState(0);
   useEffect(() => {
     const c = ref.current;
-    if (!c || points.length < 2) return;
+    if (!c) return;
+    const ro = new ResizeObserver(() => setSize((n) => n + 1));
+    ro.observe(c);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || points.length < 2 || !c.clientWidth) return;
     const dpr = devicePixelRatio || 1;
     const w = c.clientWidth, h = c.clientHeight;
     c.width = w * dpr; c.height = h * dpr;
@@ -31,12 +46,12 @@ function Equity({ points }: { points: { time: number; equity: number }[] }) {
     const lo = Math.min(...ys), hi = Math.max(...ys);
     const X = (i: number) => (i / (points.length - 1)) * (w - 8) + 4;
     const Y = (v: number) => h - 6 - ((v - lo) / (hi - lo || 1)) * (h - 12);
-    g.strokeStyle = '#7f838c55'; g.beginPath(); g.moveTo(0, Y(points[0]!.equity)); g.lineTo(w, Y(points[0]!.equity)); g.stroke();
-    g.strokeStyle = ys[ys.length - 1]! >= ys[0]! ? '#26a69a' : '#ef5350'; g.lineWidth = 1.5; g.beginPath();
+    g.strokeStyle = token('--line-strong', '#3a3d44'); g.beginPath(); g.moveTo(0, Y(points[0]!.equity)); g.lineTo(w, Y(points[0]!.equity)); g.stroke();
+    g.strokeStyle = ys[ys.length - 1]! >= ys[0]! ? token('--good', '#16a58c') : token('--bad', '#f23645'); g.lineWidth = 1.5; g.beginPath();
     points.forEach((p, i) => (i ? g.lineTo(X(i), Y(p.equity)) : g.moveTo(X(i), Y(p.equity))));
     g.stroke();
-  }, [points]);
-  return <canvas ref={ref} className="equity" />;
+  }, [points, size]);
+  return <canvas ref={ref} className="equity" role="img" aria-label="Equity curve" />;
 }
 
 function ResultView({ r }: { r: Result }) {
@@ -82,16 +97,18 @@ function Fan({ paths, median }: { paths: number[][]; median: number[] }) {
     const X = (i: number) => (i / Math.max(1, len - 1)) * (w - 8) + 4;
     const Y = (v: number) => h - 6 - ((v - lo) / (hi - lo || 1)) * (h - 12);
     const start = paths[0]![0]!;
-    g.strokeStyle = '#7f838c55'; g.beginPath(); g.moveTo(0, Y(start)); g.lineTo(w, Y(start)); g.stroke();
+    g.strokeStyle = token('--line-strong', '#3a3d44'); g.beginPath(); g.moveTo(0, Y(start)); g.lineTo(w, Y(start)); g.stroke();
     g.lineWidth = 1;
     for (const p of paths) {
-      g.strokeStyle = p[p.length - 1]! >= start ? 'rgba(38,166,154,.28)' : 'rgba(239,83,80,.28)';
+      g.globalAlpha = 0.28;
+      g.strokeStyle = p[p.length - 1]! >= start ? token('--good', '#16a58c') : token('--bad', '#f23645');
       g.beginPath(); p.forEach((v, i) => (i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)))); g.stroke();
     }
-    g.strokeStyle = '#4c8dff'; g.lineWidth = 2;
+    g.globalAlpha = 1;
+    g.strokeStyle = token('--accent-text', '#6e9fff'); g.lineWidth = 2;
     g.beginPath(); median.forEach((v, i) => (i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)))); g.stroke();
   }, [paths, median]);
-  return <canvas ref={ref} className="equity fan" />;
+  return <canvas ref={ref} className="equity fan" role="img" aria-label="Monte Carlo equity paths" />;
 }
 
 function MonteCarlo({ trades }: { trades: TradeRow[] }) {
@@ -110,7 +127,7 @@ function MonteCarlo({ trades }: { trades: TradeRow[] }) {
       const useR = rs.every((x) => typeof x === 'number' && Number.isFinite(x));
       setOut(await api('/backtest/montecarlo', { json: {
         pnls: closed.map((t) => t.pnl), r: useR ? rs : null, risk_pct: acc?.risk.risk_per_trade_pct ?? 1, method, runs: 2000,
-        dd_limit_pct: acc?.risk.max_dd_pct ?? 20, target_pct: target ? Number(target) : null,
+        dd_limit_pct: acc?.risk.max_dd_pct ?? 20, target_pct: target && Number.isFinite(Number(target)) && Number(target) > 0 ? Number(target) : null,
       } }));
     } catch (e) { toast(`Monte Carlo: ${(e as Error).message}`, 'bad'); } finally { setBusy(false); }
   };
@@ -205,8 +222,9 @@ function Optimizer({ json, setJson, ctx }: { json: string; setJson: (s: string) 
         <thead><tr><th>{out.params[0]}{b ? ` \\ ${out.params[1]}` : ''}</th>{(b ?? [null]).map((y, i) => <th key={i}>{y ?? METRIC_LABEL[metric]}</th>)}</tr></thead>
         <tbody>{a!.map((x) => (
           <tr key={x}><th>{x}</th>{(b ?? [undefined]).map((y, i) => { const r = find(x, y as any); const v = val(r);
-            return <td key={i} style={{ background: tone(r?.score ?? null) }} title={r?.metrics ? `${r.metrics.trades} trades · PF ${num(r.metrics.profit_factor)} · DD ${num(r.metrics.max_dd_pct)}%` : r?.error ?? 'too few trades'}
-              onClick={() => r && apply(r.params)}>{v == null ? '—' : num(v)}{r?.metrics ? <small> · {r.metrics.trades}</small> : null}</td>; })}</tr>
+            return <td key={i} style={{ background: tone(r?.score ?? null) }}>
+              <button type="button" className="heat-pick" disabled={!r} title={r?.metrics ? `${r.metrics.trades} trades · PF ${num(r.metrics.profit_factor)} · DD ${num(r.metrics.max_dd_pct)}% — click to copy these settings` : r?.error ?? 'too few trades'}
+                onClick={() => r && apply(r.params)}>{v == null ? '—' : num(v)}{r?.metrics ? <small> · {r.metrics.trades}</small> : null}</button></td>; })}</tr>
         ))}</tbody>
       </table>
     );
@@ -215,10 +233,10 @@ function Optimizer({ json, setJson, ctx }: { json: string; setJson: (s: string) 
     <div className="opt">
       <div className="panel-bar wrap">
         <b>Optimize</b>
-        <input value={p1} onChange={(e) => setP1(e.target.value)} style={{ width: 190 }} title="dotted path = values" />
-        <input value={p2} onChange={(e) => setP2(e.target.value)} style={{ width: 190 }} placeholder="second parameter (optional)" />
-        <select value={metric} onChange={(e) => setMetric(e.target.value)}>{Object.entries(METRIC_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <select value={mode} onChange={(e) => setMode(e.target.value as any)}><option value="sweep">Sweep (heatmap)</option><option value="walk_forward">Walk-forward</option></select>
+        <input aria-label="First parameter, dotted path equals values" value={p1} onChange={(e) => setP1(e.target.value)} style={{ width: 190 }} title="dotted path = values" />
+        <input aria-label="Second parameter (optional)" value={p2} onChange={(e) => setP2(e.target.value)} style={{ width: 190 }} placeholder="second parameter (optional)" />
+        <select aria-label="Optimize metric" value={metric} onChange={(e) => setMetric(e.target.value)}>{Object.entries(METRIC_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select aria-label="Optimize mode" value={mode} onChange={(e) => setMode(e.target.value as any)}><option value="sweep">Sweep (heatmap)</option><option value="walk_forward">Walk-forward</option></select>
         {mode === 'walk_forward' && <label className="inline">Folds <input type="number" min={2} max={12} value={folds} onChange={(e) => setFolds(Number(e.target.value))} style={{ width: 48 }} /></label>}
         <button disabled={busy || !ctx.acc} onClick={run}>{busy ? 'Running…' : mode === 'sweep' ? 'Run sweep' : 'Run walk-forward'}</button>
       </div>
@@ -264,6 +282,8 @@ function RulesTab() {
   const [json, setJson] = useState(() => localStorage.getItem('tt.bt.rules') || JSON.stringify(RULE_TEMPLATES[first], null, 2));
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Result | null>(null);
+  const [ranWith, setRanWith] = useState('');
+  const signature = `${sym}|${timeframe}|${days}|${magnifier}|${spreadMode}|${fills}|${json}`;
   useEffect(() => { localStorage.setItem('tt.bt.rules', json); }, [json]);
   useEffect(() => setSym(symbol), [symbol]);
 
@@ -277,6 +297,7 @@ function RulesTab() {
     try {
       const now = Date.now();
       const r = await api<any>('/backtest', { json: { account_id: acc, symbol: sym, timeframe, from_ms: now - days * 86_400_000, to_ms: now, strategy } });
+      setRanWith(signature);
       setRes({ metrics: r.metrics, trades: r.trades, equity: r.equity, costs: r.costs,
         info: `${r.bars} bars${r.minute_bars ? ` + ${r.minute_bars} one-minute bars (magnifier)` : ''}, ${r.elapsed_ms} ms · ${realismLine(r.realism)}` });
     } catch (e) { toast(`Backtest: ${(e as Error).message}`, 'bad'); } finally { setBusy(false); }
@@ -285,22 +306,23 @@ function RulesTab() {
   return (
     <div className="bt-tab">
       <div className="panel-bar wrap">
-        <input value={sym} onChange={(e) => setSym(e.target.value.toUpperCase())} style={{ width: 90 }} />
-        <select value={timeframe} onChange={(e) => setTimeframe(e.target.value)}>{['1', '5', '15', '30', '60', '240', '1D'].map((t) => <option key={t}>{t}</option>)}</select>
-        <label className="inline">Days <input type="number" min={1} max={365} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 60 }} /></label>
+        <input aria-label="Backtest symbol" value={sym} onChange={(e) => setSym(e.target.value.toUpperCase())} style={{ width: 90 }} />
+        <select aria-label="Backtest timeframe" value={timeframe} onChange={(e) => setTimeframe(e.target.value)}>{['1', '5', '15', '30', '60', '240', '1D'].map((t) => <option key={t}>{t}</option>)}</select>
+        <label className="inline">Days <input type="number" min={1} max={365} value={days} onChange={(e) => setDays(Math.max(1, Math.min(365, Math.floor(Number(e.target.value)) || 1)))} style={{ width: 60 }} /></label>
         <label className="inline"><input type="checkbox" checked={magnifier} onChange={(e) => setMagnifier(e.target.checked)} /> Bar magnifier</label>
-        <select value={spreadMode} onChange={(e) => setSpreadMode(e.target.value as any)} title="Variable: each entry pays the spread stored for that time (quotes, else an hour-of-day profile, else the fixed spread)"><option value="fixed">Fixed spread</option><option value="variable">Variable spread</option></select>
-        <select value={fills} onChange={(e) => setFills(e.target.value as any)} title="Real ticks: stop and target filled tick by tick from stored ticks (Data manager backfill); bars elsewhere"><option value="bars">Bar fills</option><option value="ticks">Real-tick fills</option></select>
-        <select value="" onChange={(e) => e.target.value && setJson(JSON.stringify(RULE_TEMPLATES[e.target.value], null, 2))}>
+        <select aria-label="Spread mode" value={spreadMode} onChange={(e) => setSpreadMode(e.target.value as any)} title="Variable: each entry pays the spread stored for that time (quotes, else an hour-of-day profile, else the fixed spread)"><option value="fixed">Fixed spread</option><option value="variable">Variable spread</option></select>
+        <select aria-label="Fill mode" value={fills} onChange={(e) => setFills(e.target.value as any)} title="Real ticks: stop and target filled tick by tick from stored ticks (Data manager backfill); bars elsewhere"><option value="bars">Bar fills</option><option value="ticks">Real-tick fills</option></select>
+        <select aria-label="Rule strategy template" value="" onChange={(e) => e.target.value && setJson(JSON.stringify(RULE_TEMPLATES[e.target.value], null, 2))}>
           <option value="">Template…</option>{Object.keys(RULE_TEMPLATES).map((k) => <option key={k}>{k}</option>)}
         </select>
         <button className="primary" disabled={busy || !acc} onClick={run}>{busy ? 'Running…' : 'Run backtest'}</button>
       </div>
-      <textarea className="json-edit" spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
+      <textarea aria-label="Rule strategy JSON" className="json-edit" spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
       <div className="muted">Costs you can add to the strategy: spread, commission_per_lot, slippage (price units), swap_long and swap_short (per lot per night, negative = you pay), triple_swap_weekday (2 = Wednesday).</div>
       <DataSourceLine acc={acc ?? ''} sym={sym} days={days} />
       <Optimizer json={json} setJson={setJson} ctx={{ acc: acc ?? '', sym, timeframe, days, magnifier }} />
       <RulesResearch json={json} ctx={{ acc: acc ?? '', sym, timeframe, days }} />
+      {res && ranWith !== signature && <div className="muted small-note" role="status">Settings changed since this result — it is from the previous run. Run the backtest again for the current settings.</div>}
       {res && <ResultView r={res} />}
       <ForwardTests />
     </div>
@@ -321,10 +343,15 @@ function PineTab() {
     setBusy(true); setErr('');
     try {
       attached.current?.remove?.();
-      const result = await chart.runScript(src);
-      if (!result.ok) { setErr(String(result.error?.message ?? result.error ?? 'script failed')); return; }
+      // tile.table()/tile.chart() expand onto the plot channel before PineTS (lib/pineTileSyntax);
+      // a malformed tile call throws here and is shown, nothing runs half-expanded.
+      const result = await chart.runScript(expandTileCalls(src).source);
+      // failed re-run: the old script is already removed above, so its tiles must not linger
+      if (!result.ok) { attached.current = null; clearTiles(); setErr(String(result.error?.message ?? result.error ?? 'script failed')); return; }
       attached.current = result;
       const run = result.run;
+      // Pine Tiles: tile:-titled plots land in the bottom-panel Tiles tab (snapshot of this run)
+      publishTilesFromPlots(run?.plots ?? {}, run?.title ?? ''); // coalesced: rapid re-runs build tiles once, latest wins
       if (!run?.strategy) { setRes(null); toast('Indicator added to the chart', 'good'); return; }
       const trades: any[] = (await run.trades?.()) ?? [];
       const rows: TradeRow[] = trades.map((t) => ({ side: t.side, entry_time: t.entry.time, entry: t.entry.price, exit_time: t.exit?.time, exit: t.exit?.price, pnl: t.pnl ?? 0, volume: t.qty }));
@@ -344,19 +371,19 @@ function PineTab() {
           expectancy: closed.length ? (gp - gl) / closed.length : 0, longest_losing_streak: worst,
         },
       });
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { attached.current = null; clearTiles(); setErr((e as Error).message); } finally { setBusy(false); }
   };
 
   return (
     <div className="bt-tab">
       <div className="panel-bar wrap">
-        <select value="" onChange={(e) => { const t = PINE_TEMPLATES.find((x) => x.id === e.target.value); if (t) setSrc(t.source); }}>
+        <select aria-label="Pine library" value="" onChange={(e) => { const t = PINE_TEMPLATES.find((x) => x.id === e.target.value); if (t) setSrc(t.source); }}>
           <option value="">Library…</option>
           <optgroup label="Strategies">{PINE_TEMPLATES.filter((t) => t.kind === 'strategy').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>
           <optgroup label="Indicators">{PINE_TEMPLATES.filter((t) => t.kind === 'indicator').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>
         </select>
         <span className="muted">Ctrl+Enter runs on the active chart</span>
-        <button onClick={() => { attached.current?.remove?.(); attached.current = null; setRes(null); }}>Remove from chart</button>
+        <button onClick={() => { attached.current?.remove?.(); attached.current = null; setRes(null); clearTiles(); }}>Remove from chart</button>
         <button className="primary" disabled={busy} onClick={run}>{busy ? 'Running…' : 'Add to chart'}</button>
       </div>
       <div className="pine-wrap"><PineEditor value={src} onChange={setSrc} onRun={run} /></div>
@@ -373,7 +400,7 @@ export function StrategyTester() {
   const body = useMemo(() => (tab === 'pine' ? <PineTab /> : <RulesTab />), [tab]);
   return (
     <div className="tester">
-      <div className="seg tabs"><button className={tab === 'pine' ? 'on' : ''} onClick={() => setTab('pine')}>Pine editor</button><button className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>Rule backtest (engine)</button></div>
+      <div className="seg tabs" role="group" aria-label="Strategy tester mode"><button type="button" aria-pressed={tab === 'pine'} className={tab === 'pine' ? 'on' : ''} onClick={() => setTab('pine')}>Pine editor</button><button type="button" aria-pressed={tab === 'rules'} className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>Rule backtest (engine)</button></div>
       {body}
     </div>
   );

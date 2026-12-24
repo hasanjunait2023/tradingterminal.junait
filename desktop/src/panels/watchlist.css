@@ -1,9 +1,9 @@
 /* Watchlist Pro — Boss's TradingView-style grouped list. Compact, tabular, no flash. */
 .wl { display:flex; flex-direction:column; height:100%; overflow:hidden; background:var(--panel); }
 .wl-head { display:flex; align-items:center; gap:4px; padding:4px 8px; min-height:var(--panel-bar-h); border-bottom:1px solid var(--line); position:relative; }
-.wl-head select { font-weight:600; border:none; background:transparent; padding:2px; max-width:130px; }
+.wl-head select { font-weight:600; border:none; background:transparent; padding:2px; max-width:130px; min-width:0; flex:0 1 auto; }
 .wl-head .spacer { flex:1; }
-.wl-icon-btn { border:none; background:transparent; padding:2px 6px; color:var(--text-2); font-size:var(--fs-strong); }
+.wl-icon-btn { border:none; background:transparent; padding:2px 6px; color:var(--text-2); font-size:var(--fs-strong); flex:none; min-width:24px; }
 .wl-flags { display:flex; gap:4px; padding:5px 8px; border-bottom:1px solid var(--line-soft); overflow-x:auto; scrollbar-width:none; }
 .wl-flags::-webkit-scrollbar { display:none; }
 .wl-chip { flex:none; width:22px; height:22px; border-radius:50%; border:1px solid var(--line); background:var(--raised);
@@ -15,20 +15,26 @@
 .wl-add { display:flex; gap:4px; padding:6px 8px; border-bottom:1px solid var(--line-soft); }
 .wl-add input { flex:1; min-width:0; text-transform:uppercase; }
 .wl-scroll { flex:1; overflow:auto; }
-.wl table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
-.wl th { text-align:right; color:var(--muted); font-weight:500; font-size:var(--fs-label); padding:4px 8px;
-  position:sticky; top:0; background:var(--panel); z-index:1; }
+.wl table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; table-layout:fixed; font-size:var(--fs-small); }
+.wl table.wl-extra { min-width:640px; }
+.wl-c-sym { width:35%; } .wl-c-last { width:24%; } .wl-c-chg { width:18%; }
+.wl-c-pct { width:17%; } .wl-c-x { width:6%; }
+.wl th { text-align:right; color:var(--muted); font-weight:600; font-size:var(--fs-label); padding:4px 5px;
+  position:sticky; top:0; background:var(--panel); z-index:1; overflow:hidden; }
 .wl th:first-child { text-align:left; }
-.wl td { text-align:right; padding:4px 8px; height:var(--row); white-space:nowrap; border-bottom:1px solid var(--line-soft); }
-.wl td:first-child { text-align:left; }
+.wl td { text-align:right; padding:4px 5px; height:var(--row); white-space:nowrap; overflow:hidden; border-bottom:1px solid var(--line-soft); }
+.wl td:first-child { text-align:left; padding-left:8px; text-overflow:ellipsis; }
+.wl th:first-child { padding-left:8px; }
 .wl tr.wl-row { cursor:pointer; }
 .wl tr.wl-row:hover { background:var(--hover); }
 .wl tr.wl-row.active { background:var(--hover); box-shadow:inset 2px 0 0 var(--accent); }
-.wl tr.wl-row.locked { color:var(--muted); cursor:default; }
+/* wl-locked, not locked: the global .locked banner style (red tint, inline-flex)
+   must never land on a watchlist row — unavailable is muted, never an alarm. */
+.wl tr.wl-row.wl-locked { color:var(--muted); cursor:default; }
 .wl tr.wl-row.stale td { opacity:.55; }
 .wl tr.wl-row.dragging { opacity:.4; }
-.wl .sym { display:inline-flex; align-items:center; gap:8px; font-weight:500; }
-.wl .badge-ccy { width:18px; height:18px; border-radius:50%; flex:none; display:inline-flex; align-items:center;
+.wl .sym { display:inline-flex; align-items:center; gap:6px; font-weight:500; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.wl .badge-ccy { width:16px; height:16px; border-radius:50%; flex:none; display:inline-flex; align-items:center;
   justify-content:center; font-size:8px; font-weight:700; color:var(--on-accent); background:var(--accent); }
 .wl .flag-dot { width:8px; height:8px; border-radius:var(--r-xs); flex:none; }
 .wl sup { font-size:9px; margin-left:1px; }
@@ -37,9 +43,9 @@
   padding:6px 8px 2px; border-bottom:none; cursor:pointer; user-select:none; }
 .wl .chev { display:inline-block; width:12px; color:var(--muted); }
 .wl-menu { position:absolute; top:36px; right:8px; z-index:60; min-width:210px; background:var(--raised);
-  border:1px solid var(--line); border-radius:var(--r-lg); padding:4px; box-shadow:var(--shadow-pop); }
+  border:1px solid var(--line); border-radius:var(--r-xl); padding:4px; box-shadow:var(--shadow-pop); }
 .wl-ctx { position:fixed; z-index:70; min-width:190px; background:var(--raised); border:1px solid var(--line);
-  border-radius:var(--r-lg); padding:4px; box-shadow:var(--shadow-pop); }
+  border-radius:var(--r-xl); padding:4px; box-shadow:var(--shadow-pop); }
 .wl-ctx .flags-row { display:flex; gap:8px; padding:6px 10px; }
 .wl-ctx .flags-row button { width:18px; height:18px; border-radius:var(--r-sm); border:1px solid var(--line); padding:0; }
 .wl-ctx .flags-row button.on { box-shadow:0 0 0 2px var(--accent); }

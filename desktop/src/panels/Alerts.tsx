@@ -3,25 +3,16 @@
 // default (app menu > Sound for alerts) — creating an alert does not switch sound on.
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
-import { useApp, toast } from '../lib/store';
+import { sounds, useApp, toast } from '../lib/store';
+import './panels.css';
 import { getWorkspace } from '../lib/chartBridge';
 import { useDialogFocus } from './dialogFocus';
 import { PanelState, StaleNote, loadError } from './PanelState';
-import { OPS, SESSIONS, buildCondition as buildRows, parseCondition, emptyRow, expiryMs, expiryInput, type CondRow, type LeftKind, type RightKind } from './alertBuilder';
+import { asArray, unreadable } from '../lib/payload';
+import { OPS, SESSIONS, buildCondition as buildRows, parseCondition, emptyRow, expiryMs, expiryInput, shortcutCondition, validateDelivery, type AlertKind, type CondRow, type LeftKind, type RightKind } from './alertBuilder';
 
-type Kind = 'builder' | 'price' | 'rsi' | 'ema-cross' | 'drawing' | 'custom';
-const KIND_LABEL: Record<Kind, string> = { builder: 'Conditions', price: 'price', rsi: 'rsi', 'ema-cross': 'ema-cross', drawing: 'drawing', custom: 'advanced JSON' };
-
-function buildCondition(kind: Kind, f: Record<string, any>, rows: CondRow[]): any {
-  switch (kind) {
-    case 'builder': return buildRows(rows);
-    case 'price': return { left: { src: 'close' }, op: f.op, right: { value: Number(f.price) } };
-    case 'rsi': return { left: { ind: 'rsi', len: Number(f.len) || 14 }, op: f.op, right: { value: Number(f.level) } };
-    case 'ema-cross': return { left: { ind: 'ema', len: Number(f.fast) || 20 }, op: f.op, right: { ind: 'ema', len: Number(f.slow) || 50 } };
-    case 'drawing': return { left: { src: 'close' }, op: f.op, right: { line: f.line } };
-    default: return JSON.parse(f.json || '{}');
-  }
-}
+type Kind = AlertKind;
+const KIND_LABEL: Record<Kind, string> = { builder: 'Conditions', price: 'Price', rsi: 'RSI', 'ema-cross': 'EMA cross', drawing: 'Drawing', custom: 'Advanced JSON' };
 
 /** The selected (or newest) line-like drawing on the chart, as [t1, p1, t2, p2]. */
 function pickLine(): [number, number, number, number] | null {
@@ -50,18 +41,24 @@ export function Alerts() {
   const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
   const setCond = (i: number, patch: Partial<CondRow>) => setConds((cs) => cs.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const [loadErr, setLoadErr] = useState('');
+  const [formErr, setFormErr] = useState(''); // inline: a toast renders under the modal backdrop (z 50 < 60), invisible here
+  const [logErr, setLogErr] = useState('');
   const [loaded, setLoaded] = useState(false);
   const load = () => {
-    api<any[]>('/alerts').then((r) => { setRows(r); setLoaded(true); setLoadErr(''); })
+    api<any[]>('/alerts').then((r) => { const rows = asArray(r);
+        if (rows) { setRows(rows); setLoaded(true); setLoadErr(''); }
+        else setLoadErr(unreadable('Alerts')); })
       .catch((e) => setLoadErr(loadError('Alerts', e)));
-    api<any[]>('/alerts/log?limit=50').then(setLog).catch(() => {}); // log is secondary; the rows error above speaks for the panel
+    api<any[]>('/alerts/log?limit=50').then((r) => { const log = asArray(r);
+        if (log) { setLog(log); setLogErr(''); } else setLogErr(unreadable('Alert log')); })
+      .catch((e) => setLogErr(loadError('Alert log', e)));
   };
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
   const editorRef = useRef<HTMLDivElement>(null);
   useDialogFocus(editorRef, () => setOpen(false), { active: open });
 
-  const openNew = () => { setEditing(null); setKind('builder'); setConds([emptyRow()]); setF(blankForm()); setOpen(true); };
-  const openEdit = (r: any) => {
+  const openNew = () => { setFormErr(''); setEditing(null); setKind('builder'); setConds([emptyRow()]); setF(blankForm()); setOpen(true); };
+  const openEdit = (r: any) => { setFormErr('');
     const parsed = parseCondition(r.condition);
     setEditing(r);
     setConds(parsed ?? [emptyRow()]);
@@ -78,11 +75,11 @@ export function Alerts() {
       const fields = { ...f };
       if (kind === 'drawing') {
         const line = pickLine();
-        if (!line) { toast('Draw or select a trend line / horizontal line on the chart first', 'bad'); return; }
+        if (!line) { setFormErr('Draw or select a trend line / horizontal line on the chart first'); return; }
         fields.line = line;
       }
-      const condition = buildCondition(kind, fields, conds);
-      const delivery = [f.app && 'app', f.telegram && 'telegram', f.webhook && 'webhook'].filter(Boolean);
+      const condition = kind === 'builder' ? buildRows(conds) : shortcutCondition(kind, fields);
+      const delivery = validateDelivery(f);
       const rule: any = { account_id: editing?.account_id || acc, symbol: editing?.symbol || symbol, timeframe: f.timeframe, condition,
         trigger: kind === 'price' || kind === 'drawing' ? 'tick' : f.trigger, frequency: f.frequency, delivery,
         name: f.name, telegram_chat_id: f.chat, webhook_url: f.url, expires_ms: expiryMs(f.expiry) };
@@ -90,24 +87,29 @@ export function Alerts() {
       await api('/alerts', { json: rule });
       if (editing && !editing.active) await api(`/alerts/${editing.id}/active`, { json: { active: false } }); // keep it paused
       toast(editing ? 'Alert updated' : 'Alert created', 'good'); setOpen(false); setEditing(null); load();
-    } catch (e) { toast(`Alert: ${(e as Error).message}`, 'bad'); }
+    } catch (e) { setFormErr((e as Error).message); }
   };
 
   return (
-    <div className="table-panel">
-      <div className="panel-bar"><b>Alerts</b><span className="muted">{symbol}</span><button className="primary" disabled={!acc} onClick={openNew}>+ New alert</button></div>
-      <table>
-        <thead><tr><th>Symbol</th><th>Condition</th><th>TF</th><th>Fired</th><th /></tr></thead>
+    <div className="table-panel alerts-panel">
+      <div className="panel-bar"><b>Alerts</b><span className="muted">{symbol}</span>
+        <span className="muted alerts-sound" title="Sound is set in the app menu; creating an alert never switches it on">sound {sounds.alerts ? 'on' : 'off'}</span>
+        <button className="primary" disabled={!acc} onClick={openNew}>+ New alert</button></div>
+      <table className="alerts-table">
+        <thead><tr><th>Symbol</th><th>Condition</th><th aria-label="Actions" /></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.id} className={r.active ? '' : 'pending'}>
             <td>{r.symbol}</td>
-            <td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{r.name || r.description}
-              {r.expires_ms && <span className="muted"> · expires {new Date(r.expires_ms).toLocaleString()}</span>}</td>
-            <td>{r.timeframe}</td><td>{r.fired_count}</td>
+            <td className="alert-cond">{r.name || r.description}
+              <span className="alert-meta">
+                {!r.active && <><span className="alert-paused">Paused</span>{' · '}</>}
+                {r.timeframe} · fired {r.fired_count}
+                {r.expires_ms ? ` · expires ${new Date(r.expires_ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+              </span></td>
             <td className="row-actions">
               <button onClick={() => openEdit(r)}>Edit</button>
               <button onClick={() => api(`/alerts/${r.id}/active`, { json: { active: !r.active } }).then(load).catch((e) => toast(e.message, 'bad'))}>{r.active ? 'Pause' : 'Resume'}</button>
-              <button className="x" aria-label={`Delete alert on ${r.symbol}`} title="Delete alert" onClick={() => api(`/alerts/${r.id}`, { method: 'DELETE' }).then(load).catch((e) => toast(e.message, 'bad'))}>×</button>
+              <button className="x" aria-label={`Delete alert on ${r.symbol}`} title="Delete alert" onClick={() => { if (confirm(`Delete the alert on ${r.symbol}?`)) api(`/alerts/${r.id}`, { method: 'DELETE' }).then(load).catch((e) => toast(e.message, 'bad')); }}>×</button>
             </td>
           </tr>
         ))}</tbody>
@@ -115,13 +117,14 @@ export function Alerts() {
       {loadErr && !rows.length && <PanelState message={`${loadErr} An empty list here does not mean you have no alerts.`} onRetry={load} />}
       {loadErr && rows.length > 0 && <StaleNote message={`${loadErr} Showing the last loaded alerts.`} onRetry={load} />}
       {loaded && !loadErr && !rows.length && <PanelState message="No alerts yet. Create one and it will be checked by the engine; alerts only notify, they never trade." />}
+      {logErr && <StaleNote message={`${logErr} An empty log does not mean no alert fired.`} onRetry={load} />}
       {log.length > 0 && <><div className="panel-bar"><b>Log</b></div>
-        <table><tbody>{log.map((l) => <tr key={l.id}><td>{new Date(l.time_ms).toLocaleString()}</td><td style={{ textAlign: 'left' }}>{l.message}</td><td className="muted">{l.delivered}</td></tr>)}</tbody></table></>}
+        <table className="alerts-log"><tbody>{log.map((l) => <tr key={l.id}><td>{new Date(l.time_ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td style={{ textAlign: 'left' }}>{l.message}</td><td className="muted">{l.delivered}</td></tr>)}</tbody></table></>}
       {open && (
         <div className="modal" onClick={() => setOpen(false)}>
           <div ref={editorRef} tabIndex={-1} className="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="alert-editor-h" onClick={(e) => e.stopPropagation()}>
             <h3 id="alert-editor-h">{editing ? `Edit alert on ${editing.symbol}` : `New alert on ${symbol}`}</h3>
-            <div className="seg">{(Object.keys(KIND_LABEL) as Kind[]).map((k) => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>)}</div>
+            <div className="seg" role="group" aria-label="Alert type">{(Object.keys(KIND_LABEL) as Kind[]).map((k) => <button type="button" key={k} aria-pressed={kind === k} className={kind === k ? 'on' : ''} onClick={() => { setKind(k); setFormErr(''); }}>{KIND_LABEL[k]}</button>)}</div>
             <div className="form-grid">
               {kind === 'builder' && (
                 <div className="span2">
@@ -152,9 +155,9 @@ export function Alerts() {
                 </div>
               )}
               {kind !== 'custom' && kind !== 'builder' && <label>When<select value={f.op} onChange={(e) => set('op', e.target.value)}>{OPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
-              {kind === 'price' && <label>Price<input value={f.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 2650.50" /></label>}
-              {kind === 'rsi' && <><label>RSI length<input value={f.len} onChange={(e) => set('len', e.target.value)} /></label><label>Level<input value={f.level} onChange={(e) => set('level', e.target.value)} /></label></>}
-              {kind === 'ema-cross' && <><label>Fast EMA<input value={f.fast} onChange={(e) => set('fast', e.target.value)} /></label><label>Slow EMA<input value={f.slow} onChange={(e) => set('slow', e.target.value)} /></label></>}
+              {kind === 'price' && <label>Price<input inputMode="decimal" value={f.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 2650.50" /></label>}
+              {kind === 'rsi' && <><label>RSI length<input inputMode="numeric" value={f.len} onChange={(e) => set('len', e.target.value)} /></label><label>Level<input inputMode="decimal" value={f.level} onChange={(e) => set('level', e.target.value)} /></label></>}
+              {kind === 'ema-cross' && <><label>Fast EMA<input inputMode="numeric" value={f.fast} onChange={(e) => set('fast', e.target.value)} /></label><label>Slow EMA<input inputMode="numeric" value={f.slow} onChange={(e) => set('slow', e.target.value)} /></label></>}
               {kind === 'drawing' && <div className="span2 muted">Uses the selected trend line or horizontal line on the chart (or the newest one).</div>}
               {kind === 'custom' && <label className="span2">Condition (JSON condition language, see README)<textarea rows={6} value={f.json} onChange={(e) => set('json', e.target.value)} placeholder='{"all":[{"left":{"ind":"rsi","len":14},"op":"<","right":30},{"session":"London"}]}' /></label>}
               {kind !== 'price' && kind !== 'drawing' && <>
@@ -169,6 +172,7 @@ export function Alerts() {
               <label className="inline"><input type="checkbox" checked={f.webhook} onChange={(e) => set('webhook', e.target.checked)} /> Webhook</label>
               {f.webhook && <label className="span2">Webhook URL (https)<input value={f.url} onChange={(e) => set('url', e.target.value)} /></label>}
             </div>
+            {formErr && <div className="bad" role="alert">{formErr}</div>}
             <div className="modal-actions"><button onClick={() => setOpen(false)}>Cancel</button><button className="primary" onClick={create}>{editing ? 'Save' : 'Create'}</button></div>
           </div>
         </div>
