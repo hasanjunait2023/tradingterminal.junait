@@ -141,3 +141,10 @@ never invent usage after the fact.
 - Tools/connectors: git worktrees/merge, node test runner, tsc, vite build, perf:budget, heavy-guard.sh --defer (load1 22-25 post-reboot, proof queued until headroom)
 - Specialist agents: 2 independent reviewers (both PASS WITH FINDINGS, zero overlap), coordinator merge+repair+proof
 - Evidence: desktop 592/592 pass, typecheck clean, build clean (index 407.14 kB), perf:budget within (entry 397.6/400 after OnboardingTour split, vendor 1450.6/1600, total 6532.9/7000 KiB); engine diff zero. Repairs b13d700 (Manage fallback dialog contract). E2/Boss-screen pending PC install.
+
+## 2026-12-25 4:13 AM BD cycle (standing permission, pc-fixes 257cc65 -> a94fde5)
+### tt/q0-baseline (bea4419+b3b500d) / tt/bookmap-hover (e66db49+7729647) / tt/atas-divergence (f8272c0) / tt/review-follow2 (ca4cbb9+d10d820) — cancelled 2:13 AM streams retried FIRST (queue-not-skip)
+- Skills loaded: none; clean-room research via web search (no new TradingView/Bookmap/ATAS release beyond 23 Dec; Bookmap 8.1 two-click drawings + order-size shortcuts queued as candidates)
+- Tools/connectors: git worktrees/merge, node test runner, tsc, vite build, perf:budget, scripts/parity_counts.py, scripts/quality_baseline.py, engine venv pytest, heavy-guard.sh --defer (load1 ~22-38)
+- Specialist agents: 4 builders finishing cancelled partial work + 2 independent reviewers (all PASS WITH FINDINGS; P2s repaired on-branch: legend p97/saturates label, Manage boundary message), coordinator merge+proof
+- Evidence: desktop 609/609 pass, typecheck clean, build clean, perf:budget within after CommandBar lazy-split repair a94fde5 (entry 401.9->399.0/400, vendor 1450.6/1600, total 6539.8/7000 KiB; budget NOT raised), PARITY --check OK 407 items 393 present 8 partial, quality_baseline check exit 0 (any 547, silent-catch 4, engine Any 1145/type:ignore 39), engine gate test 3/3. E2/Boss-screen pending PC install.
