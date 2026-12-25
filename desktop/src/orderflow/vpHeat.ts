@@ -84,7 +84,7 @@ export function vpHeatGrid(
     const base = col * rows;
     for (let j = 0; j + 2 < r.length; j += 3) {
       const bv = r[j + 1], av = r[j + 2];
-      if (!(bv + av > 0)) continue;
+      if (!Number.isFinite(r[j]) || !Number.isFinite(bv) || !Number.isFinite(av) || bv < 0 || av < 0 || !(bv + av > 0)) continue;
       const row = Math.round((topRow - r[j]) / step);
       if (row < 0 || row >= rows) continue;
       // Guard against a price that is not on this step grid (step changed

@@ -118,12 +118,13 @@ export function OrderTicket() {
     if (mode !== 'regular') return;
     const k = (e: KeyboardEvent) => {
       const act = qtyShortcutFor(e);
-      if (!act || isTypingTarget(e.target as any) || isTypingTarget(document.activeElement as any)) return;
+      if (!act || e.repeat || isTypingTarget(e.target as any) || isTypingTarget(document.activeElement as any)) return;
       e.preventDefault();
       if (sizeBy === 'lots') {
         const i = inst?.instrument;
-        const v = stepTicketQty(Number(lots), act, i?.lot_step ?? 0.01, i?.min_lot ?? 0.01, i?.max_lot);
-        setLots(v.toFixed(2));
+        const step = i?.lot_step ?? 0.01;
+        const v = stepTicketQty(Number(lots), act, step, i?.min_lot ?? 0.01, i?.max_lot);
+        setLots(v.toFixed(Math.min(8, Math.max(2, Math.ceil(-Math.log10(step))))));
       } else if (riskUnit === 'pct') setRiskPct(String(stepRiskPct(Number(riskPct), act, ceiling)));
     };
     window.addEventListener('keydown', k);

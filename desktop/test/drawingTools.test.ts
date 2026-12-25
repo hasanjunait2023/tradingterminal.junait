@@ -28,7 +28,7 @@ describe('two-click drawing placement (already native in Vela)', () => {
   it('our tt.* tools set no drag/freehand placement override, so Vela click placement applies', () => {
     const reg = readFileSync(new URL('../src/plugins/drawings/register.ts', import.meta.url), 'utf8');
     assert.ok(!/placement\s*:/.test(reg), 'a placement override would change click placement');
-    const chrome = readFileSync(new URL('../src/panels/AppChrome.tsx', import.meta.url), 'utf8');
+    const chrome = readFileSync(new URL('../src/panels/ShortcutsSheet.tsx', import.meta.url), 'utf8');
     assert.ok(chrome.includes('click anchor, click end (Esc cancels)'), 'discoverable in shortcuts sheet');
   });
 });

@@ -42,7 +42,8 @@ const OnboardingTour = lazyPanel(() => import('./panels/OnboardingTour'), 'Onboa
 // Ctrl+K only: chunk loads on first open; the eager key host below keeps
 // the shortcut live from first paint (2026-12-25 perf: entry over budget).
 const CommandBar = lazyPanel(() => import('./panels/CommandBar'), 'CommandBar');
-import { ShortcutsSheet, StatusBar, useGlobalKeys } from './panels/AppChrome';
+import { StatusBar, useGlobalKeys } from './panels/AppChrome';
+const ShortcutsSheet = lazyPanel(() => import('./panels/ShortcutsSheet'), 'ShortcutsSheet');
 import { TradeHotkeysHost } from './panels/TradeHotkeys';
 import { actionToast, dismissToast, answerRemote, useApp } from './lib/store';
 import { registerAutosaveFlush } from './lib/autosave';
@@ -472,7 +473,7 @@ export function App() {
       {!narrow && <StatusBar />}
       {cmdMounted && <Suspense fallback={null}><CommandBar onWorkspace={switchWs} onResetLayout={resetLayout} open={cmdOpen} onClose={() => setCmdOpen(false)} /></Suspense>}
       <TradeHotkeysHost />
-      {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
+      {shortcuts && <Suspense fallback={null}><ShortcutsSheet onClose={() => setShortcuts(false)} /></Suspense>}
       <Suspense fallback={null}><OnboardingTour /></Suspense>
       {remotePending.map((d) => (
         <div key={d.id} className="remote-ask">
