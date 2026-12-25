@@ -15,6 +15,11 @@ export const TOOL_GROUPS: ToolGroup[] = [
   { id: 'annotations', label: 'Text & Icons', tools: ['text', 'note', 'callout', 'comment', 'pricenote', 'pricelabel', 'signpost', 'tt.anchored-note', 'arrow', 'tt.arrow-marker', 'arrowmarkup', 'arrowmarkdown', 'tt.arrow-mark-left', 'tt.arrow-mark-right', 'flagmark', 'iconstamp'] },
 ];
 export const ALL_TOOLS = TOOL_GROUPS.flatMap((g) => g.tools);
+// Two-click placement (Bookmap 8.1 candidate, verified 2026-12-25): Vela places most tools
+// click-then-move-then-click natively (trendline/rectangle-class included; Escape cancels
+// placement), and our tt.* tools set no placement override, so they inherit click placement.
+// No overlay of ours intercepts chart clicks — that would fight click-to-place orders.
+export const TWO_CLICK_TOOLS = ['trendline', 'ray', 'extendedline', 'box', 'ellipse', 'circle', 'triangle', 'fibretracement', 'parallelchannel'];
 const LABELS: Record<string, string> = {
   trendline: 'Trend Line', ray: 'Ray', extendedline: 'Extended Line', hline: 'Horizontal Line',
   hray: 'Horizontal Ray', vline: 'Vertical Line', crossline: 'Cross Line', infoline: 'Info Line',

@@ -8,6 +8,7 @@ import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 import { TicketExtras } from './TicketExtras';
+import { isTypingTarget, qtyShortcutFor, stepRiskPct, stepTicketQty } from './hotkeyRules';
 import { useNow } from './QuoteAgeChip'; // freshness/stale logic only; live-seconds chip hidden from frontline (Boss 2026-12-24)
 import { pricesStale, quoteFreshness } from './quoteAge';
 import { DEFAULT_DEVIATION_POINTS, validateTicketExtras, type OrderPreset, type TicketExpiry } from './ticketRules';
@@ -111,6 +112,23 @@ export function OrderTicket() {
   useEffect(() => { localStorage.setItem('tt.ticket.mode', mode); }, [mode]);
   // click-to-place on the chart uses these same SL / TP / sizing inputs (memory only)
   useEffect(() => { publishTicketLevels(accountId, symbol, { sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct }); }, [accountId, symbol, sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct]);
+  // Quantity shortcuts (Alt+=/Alt+- step, Alt+Shift+=/Alt+Shift+- double/halve): edit the
+  // lots / risk-% field only — never send or arm anything, quiet while typing in any field.
+  useEffect(() => {
+    if (mode !== 'regular') return;
+    const k = (e: KeyboardEvent) => {
+      const act = qtyShortcutFor(e);
+      if (!act || isTypingTarget(e.target as any) || isTypingTarget(document.activeElement as any)) return;
+      e.preventDefault();
+      if (sizeBy === 'lots') {
+        const i = inst?.instrument;
+        const v = stepTicketQty(Number(lots), act, i?.lot_step ?? 0.01, i?.min_lot ?? 0.01, i?.max_lot);
+        setLots(v.toFixed(2));
+      } else if (riskUnit === 'pct') setRiskPct(String(stepRiskPct(Number(riskPct), act, ceiling)));
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [mode, sizeBy, lots, riskPct, riskUnit, inst, ceiling]);
   useEffect(() => {
     setInst(null); setInstErr('');
     if (accountId && symbol) contract.instrument(accountId, symbol)
