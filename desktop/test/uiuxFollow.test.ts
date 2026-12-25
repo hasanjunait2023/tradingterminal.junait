@@ -78,13 +78,14 @@ test('top panels render an honest in-panel state instead of silent empty', () =>
   assert.doesNotMatch(panelState, /toast\(/, 'no toast');
 });
 
-test('silent catches ratchet: only background/secondary ones remain', () => {
+test('silent catches ratchet: none remain', () => {
   // 50 at audit (2026-12-23, pc-fixes 6feda25) -> 22 (uiux-follow) -> 4
-  // (robustness audit, tt/audit-robust): service-worker registration and
-  // fullscreen toggles only, each commented — no UI state depends on them,
-  // and their failure is visible on screen. Everything user-facing now
-  // shows an honest in-panel state. Walked over all of src with an explicit
-  // per-file allowlist: adding a silent catch means editing this list.
+  // (robustness audit, tt/audit-robust) -> 0 (2026-12-25, tt/silent-catch):
+  // the last four (service-worker registration, watchlist fullscreen
+  // toggles) now log via console.warn with context — no UI state depends
+  // on them and their failure is visible on screen, so no warning-centre
+  // entry, but never silent. Everything user-facing shows an honest
+  // in-panel state. Walked over all of src: any silent catch fails here.
   assert.ok(files.some((f) => f.endsWith('App.tsx')) && files.some((f) => f.includes('plugins')),
     'walk covers App.tsx and plugins/');
   const found: Record<string, number> = {};
@@ -92,8 +93,7 @@ test('silent catches ratchet: only background/secondary ones remain', () => {
     const n = (read(f).match(/\.catch\(\(\) => \{\}\)/g) ?? []).length;
     if (n) found[f.replace(/^\.\//, '')] = n;
   }
-  assert.deepEqual(found, { 'main.tsx': 1, 'panels/Watchlist.tsx': 3 },
-    'only the commented service-worker + fullscreen catches remain');
+  assert.deepEqual(found, {}, 'no silent catches remain anywhere in desktop/src');
 });
 
 // ----- P2 repairs (nested dialogs, Journal meta errors, Telegram token check) -----

@@ -108,4 +108,5 @@ if (window.tt) {
 }
 
 // Phone/browser through the remote gateway: cache the app shell so it opens fast (never API data).
-if (isRemote() && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // background cache only: no UI state depends on it, failure just means no offline shell
+if (isRemote() && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js')
+  .catch((e) => console.warn('[service-worker] registration failed, no offline shell:', e)); // background cache only: no UI state depends on it
