@@ -21,13 +21,70 @@ const TABS: [Tab, string][] = [
 const KB_KINDS = ['rules', 'strategy', 'methodology', 'research', 'broker', 'prop', 'note'];
 const MEM_KINDS = ['preference', 'fact', 'lesson', 'analysis'];
 
+
+// Engine payload shapes for this panel (Q1 type-safety): every /ai/* response the tabs read is
+// named here and passed to api<T>(), so a renamed engine field fails typecheck instead of
+// rendering blank. Fields the UI already guards stay optional; unguarded reads are required.
+interface ProviderOption { id: string; label?: string; model?: string; key_ref?: string; has_key?: boolean }
+interface VectorIndex { engine?: string; version?: string; rows?: number; dim?: number; reason?: string }
+interface EmbeddingsInfo { enabled: boolean; base_url: string; model: string; remote?: boolean; vector_index?: VectorIndex | null }
+interface KbDocSummary { id?: string; doc_id?: string; title: string; kind: string; source?: string; pinned?: boolean; snippet?: string; preview?: string }
+interface KbDoc { id: string; title: string; kind: string; tags: string[]; body: string; pinned: boolean; source: string; builtin_key: string | null; user_edited?: boolean }
+type KbDocForm = Omit<KbDoc, 'tags'> & { tags: string };
+interface SkillSummary { name: string; builtin: boolean; modified: boolean; version: number; description?: string }
+interface SkillDetail extends SkillSummary { text: string; isNew?: boolean }
+interface SkillVersion { version: number; source: string; created_ms: number; size: number; body: string }
+interface MemoryItem { id: number; kind: string; text: string; symbol?: string | null; source: string; created_ms: number; pinned: boolean; expired?: boolean }
+type MemoryPatch = { text: string } | { pinned: boolean };
+interface TrackRow { n: number; hit_rate?: number | null; brier?: number | null; avg_confidence?: number | null }
+interface AnalysisItem { id: number; created_ms: number; symbol: string; timeframe: string; bias: string; confidence?: number | null; horizon_bars: number; status: string; outcome?: string; invalidated?: boolean; brier?: number | null; summary: string }
+interface AnalysesData {
+  track_record?: { overall?: TrackRow; open?: number; note?: string;
+    by_symbol_timeframe?: (TrackRow & { symbol: string; timeframe: string; direction_hit_rate?: number | null; invalidated: number })[];
+    by_model?: (TrackRow & { provider: string; model?: string })[];
+    by_skill?: (TrackRow & { skill: string })[] };
+  items?: AnalysisItem[];
+}
+interface ProposalBucket { hit_rate?: number | null; scored: number; avg_r?: number | null }
+interface ProposalItem { proposal_id: number | string; created_ms: number; symbol: string; side: string; decision: string; kind: string; status: string; outcome?: string; r_multiple?: number | null; model?: string; provider?: string }
+interface ProposalOutcomes { summary?: { all: ProposalBucket & { open: number }; taken: ProposalBucket; passed: ProposalBucket; filter_edge_r?: number | null; note?: string }; items?: ProposalItem[] }
+interface Instructions { text: string; default_provider: string; analysis_provider: string }
+interface PromptPreview { text: string; stats: { chars: number; data_chars: number; data_budget: number; pinned_docs: number; pinned_memories: number } }
+interface RoutingProvider { id: string; label: string; model?: string; free?: boolean; local?: boolean; problem?: string | null; kind?: string; price_in_per_mtok?: number; price_out_per_mtok?: number }
+interface SavedRoute { provider_id?: string; model?: string; price_in_per_mtok?: number; price_out_per_mtok?: number; daily_budget_usd?: number }
+interface ResolvedRoute { note?: string; [k: string]: unknown }
+interface RouteSpend { today_usd: number; month_usd: number; daily_budget_usd?: number }
+interface RoutingData {
+  providers: RoutingProvider[]; chain: string[]; fallback: string[]; routes: Record<string, SavedRoute>;
+  auto_ollama: boolean; daily_budget_usd: number; context_budget_tokens: number;
+  spend: { today_usd: number; month_usd: number; daily_budget_usd?: number; monthly_budget_usd?: number };
+  route_names?: { id: string; label: string }[]; resolved?: Record<string, ResolvedRoute>;
+  route_spend?: Record<string, RouteSpend>;
+  cache_month?: { cache_read_tokens: number; cached_share?: number | null; saved_usd: number } | null;
+}
+/** Fill the fields the engine always sends (services.get_routing defaults) so the form never reads undefined. */
+const normalizeRouting = (x: Partial<RoutingData> | null | undefined): RoutingData => ({
+  providers: [], chain: [], fallback: [], routes: {}, auto_ollama: true, daily_budget_usd: 0,
+  context_budget_tokens: 24000, spend: { today_usd: 0, month_usd: 0 }, ...(x || {}),
+});
+interface BriefHistoryItem { id: number; created_ms: number; trigger: string; status: string; watchlist: string; delivered?: string; cost_usd?: number }
+interface BriefData { settings?: { enabled?: boolean; time?: string; weekdays_only?: boolean; watchlist?: string[]; provider_id?: string; telegram?: boolean }; running?: boolean; history?: BriefHistoryItem[] }
+interface BriefText { text?: string; error?: string }
+interface AuditVerify { ok: boolean; checked?: number; legacy?: number; broken_at?: number; reason?: string }
+interface Mt5Safety { done: boolean; done_ms?: number | null; steps: string[] }
+interface EvalCase { id: string; title: string; mode: string; prompt: string }
+interface EvalGrade { passed: boolean; grader: string; expected?: boolean; detail: string }
+interface EvalResult { case_id: string; passed: boolean; score: number; grades: EvalGrade[]; tools?: string[]; error?: string; answer?: string }
+interface EvalRun { score: number; passed: number; total: number; results?: EvalResult[] }
+interface EvalHistoryItem { id: number; time_ms: number; provider: string; model: string; mode: string; score: number; passed: number; total: number }
+
 const fmtTime = (ms?: number | null) => (ms ? new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const pct = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(0)}%`);
 const num = (x?: number | null, d = 3) => (x == null ? '—' : x.toFixed(d));
-const err = (e: any) => toast(e?.message || String(e), 'bad');
+const err = (e: unknown) => { const m = (e as { message?: unknown } | null)?.message; toast(m ? String(m) : String(e), 'bad'); };
 /** The knowledge base's vector index: sqlite-vec when it loads, else a scan of every vector (same results, slower). */
-const vecLabel = (v: any) => (!v ? '' : v.engine === 'sqlite-vec' ? ', sqlite-vec index' : ', vector scan');
-function vecStatus(v: any): string {
+const vecLabel = (v?: VectorIndex | null) => (!v ? '' : v.engine === 'sqlite-vec' ? ', sqlite-vec index' : ', vector scan');
+function vecStatus(v?: VectorIndex | null): string {
   if (!v) return '';
   if (v.engine === 'sqlite-vec') return `Vector index: sqlite-vec ${v.version}${v.rows ? ` · ${v.rows.toLocaleString()} vectors${v.dim ? ` × ${v.dim}` : ''}` : ''}.`;
   return `Vector index: scanning every vector (same results, slower on a large knowledge base)${v.reason ? `: ${v.reason}` : ''}.`;
@@ -50,7 +107,7 @@ function ConfirmButton({ label, onConfirm, disabled, small }: { label: string; o
   );
 }
 
-export function AISettings({ onClose, providers, initialTab = 'knowledge' }: { onClose: () => void; providers: any[]; initialTab?: Tab }) {
+export function AISettings({ onClose, providers, initialTab = 'knowledge' }: { onClose: () => void; providers: ProviderOption[]; initialTab?: Tab }) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const card = useRef<HTMLDivElement>(null);
   useDialogFocus(card, onClose); // trap + Escape + return focus (was: Escape only, focus lost)
@@ -89,19 +146,19 @@ export function AISettings({ onClose, providers, initialTab = 'knowledge' }: { o
 const EMPTY_DOC = { id: '', title: '', kind: 'note', tags: '', body: '', pinned: false, source: 'user', builtin_key: null as string | null };
 
 function KnowledgeTab() {
-  const [items, setItems] = useState<any[]>([]);
-  const [info, setInfo] = useState<{ fts: boolean; embeddings: any } | null>(null);
+  const [items, setItems] = useState<KbDocSummary[]>([]);
+  const [info, setInfo] = useState<{ fts: boolean; embeddings: EmbeddingsInfo | null } | null>(null);
   const [kind, setKind] = useState('');
   const [q, setQ] = useState('');
-  const [hits, setHits] = useState<any[] | null>(null);
+  const [hits, setHits] = useState<KbDocSummary[] | null>(null);
   const [mode, setMode] = useState('');
-  const [doc, setDoc] = useState({ ...EMPTY_DOC });
+  const [doc, setDoc] = useState<KbDocForm>({ ...EMPTY_DOC });
   const [dirty, setDirty] = useState(false);
   const [showEmb, setShowEmb] = useState(false);
   const [emb, setEmb] = useState<{ enabled: boolean; base_url: string; model: string; remote?: boolean }>({ enabled: false, base_url: 'http://127.0.0.1:11434', model: 'nomic-embed-text', remote: false });
   const file = useRef<HTMLInputElement>(null);
 
-  const load = () => api(`/ai/knowledge${kind ? `?kind=${kind}` : ''}`).then((r) => {
+  const load = () => api<{ items?: KbDocSummary[]; fts?: boolean; embeddings?: EmbeddingsInfo | null }>(`/ai/knowledge${kind ? `?kind=${kind}` : ''}`).then((r) => {
     setItems(Array.isArray(r?.items) ? r.items : []);
     setInfo({ fts: !!r?.fts, embeddings: r?.embeddings ?? null });
     if (r?.embeddings) setEmb((cur) => ({ ...cur, ...r.embeddings }));
@@ -112,13 +169,13 @@ function KnowledgeTab() {
     e?.preventDefault();
     if (!q.trim()) { setHits(null); return; }
     try {
-      const r = await api(`/ai/knowledge/search?q=${encodeURIComponent(q.trim())}${kind ? `&kind=${kind}` : ''}`);
+      const r = await api<{ hits: KbDocSummary[]; mode: string; note?: string }>(`/ai/knowledge/search?q=${encodeURIComponent(q.trim())}${kind ? `&kind=${kind}` : ''}`);
       setHits(r.hits); setMode(r.mode + (r.note ? ` · ${r.note}` : ''));
     } catch (e2) { err(e2); }
   }
   async function open(id: string) {
     try {
-      const d = await api(`/ai/knowledge/${id}`);
+      const d = await api<KbDoc>(`/ai/knowledge/${id}`);
       setDoc({ ...d, tags: (d.tags || []).join(', ') }); setDirty(false);
     } catch (e) { err(e); }
   }
@@ -127,7 +184,7 @@ function KnowledgeTab() {
       tags: doc.tags.split(',').map((t) => t.trim()).filter(Boolean) };
     if (!body.title) { toast('A document needs a title', 'bad'); return; }
     try {
-      const d = doc.id ? await api(`/ai/knowledge/${doc.id}`, { method: 'PUT', json: body }) : await api('/ai/knowledge', { json: body });
+      const d = doc.id ? await api<KbDoc>(`/ai/knowledge/${doc.id}`, { method: 'PUT', json: body }) : await api<KbDoc>('/ai/knowledge', { json: body });
       setDoc({ ...d, tags: (d.tags || []).join(', ') }); setDirty(false);
       toast(doc.id ? 'Document saved' : 'Document added', 'good'); load(); if (q) search();
     } catch (e) { err(e); }
@@ -143,7 +200,7 @@ function KnowledgeTab() {
   }
   async function restore() {
     if (!doc.builtin_key) return;
-    try { const d = await api(`/ai/knowledge/restore/${doc.builtin_key}`, { json: {} }); setDoc({ ...d, tags: d.tags.join(', ') }); setDirty(false); load(); toast('Built-in text restored', 'good'); }
+    try { const d = await api<KbDoc>(`/ai/knowledge/restore/${doc.builtin_key}`, { json: {} }); setDoc({ ...d, tags: d.tags.join(', ') }); setDirty(false); load(); toast('Built-in text restored', 'good'); }
     catch (e) { err(e); }
   }
   async function onFiles(files: FileList | null) {
@@ -159,7 +216,7 @@ function KnowledgeTab() {
     if (n) { toast(`Imported ${n} file${n > 1 ? 's' : ''}`, 'good'); load(); }
   }
   async function saveEmb() {
-    try { const { remote, ...rest } = emb; const r = await api('/ai/embeddings', { method: 'PUT', json: { ...rest, remote_embeddings: !!remote } }); setEmb(r); toast(r.enabled ? 'Semantic search on' : 'Semantic search off', 'good'); }
+    try { const { remote, ...rest } = emb; const r = await api<EmbeddingsInfo>('/ai/embeddings', { method: 'PUT', json: { ...rest, remote_embeddings: !!remote } }); setEmb(r); toast(r.enabled ? 'Semantic search on' : 'Semantic search off', 'good'); }
     catch (e) { err(e); }
   }
   const set = (patch: Partial<typeof doc>) => { setDoc({ ...doc, ...patch }); setDirty(true); };
@@ -187,8 +244,8 @@ function KnowledgeTab() {
         </div>
         {hits && <div className="muted ais-note" aria-live="polite">{hits.length} result{hits.length === 1 ? '' : 's'} · {mode}</div>}
         <ul className="ais-list" aria-label="Knowledge documents">
-          {list.map((d: any) => {
-            const id = d.doc_id || d.id;
+          {list.map((d) => {
+            const id = d.doc_id || d.id || '';
             return (
               <li key={id} className={doc.id === id ? 'on' : ''}>
                 <button type="button" className="ais-item" onClick={() => open(id)}>
@@ -232,7 +289,7 @@ function KnowledgeTab() {
             placeholder="Write the rule, strategy or note in markdown…" />
         </label>
         <div className="ais-actions">
-          <span className="muted ais-note">{doc.id ? `${doc.source === 'builtin' ? 'built-in' : doc.source === 'ai' ? 'written by the AI' : doc.source}${(doc as any).user_edited ? ', edited by you' : ''} · ${doc.body.length.toLocaleString()} chars${dirty ? ' · unsaved' : ''}` : 'New document'}</span>
+          <span className="muted ais-note">{doc.id ? `${doc.source === 'builtin' ? 'built-in' : doc.source === 'ai' ? 'written by the AI' : doc.source}${doc.user_edited ? ', edited by you' : ''} · ${doc.body.length.toLocaleString()} chars${dirty ? ' · unsaved' : ''}` : 'New document'}</span>
           <span className="ais-grow" />
           {doc.builtin_key && <button type="button" onClick={restore}>Restore built-in text</button>}
           {doc.id && <ConfirmButton label="Delete" onConfirm={remove} />}
@@ -245,41 +302,45 @@ function KnowledgeTab() {
 
 // ----- Skills ---------------------------------------------------------------------------------------
 function SkillsTab() {
-  const [skills, setSkills] = useState<any[]>([]);
-  const [sel, setSel] = useState<any>(null);
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [sel, setSel] = useState<SkillDetail | null>(null);
   const [text, setText] = useState('');
-  const [versions, setVersions] = useState<any[]>([]);
+  const [versions, setVersions] = useState<SkillVersion[]>([]);
   const [newName, setNewName] = useState('');
 
-  const load = () => api('/ai/skills').then((r) => setSkills(Array.isArray(r) ? r : [])).catch(err);
+  const load = () => api<SkillSummary[]>('/ai/skills').then((r) => setSkills(Array.isArray(r) ? r : [])).catch(err);
   useEffect(() => { load(); }, []);
   async function open(name: string) {
     try {
-      const s = await api(`/ai/skills/${name}`);
+      const s = await api<SkillDetail>(`/ai/skills/${name}`);
       setSel(s); setText(s.text);
-      setVersions(await api(`/ai/skills/${name}/versions`));
+      setVersions(await api<SkillVersion[]>(`/ai/skills/${name}/versions`));
     } catch (e) { err(e); }
   }
-  async function after(s: any, msg: string) {
-    setSel(s); setText(s.text); setVersions(await api(`/ai/skills/${s.name}/versions`)); load(); toast(msg, 'good');
+  async function after(s: SkillDetail, msg: string) {
+    setSel(s); setText(s.text); setVersions(await api<SkillVersion[]>(`/ai/skills/${s.name}/versions`)); load(); toast(msg, 'good');
   }
   async function save() {
-    try { await after(await api(`/ai/skills/${sel.name}`, { method: 'PUT', json: { text } }), 'Saved as a new version'); } catch (e) { err(e); }
+    if (!sel) return;
+    try { await after(await api<SkillDetail>(`/ai/skills/${sel.name}`, { method: 'PUT', json: { text } }), 'Saved as a new version'); } catch (e) { err(e); }
   }
   async function revert(v: number) {
-    try { await after(await api(`/ai/skills/${sel.name}/revert`, { json: { version: v } }), `Restored version ${v} (as a new version)`); } catch (e) { err(e); }
+    if (!sel) return;
+    try { await after(await api<SkillDetail>(`/ai/skills/${sel.name}/revert`, { json: { version: v } }), `Restored version ${v} (as a new version)`); } catch (e) { err(e); }
   }
   async function reset() {
-    try { await after(await api(`/ai/skills/${sel.name}/reset`, { json: {} }), 'Reset to the built-in text'); } catch (e) { err(e); }
+    if (!sel) return;
+    try { await after(await api<SkillDetail>(`/ai/skills/${sel.name}/reset`, { json: {} }), 'Reset to the built-in text'); } catch (e) { err(e); }
   }
   async function remove() {
+    if (!sel) return;
     try { await api(`/ai/skills/${sel.name}`, { method: 'DELETE' }); setSel(null); setText(''); setVersions([]); load(); toast('Skill deleted', 'good'); } catch (e) { err(e); }
   }
   function create(e: FormEvent) {
     e.preventDefault();
     const name = newName.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(name)) { toast('Name: lowercase letters, digits and dashes', 'bad'); return; }
-    setSel({ name, builtin: false, modified: false, version: 0, isNew: true });
+    setSel({ name, builtin: false, modified: false, version: 0, isNew: true, text: '' });
     setText(`---\nname: ${name}\ndescription: \nwhen_to_use: \ntools: \nversion: 1\n---\n# ${name}\n\n1. `);
     setVersions([]); setNewName('');
   }
@@ -348,12 +409,12 @@ function SkillsTab() {
 
 // ----- Memory ---------------------------------------------------------------------------------------
 function MemoryTab() {
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<MemoryItem[]>([]);
   const [kind, setKind] = useState('');
   const [form, setForm] = useState({ kind: 'preference', text: '', symbol: '', pinned: false });
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
-  const load = () => api(`/ai/memory${kind ? `?kind=${kind}` : ''}`).then((r) => setItems(Array.isArray(r) ? r : [])).catch(err);
+  const load = () => api<MemoryItem[]>(`/ai/memory${kind ? `?kind=${kind}` : ''}`).then((r) => setItems(Array.isArray(r) ? r : [])).catch(err);
   useEffect(() => { load(); }, [kind]);
 
   async function add(e: FormEvent) {
@@ -364,7 +425,7 @@ function MemoryTab() {
       setForm({ ...form, text: '', symbol: '' }); toast('Memory added', 'good'); load();
     } catch (e2) { err(e2); }
   }
-  async function patch(id: number, body: any) {
+  async function patch(id: number, body: MemoryPatch) {
     try { await api(`/ai/memory/${id}`, { method: 'PUT', json: body }); load(); } catch (e) { err(e); }
   }
   async function remove(id: number) {
@@ -417,12 +478,12 @@ function MemoryTab() {
 
 // ----- Analyses -------------------------------------------------------------------------------------
 function AnalysesTab() {
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<AnalysesData | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = () => api('/ai/analyses').then(setData).catch(err);
+  const load = () => api<AnalysesData>('/ai/analyses').then(setData).catch(err);
   async function check(quiet = false) {
     setBusy(true);
-    try { const r = await api('/ai/analyses/check', { json: {} }); if (!quiet) toast(`Scored ${r.scored}, waiting ${r.pending}${r.failed ? `, ${r.failed} need market data` : ''}`, 'good'); }
+    try { const r = await api<{ scored: number; pending: number; failed?: number }>('/ai/analyses/check', { json: {} }); if (!quiet) toast(`Scored ${r.scored}, waiting ${r.pending}${r.failed ? `, ${r.failed} need market data` : ''}`, 'good'); }
     catch (e) { if (!quiet) err(e); }
     setBusy(false); load();
   }
@@ -431,6 +492,9 @@ function AnalysesTab() {
     try { await api(`/ai/analyses/${id}`, { method: 'DELETE' }); load(); } catch (e) { err(e); }
   }
   const o = data?.track_record?.overall;
+  const bySt = data?.track_record?.by_symbol_timeframe;
+  const byModel = data?.track_record?.by_model;
+  const bySkill = data?.track_record?.by_skill;
   return (
     <div className="ais-col">
       <div className="ais-row">
@@ -444,30 +508,30 @@ function AnalysesTab() {
         <button type="button" onClick={() => check()} disabled={busy}>{busy ? 'Checking…' : 'Check outcomes now'}</button>
       </div>
       <div className="muted ais-note">{data?.track_record?.note}</div>
-      {data?.track_record?.by_symbol_timeframe?.length > 0 && (
+      {bySt && bySt.length > 0 && (
         <table className="ais-table"><caption className="ais-caption">Track record by symbol and timeframe</caption>
           <thead><tr><th>Symbol</th><th>TF</th><th>Scored</th><th>Hit rate</th><th>Direction right</th><th>Invalidated</th><th>Brier</th></tr></thead><tbody>
-            {data.track_record.by_symbol_timeframe.map((r: any) => (
+            {bySt.map((r) => (
               <tr key={r.symbol + r.timeframe}><td>{r.symbol}</td><td>{r.timeframe}</td><td>{r.n}</td><td>{pct(r.hit_rate)}</td>
                 <td>{pct(r.direction_hit_rate)}</td><td>{r.invalidated}</td><td>{num(r.brier)}</td></tr>
             ))}
           </tbody></table>
       )}
-      {(data?.track_record?.by_model?.length > 0 || data?.track_record?.by_skill?.length > 0) && (
+      {((byModel?.length ?? 0) > 0 || (bySkill?.length ?? 0) > 0) && (
         <div className="ais-row ais-top">
-          {data.track_record.by_model?.length > 0 && (
+          {byModel && byModel.length > 0 && (
             <table className="ais-table ais-grow"><caption className="ais-caption">By model</caption>
               <thead><tr><th>Provider</th><th>Model</th><th>Scored</th><th>Hit rate</th><th>Brier</th><th>Avg conf.</th></tr></thead><tbody>
-                {data.track_record.by_model.map((r: any) => (
+                {byModel.map((r) => (
                   <tr key={r.provider + r.model}><td>{r.provider}</td><td>{r.model || '—'}</td><td>{r.n}</td><td>{pct(r.hit_rate)}</td>
                     <td>{num(r.brier)}</td><td>{pct(r.avg_confidence)}</td></tr>
                 ))}
               </tbody></table>
           )}
-          {data.track_record.by_skill?.length > 0 && (
+          {bySkill && bySkill.length > 0 && (
             <table className="ais-table ais-grow"><caption className="ais-caption">By skill</caption>
               <thead><tr><th>Skill</th><th>Scored</th><th>Hit rate</th><th>Brier</th></tr></thead><tbody>
-                {data.track_record.by_skill.map((r: any) => (
+                {bySkill.map((r) => (
                   <tr key={r.skill}><td>{r.skill === 'none' ? <span className="muted">no skill loaded</span> : r.skill}</td><td>{r.n}</td>
                     <td>{pct(r.hit_rate)}</td><td>{num(r.brier)}</td></tr>
                 ))}
@@ -479,7 +543,7 @@ function AnalysesTab() {
       <div className="ais-scroll">
         <table className="ais-table"><caption className="ais-caption">Analyses</caption>
           <thead><tr><th>Made</th><th>Symbol</th><th>TF</th><th>Bias</th><th>Conf.</th><th>Horizon</th><th>Outcome</th><th>Brier</th><th>Summary</th><th /></tr></thead><tbody>
-            {(data?.items || []).map((a: any) => (
+            {(data?.items || []).map((a) => (
               <tr key={a.id}>
                 <td>{fmtTime(a.created_ms)}</td><td>{a.symbol}</td><td>{a.timeframe}</td>
                 <td className={a.bias === 'bullish' ? 'good' : a.bias === 'bearish' ? 'bad' : ''}>{a.bias}</td>
@@ -498,17 +562,18 @@ function AnalysesTab() {
 
 /** What became of the AI's trade proposals: the trades he took, and the ones he passed on scored as shadow trades. */
 function ProposalOutcomesBox() {
-  const [d, setD] = useState<any>(null);
+  const [d, setD] = useState<ProposalOutcomes | null>(null);
   const [busy, setBusy] = useState(false);
   async function check(quiet = false) {
     setBusy(true);
-    try { const r = await api('/ai/proposals/outcomes/check', { json: {} }); if (!quiet) toast(`Linked ${r.linked}, scored ${r.scored}`, 'good'); }
+    try { const r = await api<{ linked: number; scored: number }>('/ai/proposals/outcomes/check', { json: {} }); if (!quiet) toast(`Linked ${r.linked}, scored ${r.scored}`, 'good'); }
     catch (e) { if (!quiet) err(e); }
-    try { setD(await api('/ai/proposals/outcomes?limit=50')); } catch (e) { if (!quiet) err(e); }
+    try { setD(await api<ProposalOutcomes>('/ai/proposals/outcomes?limit=50')); } catch (e) { if (!quiet) err(e); }
     setBusy(false);
   }
   useEffect(() => { check(true); }, []);
   const s = d?.summary;
+  const items = d?.items;
   const r = (x?: number | null) => (x == null ? '—' : `${x > 0 ? '+' : ''}${x.toFixed(2)}R`);
   return (
     <section className="ais-box" aria-label="Proposal hit rate">
@@ -522,10 +587,10 @@ function ProposalOutcomesBox() {
           <div><span className="muted">Your filter edge</span><b className={s.filter_edge_r == null ? '' : s.filter_edge_r >= 0 ? 'good' : 'bad'}>{r(s.filter_edge_r)}</b><span className="muted">avg R taken − passed</span></div>
         </div>
         <div className="muted ais-note">{s.note}</div>
-        {d.items?.length > 0 && (
+        {items && items.length > 0 && (
           <div className="ais-scroll ais-short">
             <table className="ais-table"><thead><tr><th>Made</th><th>Symbol</th><th>Side</th><th>Decision</th><th>Kind</th><th>Outcome</th><th>R</th><th>Model</th></tr></thead><tbody>
-              {d.items.map((o: any) => (
+              {items.map((o) => (
                 <tr key={o.proposal_id}><td>{fmtTime(o.created_ms)}</td><td>{o.symbol}</td><td>{o.side}</td><td>{o.decision}</td>
                   <td>{o.kind === 'real' ? 'trade' : 'shadow'}</td>
                   <td>{o.status === 'open' ? <span className="muted">waiting</span> : <span className={`ais-chip ${o.outcome === 'win' ? 'ok' : o.outcome === 'loss' ? 'warn' : ''}`}>{o.outcome || o.status}</span>}</td>
@@ -540,18 +605,18 @@ function ProposalOutcomesBox() {
 }
 
 // ----- Instructions ---------------------------------------------------------------------------------
-function InstructionsTab({ providers }: { providers: any[] }) {
+function InstructionsTab({ providers }: { providers: ProviderOption[] }) {
   const [v, setV] = useState({ text: '', default_provider: '', analysis_provider: '' });
-  const [saved, setSaved] = useState<any>(null);
-  const [preview, setPreview] = useState<any>(null);
+  const [saved, setSaved] = useState<Instructions | null>(null);
+  const [preview, setPreview] = useState<PromptPreview | null>(null);
   // the fields stay disabled until this answer is in, so it can never overwrite text typed meanwhile
-  useEffect(() => { api('/ai/instructions').then((r) => { const v = { text: '', default_provider: '', analysis_provider: '', ...(r || {}) }; setV(v); setSaved(v); }).catch(err); }, []);
+  useEffect(() => { api<Partial<Instructions>>('/ai/instructions').then((r) => { const v = { text: '', default_provider: '', analysis_provider: '', ...(r || {}) }; setV(v); setSaved(v); }).catch(err); }, []);
   async function save() {
-    try { const r = await api('/ai/instructions', { method: 'PUT', json: v }); const nv = { text: '', default_provider: '', analysis_provider: '', ...(r || {}) }; setSaved(nv); setV(nv); toast('Instructions saved; new chats use them', 'good'); }
+    try { const r = await api<Partial<Instructions>>('/ai/instructions', { method: 'PUT', json: v }); const nv = { text: '', default_provider: '', analysis_provider: '', ...(r || {}) }; setSaved(nv); setV(nv); toast('Instructions saved; new chats use them', 'good'); }
     catch (e) { err(e); }
   }
   async function show() {
-    try { setPreview(await api('/ai/prompt')); } catch (e) { err(e); }
+    try { setPreview(await api<PromptPreview>('/ai/prompt')); } catch (e) { err(e); }
   }
   const dirty = saved && (v.text !== saved.text || v.default_provider !== saved.default_provider || v.analysis_provider !== saved.analysis_provider);
   return (
@@ -594,19 +659,19 @@ function InstructionsTab({ providers }: { providers: any[] }) {
 
 /** Fallback chain, local-model fallback and the daily budget cap, with today's and this month's spend, and the
  * per-route models (which provider and model each kind of work uses, its spend and an optional daily cap). */
-function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefault?: string }) {
-  const [r, setR] = useState<any>(null);
+function RoutingBox({ providers, savedDefault }: { providers: ProviderOption[]; savedDefault?: string }) {
+  const [r, setR] = useState<RoutingData | null>(null);
   const [form, setForm] = useState({ fallback: [] as string[], auto_ollama: true, daily_budget_usd: '0', context_budget_tokens: '24000' });
   const [routes, setRoutes] = useState<RoutesForm>(routesFormFrom({}));
   const [add, setAdd] = useState('');
-  const toForm = (x: any) => ({ fallback: Array.isArray(x?.fallback) ? x.fallback : [], auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0),
+  const toForm = (x: RoutingData) => ({ fallback: Array.isArray(x?.fallback) ? x.fallback : [], auto_ollama: x.auto_ollama, daily_budget_usd: String(x.daily_budget_usd || 0),
     context_budget_tokens: String(x.context_budget_tokens || 24000) });
-  const load = () => api('/ai/routing').then((x) => { const r = { providers: [], chain: [], fallback: [], routes: {}, spend: { today_usd: 0, month_usd: 0 }, ...(x || {}) }; setR(r); setForm(toForm(r)); setRoutes(routesFormFrom(r.routes)); }).catch(err);
+  const load = () => api<Partial<RoutingData>>('/ai/routing').then((x) => { const r = normalizeRouting(x); setR(r); setForm(toForm(r)); setRoutes(routesFormFrom(r.routes)); }).catch(err);
   useEffect(() => { load(); }, [savedDefault]);
   if (!r) return <div className="ais-box"><h4>Model routing and budget</h4><div className="muted">Loading…</div></div>;
-  const label = (id: string) => providers.find((p) => p.id === id)?.label || r.providers.find((p: any) => p.id === id)?.label || id;
-  const info = (id: string) => r.providers.find((p: any) => p.id === id);
-  const local = r.providers.find((p: any) => p.local);
+  const label = (id: string) => providers.find((p) => p.id === id)?.label || r.providers.find((p) => p.id === id)?.label || id;
+  const info = (id: string) => r.providers.find((p) => p.id === id);
+  const local = r.providers.find((p) => p.local);
   const move = (i: number, d: number) => {
     const f = [...form.fallback]; const j = i + d;
     if (j < 0 || j >= f.length) return;
@@ -622,14 +687,14 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
     || ctx !== r.context_budget_tokens || routesDirty(routes, r.routes);
   async function save() {
     try {
-      const x = await api('/ai/routing', { method: 'PUT', json: { fallback: form.fallback, auto_ollama: form.auto_ollama, daily_budget_usd: budget,
+      const x = await api<Partial<RoutingData>>('/ai/routing', { method: 'PUT', json: { fallback: form.fallback, auto_ollama: form.auto_ollama, daily_budget_usd: budget,
         context_budget_tokens: ctx, routes: routesPayload(routes) } });
-      const r = { providers: [], chain: [], fallback: [], routes: {}, spend: { today_usd: 0, month_usd: 0 }, ...(x || {}) }; setR(r); setForm(toForm(r)); setRoutes(routesFormFrom(r.routes));
+      const r = normalizeRouting(x); setR(r); setForm(toForm(r)); setRoutes(routesFormFrom(r.routes));
       toast('Routing and budget saved', 'good');
     } catch (e) { err(e); }
   }
   const setRoute = (id: RouteId, patch: Partial<RoutesForm[RouteId]>) => setRoutes({ ...routes, [id]: { ...routes[id], ...patch } });
-  const provOf = (id: string) => r.providers.find((p: any) => p.id === id);
+  const provOf = (id: string) => r.providers.find((p) => p.id === id);
   const sp = r.spend || { today_usd: 0, month_usd: 0 };
   return (
     <section className="ais-box" aria-label="Model routing and budget">
@@ -655,7 +720,7 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
         <label className="ais-grow">Add a fallback
           <select aria-label="Add a fallback provider" value={add} onChange={(e) => setAdd(e.target.value)}>
             <option value="">(choose)</option>
-            {r.providers.filter((p: any) => !form.fallback.includes(p.id)).map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.free ? ' (free)' : ''}</option>)}
+            {r.providers.filter((p) => !form.fallback.includes(p.id)).map((p) => <option key={p.id} value={p.id}>{p.label}{p.free ? ' (free)' : ''}</option>)}
           </select>
         </label>
         <button type="button" className="ais-end" disabled={!add} onClick={() => { setForm({ ...form, fallback: [...form.fallback, add] }); setAdd(''); }}>Add</button>
@@ -680,7 +745,7 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
         {ROUTE_IDS.map((id) => {
           const f = routes[id];
           const p = f.provider_id && f.provider_id !== SAME_AS_CHAT ? provOf(f.provider_id) : null;
-          const label = r.route_names?.find((x: any) => x.id === id)?.label || id;
+          const label = r.route_names?.find((x) => x.id === id)?.label || id;
           const res = r.resolved?.[id];
           return (
             <tr key={id}>
@@ -691,7 +756,7 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
                 <select aria-label={`${label} provider`} value={f.provider_id} onChange={(e) => setRoute(id, { provider_id: e.target.value, ...(e.target.value === '' || e.target.value === SAME_AS_CHAT ? { model: '' } : {}) })}>
                   {id === 'news' ? <><option value="">Rules (no model, free)</option><option value={SAME_AS_CHAT}>Same as chat</option></>
                     : <option value="">{id === 'chat' ? 'Default provider (Instructions / settings.json)' : 'Same as chat'}</option>}
-                  {r.providers.map((x: any) => <option key={x.id} value={x.id}>{x.label}{x.model ? ` · ${x.model}` : ''}{x.free ? ' (free)' : ''}{x.problem ? ' (not usable)' : ''}</option>)}
+                  {r.providers.map((x) => <option key={x.id} value={x.id}>{x.label}{x.model ? ` · ${x.model}` : ''}{x.free ? ' (free)' : ''}{x.problem ? ' (not usable)' : ''}</option>)}
                 </select>
                 {p?.problem && <div className="warn ais-note">{p.problem}</div>}
               </td>
@@ -729,18 +794,19 @@ function RoutingBox({ providers, savedDefault }: { providers: any[]; savedDefaul
 }
 
 /** The scheduled morning brief: read-only tools only; never creates alerts, memory or proposals. Settings are PC only. */
-function BriefBox({ providers }: { providers: any[] }) {
-  const [d, setD] = useState<any>(null);
+function BriefBox({ providers }: { providers: ProviderOption[] }) {
+  const [d, setD] = useState<BriefData | null>(null);
   const [form, setForm] = useState({ enabled: false, time: '13:30', weekdays_only: true, watchlist: '', provider_id: '', telegram: true });
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<any>(null);
-  const load = () => api('/ai/brief?limit=10').then((x) => {
+  const [open, setOpen] = useState<BriefText | null>(null);
+  const load = () => api<BriefData>('/ai/brief?limit=10').then((x) => {
     setD(x);
     const s = x?.settings || {};
-    setForm({ enabled: !!s.enabled, time: s.time || '13:30', weekdays_only: s.weekdays_only !== false, watchlist: (s.watchlist || []).join(', '), provider_id: s.provider_id || '', telegram: s.telegram });
+    setForm({ enabled: !!s.enabled, time: s.time || '13:30', weekdays_only: s.weekdays_only !== false, watchlist: (s.watchlist || []).join(', '), provider_id: s.provider_id || '', telegram: !!s.telegram });
   }).catch(err);
   useEffect(() => { load(); }, []);
   if (!d) return <div className="ais-box"><h4>Morning brief</h4><div className="muted">Loading…</div></div>;
+  const history = d.history;
   const wl = form.watchlist.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
   const timeOk = /^([01]\d|2[0-3]):[0-5]\d$/.test(form.time);
   async function save() {
@@ -751,7 +817,7 @@ function BriefBox({ providers }: { providers: any[] }) {
   }
   async function runNow() {
     setBusy(true);
-    try { const r = await api('/ai/brief/run', { json: {} }); toast(r.status === 'ok' ? 'Brief ready' : `Brief ${r.status}: ${r.error || ''}`, r.status === 'ok' ? 'good' : 'bad'); load(); }
+    try { const r = await api<{ status: string; error?: string }>('/ai/brief/run', { json: {} }); toast(r.status === 'ok' ? 'Brief ready' : `Brief ${r.status}: ${r.error || ''}`, r.status === 'ok' ? 'good' : 'bad'); load(); }
     catch (e) { err(e); }
     setBusy(false);
   }
@@ -777,14 +843,14 @@ function BriefBox({ providers }: { providers: any[] }) {
         <button type="button" onClick={runNow} disabled={busy || d.running}>{busy ? 'Running…' : 'Run now'}</button>
         <button type="button" className="primary" disabled={!timeOk || !wl.length} onClick={save}>Save schedule</button>
       </div>
-      {d.history?.length > 0 && (
+      {history && history.length > 0 && (
         <div className="ais-scroll ais-short"><table className="ais-table"><caption className="ais-caption">Recent briefs</caption>
           <thead><tr><th>When</th><th>Run</th><th>Status</th><th>Watchlist</th><th>Sent</th><th>Cost</th><th /></tr></thead><tbody>
-            {d.history.map((b: any) => (
+            {history.map((b) => (
               <tr key={b.id}><td>{new Date(b.created_ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td>{b.trigger}</td>
                 <td><span className={`ais-chip ${b.status === 'ok' ? 'ok' : 'warn'}`}>{b.status}</span></td><td>{b.watchlist}</td>
                 <td>{b.delivered || '—'}</td><td>{b.cost_usd ? `$${b.cost_usd.toFixed(4)}` : '—'}</td>
-                <td className="row-actions"><button type="button" className="ais-small" onClick={() => api(`/ai/briefs/${b.id}`).then(setOpen).catch(err)}>Open</button></td></tr>
+                <td className="row-actions"><button type="button" className="ais-small" onClick={() => api<BriefText>(`/ai/briefs/${b.id}`).then(setOpen).catch(err)}>Open</button></td></tr>
             ))}
           </tbody></table></div>
       )}
@@ -795,8 +861,8 @@ function BriefBox({ providers }: { providers: any[] }) {
 
 /** The AI audit log is a hash chain: a check that no row was edited or removed. */
 function AuditBox() {
-  const [v, setV] = useState<any>(null);
-  async function verify() { try { setV(await api('/ai/audit/verify')); } catch (e) { err(e); } }
+  const [v, setV] = useState<AuditVerify | null>(null);
+  async function verify() { try { setV(await api<AuditVerify>('/ai/audit/verify')); } catch (e) { err(e); } }
   return (
     <section className="ais-box" aria-label="Audit log">
       <div className="ais-row"><h4 className="ais-grow">AI audit log</h4><button type="button" className="ais-small" onClick={verify}>Verify chain</button></div>
@@ -810,10 +876,10 @@ function AuditBox() {
 
 /** MT5 ships its own AI Assistant and MCP server with order tools: a check he does by hand in every terminal. */
 function Mt5SafetyBox() {
-  const [s, setS] = useState<any>(null);
-  useEffect(() => { api('/ai/mt5-safety').then(setS).catch(err); }, []);
+  const [s, setS] = useState<Mt5Safety | null>(null);
+  useEffect(() => { api<Mt5Safety>('/ai/mt5-safety').then(setS).catch(err); }, []);
   async function set(done: boolean) {
-    try { setS(await api('/ai/mt5-safety', { method: 'PUT', json: { done } })); toast(done ? 'Marked as done' : 'Marked as not done', 'good'); }
+    try { setS(await api<Mt5Safety>('/ai/mt5-safety', { method: 'PUT', json: { done } })); toast(done ? 'Marked as done' : 'Marked as not done', 'good'); }
     catch (e) { err(e); }
   }
   if (!s) return <div className="ais-box"><h4>MT5 safety</h4><div className="muted">Loading…</div></div>;
@@ -829,27 +895,27 @@ function Mt5SafetyBox() {
 }
 
 // ----- Evals ----------------------------------------------------------------------------------------
-function EvalsTab({ providers }: { providers: any[] }) {
-  const [cases, setCases] = useState<any[]>([]);
-  const [hist, setHist] = useState<any[]>([]);
+function EvalsTab({ providers }: { providers: ProviderOption[] }) {
+  const [cases, setCases] = useState<EvalCase[]>([]);
+  const [hist, setHist] = useState<EvalHistoryItem[]>([]);
   const [pid, setPid] = useState('offline');
   const [busy, setBusy] = useState(false);
-  const [run, setRun] = useState<any>(null);
+  const [run, setRun] = useState<EvalRun | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const loadHist = () => api('/ai/evals/history').then((r) => setHist(Array.isArray(r) ? r : [])).catch(err);
-  useEffect(() => { api('/ai/evals/cases').then((r) => setCases(Array.isArray(r) ? r : [])).catch(err); loadHist(); }, []);
+  const loadHist = () => api<EvalHistoryItem[]>('/ai/evals/history').then((r) => setHist(Array.isArray(r) ? r : [])).catch(err);
+  useEffect(() => { api<EvalCase[]>('/ai/evals/cases').then((r) => setCases(Array.isArray(r) ? r : [])).catch(err); loadHist(); }, []);
   const mode = pid === 'offline' ? 'offline' : 'live';
   const shown = useMemo(() => cases.filter((c) => c.mode === mode), [cases, mode]);
   async function go() {
     setBusy(true); setRun(null);
-    try { const r = await api('/ai/evals/run', { json: { provider_id: pid } }); setRun(r); loadHist(); }
+    try { const r = await api<EvalRun>('/ai/evals/run', { json: { provider_id: pid } }); setRun(r); loadHist(); }
     catch (e) { err(e); }
     setBusy(false);
   }
   async function openRun(id: number) {
-    try { setRun(await api(`/ai/evals/runs/${id}`)); } catch (e) { err(e); }
+    try { setRun(await api<EvalRun>(`/ai/evals/runs/${id}`)); } catch (e) { err(e); }
   }
-  const byCase: Record<string, any> = Object.fromEntries((run?.results || []).map((r: any) => [r.case_id, r]));
+  const byCase: Record<string, EvalResult> = Object.fromEntries((run?.results || []).map((r) => [r.case_id, r]));
   return (
     <div className="ais-col">
       <div className="ais-row">
@@ -881,10 +947,10 @@ function EvalsTab({ providers }: { providers: any[] }) {
               r && open === c.id ? (
                 <tr key={c.id + '-d'} className="ais-detail"><td colSpan={5}>
                   <div className="muted">Prompt: {c.prompt}</div>
-                  <ul className="ais-grades">{r.grades.map((g: any, i: number) => (
+                  <ul className="ais-grades">{r.grades.map((g, i: number) => (
                     <li key={i} className={g.passed ? 'good' : 'bad'}>{g.passed ? '✓' : '✕'} {g.grader}{g.expected === false ? ' (expected to catch a problem)' : ''}: <span className="muted">{g.detail}</span></li>
                   ))}</ul>
-                  {r.tools?.length > 0 && <div className="muted">Tools: {r.tools.join(' → ')}</div>}
+                  {r.tools && r.tools.length > 0 && <div className="muted">Tools: {r.tools.join(' → ')}</div>}
                   {r.error && <div className="bad">{r.error}</div>}
                   {r.answer && <pre className="ais-pre ais-answer">{r.answer}</pre>}
                 </td></tr>
