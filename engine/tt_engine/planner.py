@@ -11,12 +11,56 @@ hedged positions). The stop-out price counts this trade alone.
 from __future__ import annotations
 
 import math
-from typing import Any, Optional
+from typing import Optional, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import sizing
 from .models import Instrument, Side
+
+
+class PlanTargetRow(TypedDict):
+    price: float
+    pct: float
+    gain: float
+    r: float
+
+
+class PlanTableRow(TypedDict):
+    level: str
+    price: float
+    pnl: float
+    balance_pct: float
+    margin_pct: Optional[float]
+
+
+class PlanResult(TypedDict, total=False):
+    """plan() result; the failure form carries only ok/volume/message."""
+    ok: bool
+    message: str
+    sized_by: str
+    volume: float
+    currency: str
+    balance: float
+    leverage: int
+    risk_money: float
+    risk_pct: float
+    reward_money: Optional[float]
+    reward_risk: Optional[float]
+    targets: list[PlanTargetRow]
+    commission: float
+    notional: float
+    margin: float
+    margin_pct: float
+    break_even: float
+    stop_out: Optional[float]
+    stop_out_beyond_sl_pct: Optional[float]
+    sl_pips: float
+    pip_size: float
+    pip_value: float
+    money_per_point: float
+    table: list[PlanTableRow]
+    warnings: list[str]
 
 
 class Target(BaseModel):
@@ -66,7 +110,7 @@ def _conv(inst: Instrument) -> float:
     return inst.tick_value / (inst.tick_size * inst.contract_size)
 
 
-def plan(req: PlanRequest, inst: Instrument, balance: float, leverage: int, currency: str = "USD") -> dict[str, Any]:
+def plan(req: PlanRequest, inst: Instrument, balance: float, leverage: int, currency: str = "USD") -> PlanResult:
     bal = req.balance or balance
     if not (bal > 0):
         return {"ok": False, "volume": 0.0, "message": "the balance is zero or unknown, so nothing can be sized"}
@@ -101,7 +145,7 @@ def plan(req: PlanRequest, inst: Instrument, balance: float, leverage: int, curr
         warnings.append(f"the stop is closer than the broker's minimum of {inst.stops_level_points} points")
 
     targets = sorted(req.targets, key=lambda t: t.price * sign)
-    rows_t = []
+    rows_t: list[PlanTargetRow] = []
     reward = 0.0
     left = 100.0
     for t in targets:
@@ -126,7 +170,7 @@ def plan(req: PlanRequest, inst: Instrument, balance: float, leverage: int, curr
             warnings.append("the broker would stop the trade out before your stop loss")
     pips = pip_size(inst)
 
-    def at(price: float, name: str) -> dict[str, Any]:
+    def at(price: float, name: str) -> PlanTableRow:
         pnl = (price - req.entry) * sign * mpu - commission
         return {"level": name, "price": round(price, inst.digits), "pnl": round(pnl, 2),
                 "balance_pct": round(pnl / bal * 100, 3), "margin_pct": round(pnl / margin * 100, 2) if margin else None}

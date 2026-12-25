@@ -19,10 +19,33 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional, TypedDict, cast
 
 EXPOSURE = "exposure.json"
 LAST_UPDATE = "update-last.json"
+
+
+class AccountExposure(TypedDict):
+    name: str
+    positions: int
+    pendings: int
+
+
+class ExposureFile(TypedDict):
+    pid: int
+    updated_ms: int
+    accounts: dict[str, AccountExposure]
+
+
+class PreflightResult(TypedDict):
+    running: bool
+    pid: Optional[int]
+    positions: int
+    pendings: int
+    open: list[str]
+    as_of_ms: Optional[int]
+    ok: bool
+    reason: str
 
 
 def runtime_dir(base: Path) -> Path:
@@ -31,7 +54,7 @@ def runtime_dir(base: Path) -> Path:
     return p
 
 
-def write_exposure(base: Path, accounts: dict[str, dict[str, Any]], pid: Optional[int] = None) -> Path:
+def write_exposure(base: Path, accounts: dict[str, AccountExposure], pid: Optional[int] = None) -> Path:
     """accounts: {id: {"name", "positions", "pendings"}}. Written atomically."""
     p = runtime_dir(base) / EXPOSURE
     tmp = p.with_suffix(".tmp")
@@ -40,10 +63,10 @@ def write_exposure(base: Path, accounts: dict[str, dict[str, Any]], pid: Optiona
     return p
 
 
-def read_exposure(base: Path) -> Optional[dict[str, Any]]:
+def read_exposure(base: Path) -> Optional[ExposureFile]:
     p = Path(base) / "runtime" / EXPOSURE
     try:
-        return json.loads(p.read_text())
+        return cast("ExposureFile", json.loads(p.read_text()))  # written by write_exposure above
     except (OSError, ValueError):
         return None
 
@@ -59,21 +82,23 @@ def engine_running(base: Path) -> bool:
     return True
 
 
-def preflight(base: Path, force: bool = False) -> dict[str, Any]:
+def preflight(base: Path, force: bool = False) -> PreflightResult:
     running = engine_running(base)
-    exp = read_exposure(base) or {}
-    accs = exp.get("accounts") or {}
+    exp = read_exposure(base)
+    accs: dict[str, AccountExposure] = (exp.get("accounts") or {}) if exp else {}
     pos = sum(int(a.get("positions") or 0) for a in accs.values())
     pend = sum(int(a.get("pendings") or 0) for a in accs.values())
     open_list = [f"{a.get('name') or k}: {a.get('positions', 0)} position(s), {a.get('pendings', 0)} pending"
                  for k, a in accs.items() if a.get("positions") or a.get("pendings")]
-    out: dict[str, Any] = {"running": running, "pid": exp.get("pid"), "positions": pos, "pendings": pend,
-                           "open": open_list, "as_of_ms": exp.get("updated_ms"), "ok": True, "reason": ""}
+    out: PreflightResult = {"running": running, "pid": exp.get("pid") if exp else None, "positions": pos,
+                            "pendings": pend, "open": open_list,
+                            "as_of_ms": exp.get("updated_ms") if exp else None, "ok": True, "reason": ""}
     if (pos or pend) and not force:
         when = "now" if running else "when the app last ran"
-        out.update(ok=False, reason=f"{pos} open position(s) and {pend} pending order(s) {when}. Updating stops the app "
-                   "and every engine-managed rule (trailing, break-even, OCO, equity guard); broker SL/TP stay. "
-                   "Close them first, or run again with --force.")
+        out["ok"] = False
+        out["reason"] = (f"{pos} open position(s) and {pend} pending order(s) {when}. Updating stops the app "
+                         "and every engine-managed rule (trailing, break-even, OCO, equity guard); broker SL/TP stay. "
+                         "Close them first, or run again with --force.")
     return out
 
 

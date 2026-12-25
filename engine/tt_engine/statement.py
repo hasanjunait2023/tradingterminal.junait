@@ -15,11 +15,36 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
-from typing import Any, Optional
+from typing import Optional, TypedDict
 
 from .db import Store
 
 MAX_BYTES = 15 * 1024 * 1024
+
+
+class StatementTrade(TypedDict):
+    position_id: int
+    symbol: str
+    side: str
+    open_ms: int
+    close_ms: int
+    avg_entry: float
+    avg_exit: float
+    volume: float
+    gross: float
+    costs: float
+    net: float
+    r_multiple: Optional[float]
+    duration_ms: int
+
+
+class ImportReport(TypedDict):
+    source: str
+    found: int
+    added: int
+    skipped_existing: int
+    from_ms: int
+    to_ms: int
 
 
 class _Rows(HTMLParser):
@@ -116,7 +141,7 @@ def _positions_table(rows: list[list[str]]) -> tuple[list[str], list[list[str]]]
     return header, body
 
 
-def parse(text: str, server_utc_offset_h: float = 0.0) -> list[dict[str, Any]]:
+def parse(text: str, server_utc_offset_h: float = 0.0) -> list[StatementTrade]:
     if "<tr" in text.lower():
         p = _Rows()
         p.feed(text)
@@ -142,7 +167,7 @@ def parse(text: str, server_utc_offset_h: float = 0.0) -> list[dict[str, Any]]:
     missing = [k for k in need if k not in idx]
     if missing:
         raise ValueError(f"the Positions table has no column for: {', '.join(missing)}")
-    out = []
+    out: list[StatementTrade] = []
     for r in body:
         g = lambda k: r[idx[k]] if k in idx and idx[k] < len(r) else ""  # noqa: E731
         side = g("type").strip().lower()
@@ -174,7 +199,7 @@ def parse(text: str, server_utc_offset_h: float = 0.0) -> list[dict[str, Any]]:
     return out
 
 
-def import_report(store: Store, source_id: str, content_b64: str, server_utc_offset_h: float = 0.0) -> dict[str, Any]:
+def import_report(store: Store, source_id: str, content_b64: str, server_utc_offset_h: float = 0.0) -> ImportReport:
     raw = base64.b64decode(content_b64, validate=True)
     if len(raw) > MAX_BYTES:
         raise ValueError("report is larger than 15 MB")
