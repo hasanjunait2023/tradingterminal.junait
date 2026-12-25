@@ -490,7 +490,8 @@ export interface HeatCell {
   price: number;        // row low edge
   size: number;         // exact resting size in that cell (0 = nothing rested there)
   side: 'bid' | 'ask' | 'mid' | 'unknown';
-  pre?: boolean;        // preloaded recorded column (real book, sampled before the panel opened)
+  pre?: boolean;        // preloaded recorded column (sampled before the panel opened)
+  preProxy?: boolean;   // that recorded book is a futures proxy (Rithmic), not spot/FX
 }
 
 /** Cell containing (timeMs, price), or null when no column covers that time (before the first
@@ -511,7 +512,7 @@ export function heatCellAt(heat: HeatCol[], timeMs: number, price: number, every
     const mid = c.depth[0];
     side = rowPrice + c.step <= mid ? 'bid' : rowPrice >= mid ? 'ask' : 'mid';
   }
-  return { t: c.t, price: rowPrice, size: c.sizes[j] || 0, side, ...(c.pre ? { pre: true } : {}) };
+  return { t: c.t, price: rowPrice, size: c.sizes[j] || 0, side, ...(c.pre ? { pre: true, ...(c.preProxy ? { preProxy: true } : {}) } : {}) };
 }
 
 /** Exact quantity for hover: full precision (grouped), unlike the rounded axis formatter. */
@@ -553,9 +554,12 @@ export function heatHoverLines(cell: HeatCell | null, book: BookInfo | null, dec
   if (!cell) return ['No recorded book column here (gap or outside the band)', `${kind}${smooth}${aggregated}${dimmed}`];
   const time = new Date(cell.t).toTimeString().slice(0, 8);
   const side = cell.side === 'unknown' ? '' : ` · ${cell.side.toUpperCase()}`;
-  // Preloaded columns are the real recorded book, but they were not live-sampled
-  // by this panel — say so beside the real/proxy kind, never instead of it.
-  const pre = cell.pre ? ' · preloaded recorded book (sampled before this panel opened, not live)' : '';
+  // Preloaded columns are the recorded book, but they were not live-sampled by
+  // this panel — say so beside the real/proxy kind, never instead of it. A proxy
+  // prime (Rithmic futures for FX/gold) names itself proxy again here.
+  const pre = !cell.pre ? '' : cell.preProxy
+    ? ' · preloaded recorded PROXY book (futures proxy, not spot/FX; sampled before this panel opened, not live)'
+    : ' · preloaded recorded book (sampled before this panel opened, not live)';
   return [
     `${time} @ ${cell.price.toFixed(dec)} · resting ${fmtExactQty(cell.size)} exact${side}`,
     `${kind}${pre}${smooth}${aggregated}${dimmed}`,

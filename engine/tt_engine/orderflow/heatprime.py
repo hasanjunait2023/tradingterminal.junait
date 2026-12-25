@@ -1,13 +1,21 @@
-"""Heatmap depth-history preload: prime a freshly opened crypto stream's heatmap
-from the newest recorded session for the same venue+symbol, so the chart does not
+"""Heatmap depth-history preload: prime a freshly opened stream's heatmap from
+the newest recorded session for the same venue+symbol, so the chart does not
 start blank and fill column by column.
 
 Honesty rules:
-- Only a real recorded venue book is primed (crypto venues whose book is the real
-  book). Sim/replay/Rithmic-proxy books are never primed here: a proxy must keep
-  its proxy labelling end to end, and replay already primes itself on seek.
+- Crypto venues prime from their real recorded book (`kind: recorded`). Rithmic
+  primes too, but only as what it is: the recorded CME futures book that proxies
+  FX/gold spot (chart XAUUSD -> GC, EURUSD -> 6E, ...), labelled
+  `kind: recorded-proxy` with `proxy: true` and the futures symbol in the state
+  (`heat_preload`) end to end — never presented as a real FX/gold spot book.
+  Sim/replay books are never primed here; replay already primes itself on seek.
+- Rithmic matching is exact-symbol (an exchange suffix like GC.COMEX is the same
+  contract as GC): a recorded GCG7 never primes a GC front-month stream or vice
+  versa, because different contracts carry different prices. No recorded session
+  for the mapped venue, or only a stale one, primes nothing — the heatmap stays
+  honestly empty/live-only, never fabricated.
 - Primed columns are the recorded book sampled exactly as live sampling would
-  (same HeatmapHistory grid/step), but they are labelled `recorded` in the state
+  (same HeatmapHistory grid/step), but they are labelled in the state
   (`heat_preload`) so the UI can distinguish preloaded from live-sampled columns.
 - Freshness: only the window ending where live columns begin is primed, and only
   when the recording actually overlaps that window. An old session never paints
@@ -30,10 +38,19 @@ from .recorder import SNAP, SessionReader, list_sessions, session_path
 
 log = logging.getLogger(__name__)
 
-# Real venue books only. Rithmic (futures proxy for FX/gold) is deliberately absent.
 CRYPTO_SOURCES = frozenset({
     "binance-futures", "binance-spot", "bybit-linear", "bybit-spot", "okx-swap", "okx-spot",
 })
+# Futures-proxy venue: primes only under recorded-proxy labelling (see docstring).
+PROXY_SOURCES = frozenset({"rithmic"})
+PRIME_SOURCES = CRYPTO_SOURCES | PROXY_SOURCES
+
+
+def _match_symbol(source: str, symbol: str) -> str:
+    """Symbol identity for session matching. Rithmic GC.COMEX == GC (same contract,
+    exchange suffix only); a month code (GCG7) stays distinct from the front root."""
+    sym = str(symbol or "").strip().upper()
+    return sym.partition(".")[0] if source in PROXY_SOURCES else sym
 PRIME_WINDOW_MS = 10 * 60_000   # same horizon replay primes on seek (HEAT_PRIME_MS)
 PRIME_MAX_RECORDS = 20_000      # book records kept per prime, newest first (10 min at 500 ms is ~1.2k)
 # Anchor-book delta replay cap. book_at streams chunk-wise (flat memory), and with
@@ -50,15 +67,15 @@ def prime_cols(root: Path, source: str, symbol: str, step: float, rows: int,
     Synchronous (sqlite + sampling); call via asyncio.to_thread. Returns
     (cols, info) or ([], None) when no fresh-enough recording exists.
     """
-    if source not in CRYPTO_SOURCES or not (step > 0) or max_cols <= 0:
+    if source not in PRIME_SOURCES or not (step > 0) or max_cols <= 0:
         return [], None
     win_from = before_ms - max(0, int(window_ms))
-    sym = str(symbol or "").upper()
+    sym = _match_symbol(source, symbol)
     best: Optional[dict[str, Any]] = None
     for m in list_sessions(root):
         if str(m.get("source") or "").lower() != source:
             continue
-        if str(m.get("symbol") or "").upper() != sym:
+        if _match_symbol(source, str(m.get("symbol") or "")) != sym:
             continue
         if not m.get("book_records"):
             continue  # trade-only backfill sessions hold no book to prime from
@@ -105,8 +122,14 @@ def prime_cols(root: Path, source: str, symbol: str, step: float, rows: int,
     cols = [c for c in heat.cols if c[0] < before_ms]
     if not cols:
         return [], None
-    info = {"kind": "recorded", "session": str(best["id"]), "cols": len(cols),
+    proxy = source in PROXY_SOURCES
+    info = {"kind": "recorded-proxy" if proxy else "recorded", "proxy": proxy,
+            "source": source, "symbol": sym,
+            "session": str(best["id"]), "cols": len(cols),
             "from_ms": cols[0][0], "to_ms": cols[-1][0]}
+    if proxy:
+        info["label"] = (f"{sym} futures via Rithmic — recorded proxy book, "
+                         "not an FX/gold spot book")
     return cols, info
 
 

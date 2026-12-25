@@ -153,9 +153,10 @@ def register(app: FastAPI, engine: Any, deps: list[Any], root: Optional[Path] = 
             state["replay"] = st.source.status()
         elif st is not None and st.agg is not None and st.heat_preload is None \
                 and not st.heat_preload_tried:
-            # Depth-history preload: a fresh crypto stream starts with an empty
-            # heatmap; prime it from the newest recorded session for the same
-            # venue+symbol (real recorded book, labelled preloaded in the state).
+            # Depth-history preload: a fresh stream starts with an empty heatmap;
+            # prime it from the newest recorded session for the same venue+symbol
+            # (crypto: real recorded book; Rithmic: recorded futures-proxy book,
+            # labelled recorded-proxy in the state, never as spot/FX).
             # Best-effort: any failure leaves the live-only heatmap untouched.
             cap = st.heat.cols.maxlen or 0
             if len(st.heat.cols) < cap:
