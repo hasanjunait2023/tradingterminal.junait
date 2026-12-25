@@ -21,8 +21,12 @@ import {
   sessionWindow, type ProfileScope, type VolumeProfile,
 } from './atasLayout';
 import { ATAS_MAP, CVD_ANCHORS, cvdFromBars, parseCvdAnchor, type CvdAnchor } from './atasCalibration';
+import {
+  VP_HEAT_MAX_COLS, parseOfMode, rasterizeVpHeat, vpHeatCellAt, vpHeatGrid, vpHeatHoverLines,
+  type OfMode, type VpHeatGrid, type VpHeatRaster,
+} from './vpHeat';
 
-type Mode = 'heatmap' | 'footprint' | 'tpo';
+type Mode = OfMode;
 const TFS: [string, number][] = [['5s', 5000], ['15s', 15000], ['30s', 30000], ['1m', 60000], ['5m', 300000], ['15m', 900000]];
 const AXIS_W = 66, DOM_W = 210, TAPE_W = 248, CVD_H = 54, DELTA_H = 42, STATS_H = 48, DEPTH_H = 46, RIGHT_PAD = 36, PROF_W = 88;
 const LUT = heatPalette();
@@ -43,7 +47,7 @@ const stopsForDim = (dim: number): string[] => {
 };
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
-interface View { rowH: number; center: number; follow: boolean; msPerPx: number; timeOff: number; barW: number; barOff: number }
+interface View { rowH: number; center: number; follow: boolean; msPerPx: number; timeOff: number; barW: number; barOff: number; vpCols: number }
 
 export function OrderFlowPanel() {
   const [source, setSource] = useState(() => localStorage.getItem('tt.of.src') || 'binance-futures');
@@ -51,7 +55,7 @@ export function OrderFlowPanel() {
   const [symInput, setSymInput] = useState(symbol);
   const [tf, setTf] = useState(() => Number(localStorage.getItem('tt.of.tf')) || 60000);
   const [step, setStep] = useState(() => localStorage.getItem('tt.of.step') || 'auto');
-  const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('tt.of.mode') as Mode) || 'heatmap');
+  const [mode, setMode] = useState<Mode>(() => parseOfMode(localStorage.getItem('tt.of.mode'))); // default heatmap; VP heat is opt-in
   const [showDom, setShowDom] = useState(true);
   const [profileScope, setProfileScope] = useState<ProfileScope>(() => parseProfileScope(localStorage.getItem('tt.of.profile')));
   const [cvdAnchor, setCvdAnchor] = useState<CvdAnchor>(() => parseCvdAnchor(localStorage.getItem('tt.of.cvd')));
@@ -110,7 +114,7 @@ export function OrderFlowPanel() {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const model = useRef(new OrderFlowModel());
-  const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0 });
+  const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0, vpCols: 160 });
   const tapeProxyFor = following && resolution.kind === 'mapped' && resolution.mapping.proxy ? resolution.chart : null;
   const tapeHead = tapeLabel(effSource || source, effSymbol || symbol, tapeProxyFor);
   const ui = useRef({
@@ -207,7 +211,7 @@ export function OrderFlowPanel() {
     const ctx = cv.getContext('2d')!;
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
-    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: '', scratch: newHeatScratch(), smoothed: false, stride: 1, profKey: '', profSession: null, profVisible: null, profLabel: '' };
+    const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: '', scratch: newHeatScratch(), smoothed: false, stride: 1, profKey: '', profSession: null, profVisible: null, profLabel: '', vpKey: '', vpGrid: null, vpRaster: null, vpImg: null, offOwner: '' };
     let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1, staleLabel = '';
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
@@ -245,6 +249,7 @@ export function OrderFlowPanel() {
       if (e.shiftKey || e.ctrlKey) {
         if (ui.current.mode === 'heatmap') v.msPerPx = Math.min(60000, Math.max(20, v.msPerPx / f));
         else if (ui.current.mode === 'footprint') v.barW = Math.min(260, Math.max(24, v.barW * f));
+        else if (ui.current.mode === 'vpheat') v.vpCols = Math.min(VP_HEAT_MAX_COLS, Math.max(12, Math.round(v.vpCols / f)));
       } else v.rowH = Math.min(48, Math.max(3, v.rowH * f));
       ui.current.dirty = true;
     };
@@ -325,6 +330,7 @@ export function OrderFlowPanel() {
           <button className={mode === 'heatmap' ? 'on' : ''} onClick={() => setMode('heatmap')}>Heatmap</button>
           <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>Footprint</button>
           <button className={mode === 'tpo' ? 'on' : ''} onClick={() => setMode('tpo')} title="Market profile: one letter per 30 minutes at each price traded">TPO</button>
+          <button className={mode === 'vpheat' ? 'on' : ''} onClick={() => setMode('vpheat')} title="Volume profile as heatmap (ATAS-style): traded volume per price row x footprint bar, heat-coloured. Hover shows the exact bid x ask cell; FX/gold flow is the futures proxy, labelled. Shift+wheel: bars shown">VP heat</button>
         </div>
         <select value={profileScope} onChange={(e) => setProfileScope(e.target.value as ProfileScope)}
           title="Volume profile columns (ATAS-style): left = session profile with POC/VAH/VAL lines, right = visible-range profile. London = London session (07:00-16:00 UTC)">
@@ -433,7 +439,9 @@ function staleOf(m: OrderFlowModel) {
 }
 
 interface HeatCache { key: string; raster: HeatRaster | null; img: ImageData | null; scale: number; scaleAt: string; scratch: HeatScratch; smoothed: boolean; stride: number;
-  profKey: string; profSession: VolumeProfile | null; profVisible: VolumeProfile | null; profLabel: string }
+  profKey: string; profSession: VolumeProfile | null; profVisible: VolumeProfile | null; profLabel: string;
+  vpKey: string; vpGrid: VpHeatGrid | null; vpRaster: VpHeatRaster | null; vpImg: ImageData | null;
+  offOwner: 'heat' | 'vp' | '' } // the shared offscreen canvas holds one raster at a time
 interface HeatUi {
   smoothSigma: number; rulerOn: boolean; dim?: number;
   ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
@@ -488,7 +496,9 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     const lastBar = m.bars[m.bars.length - 1];
     const visBars = mode === 'heatmap'
       ? m.bars.filter((b) => b.t >= m.nowMs() - v.timeOff - mainW * v.msPerPx)
-      : m.bars.slice(Math.max(0, m.bars.length - Math.ceil(mainW / Math.max(24, v.barW)) - Math.floor(v.barOff)));
+      : mode === 'vpheat'
+        ? m.bars.slice(Math.max(0, m.bars.length - Math.floor(v.barOff) - v.vpCols), Math.max(0, m.bars.length - Math.floor(v.barOff)))
+        : m.bars.slice(Math.max(0, m.bars.length - Math.ceil(mainW / Math.max(24, v.barW)) - Math.floor(v.barOff)));
     // developing-bar volume changes per tick: bucket to 2s so the profile
     // aggregation never runs per frame (no-lag rule)
     const key = `${profileScope}|${win?.startMs}|${m.bars.length}|${lastBar?.t}|${Math.floor(m.nowMs() / 2000)}|${visBars.length}|${m.profile.size}`;
@@ -521,6 +531,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   heatUi.geom = { mainW, mainH, center: v.center, rowH: v.rowH, step, now: m.nowMs() - v.timeOff, msPerPx: v.msPerPx, profL };
   if (mode === 'heatmap') drawHeatmap(ctx, off, offCtx, cache, mainW, mainH, m, v, topRow, nRows, rowY, book, heatUi.smoothSigma, heatUi.dim ?? 0);
   else if (mode === 'tpo') drawTpo(ctx, mainW, mainH, m, v, rowY);
+  else if (mode === 'vpheat') drawVpHeat(ctx, off, offCtx, cache, mainW, mainH, m, v, topRow, nRows, rowY, book);
   else drawFootprint(ctx, mainW, mainH, m, v, rowY, cluster, fx.ratio);
   if (mode === 'footprint') {
     const n = m.bars.length, first = Math.floor(v.barOff), bw = v.barW;
@@ -590,8 +601,9 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   ctx.translate(profL, 0);
   if (mode === 'footprint') drawStats(ctx, mainW + profR, mainH, m, v);
   if (depthH) drawDepthHistory(ctx, mainW + profR, mainH, depthH, m, v, book);
-  drawCvd(ctx, mainW + profR, mainH + statsH + depthH, m, v, mode, cvdAnchor);
-  drawDeltaPanel(ctx, mainW + profR, mainH + statsH + depthH + CVD_H, m, v, mode);
+  const subView = mode === 'vpheat' ? { ...v, barW: (mainW - RIGHT_PAD / 2) / Math.max(1, v.vpCols) } : v;
+  drawCvd(ctx, mainW + profR, mainH + statsH + depthH, m, subView, mode, cvdAnchor);
+  drawDeltaPanel(ctx, mainW + profR, mainH + statsH + depthH + CVD_H, m, subView, mode);
   ctx.restore();
 
   if (hover && hover.x >= profL && hover.x < profL + mainW && hover.y < mainH) {
@@ -611,6 +623,12 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
       const traded = vol ? ` · traded here ${fmtQty(vol[0] + vol[1])}` : '';
       txt += traded;
     }
+    if (mode === 'vpheat') { // exact traded cell under the crosshair + real/proxy kind
+      const grid = cache.vpGrid;
+      const colW = (mainW - RIGHT_PAD / 2) / Math.max(1, v.vpCols);
+      const col = grid ? grid.cols - 1 - Math.floor((mainW - RIGHT_PAD / 2 - hover.x) / colW) : -1;
+      [txt, txt2] = vpHeatHoverLines(grid ? vpHeatCellAt(grid, col, p) : null, book, dec);
+    }
     if (mode === 'footprint') { // the hovered cluster cell: bid x ask, delta, POC/VA membership
       const n = m.bars.length, first = Math.floor(v.barOff);
       const k = Math.floor((mainW - RIGHT_PAD / 2 + (v.barOff - first) * v.barW - hover.x) / v.barW);
@@ -627,6 +645,85 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     ctx.fillStyle = '#000000b0'; ctx.fillRect(profL + 6, 6, boxW, txt2 ? 36 : 20);
     ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.fillText(txt, profL + 12, 16);
     if (txt2) { ctx.fillStyle = book?.kind === 'real' ? '#7ee2a8' : '#ffd479'; ctx.fillText(txt2, profL + 12, 32); }
+  }
+}
+
+/** Book-kind corner label: the canvas itself says real vs proxy, even in a screenshot. */
+function drawBookBadge(ctx: CanvasRenderingContext2D, book: BookInfo | null) {
+  if (!book) return;
+  ctx.font = 'bold 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left';
+  const tw = ctx.measureText(book.badge).width;
+  ctx.fillStyle = book.kind === 'real' ? '#12351fdc' : '#4a3410dc';
+  ctx.fillRect(6, 6, tw + 12, 18);
+  ctx.fillStyle = book.kind === 'real' ? '#7ee2a8' : '#ffd479';
+  ctx.fillText(book.badge, 12, 15);
+  ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
+}
+
+/** Volume-profile-as-heatmap (ATAS-style): traded volume per price row x footprint
+ *  bar, heat-coloured with the shared palette. Grid + raster are cache-keyed like
+ *  the depth heatmap (stream/generation/bar window/geometry, developing bar
+ *  bucketed to 2 s) so a frame with nothing new is one drawImage — no per-tick
+ *  React, no re-raster per frame. Columns are fixed-width and right-aligned at
+ *  the footprint subpanels' right edge, so a new bar shifts by one column
+ *  instead of reflowing every column (no blinking). Cells are traded volume:
+ *  real on a crypto venue, futures-proxy for FX/gold — the badge + hover say
+ *  which, exactly as the depth heatmap does. */
+function drawVpHeat(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D,
+  cache: HeatCache, mainW: number, mainH: number, m: OrderFlowModel, v: View, topRow: number, nRows: number,
+  rowY: (p: number) => number, book: BookInfo | null) {
+  const end = m.bars.length - Math.floor(v.barOff);
+  const bars = m.bars.slice(Math.max(0, end - v.vpCols), Math.max(0, end));
+  const lastBar = bars[bars.length - 1];
+  // Stream + load generation in the key: this cache outlives snapshot loads and
+  // symbol switches, and bar count/geometry alone can repeat across a flush.
+  const key = `${m.key}|${m.generation}|${bars.length}|${lastBar?.t}|${Math.floor(m.nowMs() / 2000)}|${topRow}|${nRows}|${m.step}|${v.vpCols}|${Math.floor(v.barOff)}`;
+  if (cache.vpKey !== key || cache.offOwner !== 'vp') {
+    cache.offOwner = 'vp';
+    cache.vpKey = key;
+    cache.vpGrid = vpHeatGrid(bars, topRow, m.step, nRows, v.vpCols);
+    cache.vpRaster = rasterizeVpHeat(cache.vpGrid, LUT, cache.vpRaster);
+    if (cache.vpRaster.width > 0 && cache.vpRaster.height > 0) {
+      if (off.width !== cache.vpRaster.width || off.height !== cache.vpRaster.height) {
+        off.width = cache.vpRaster.width; off.height = cache.vpRaster.height; cache.vpImg = null;
+      }
+      if (!cache.vpImg) cache.vpImg = offCtx.createImageData(cache.vpRaster.width, cache.vpRaster.height);
+      cache.vpImg.data.set(cache.vpRaster.data);
+      offCtx.putImageData(cache.vpImg, 0, 0);
+    }
+  }
+  const grid = cache.vpGrid;
+  if (!grid || !grid.cols || !cache.vpRaster) {
+    ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+    ctx.fillText('Waiting for footprint bars…', mainW / 2, mainH / 2);
+    drawBookBadge(ctx, book);
+    return;
+  }
+  const colW = (mainW - RIGHT_PAD / 2) / Math.max(1, v.vpCols);
+  const x1 = mainW - RIGHT_PAD / 2, x0 = x1 - grid.cols * colW;
+  ctx.imageSmoothingEnabled = false; // exact cells stay crisp, like the depth raster
+  ctx.drawImage(off, 0, 0, grid.cols, grid.rows, x0, rowY(topRow), grid.cols * colW, nRows * v.rowH);
+  drawBookBadge(ctx, book);
+  // Legend from the same palette + scale the raster used; hover is the exact cell.
+  if (mainW > 220 && mainH > 60) {
+    const stops = stopsForDim(0);
+    const lw = 96, lx = 6, ly = mainH - 22;
+    const label = `traded vol/bar cell 0 → ${fmtExactQty(grid.scale)} (p97, saturates above; hover = exact)` +
+      (grid.merged > 1 ? ` · columns sum ${grid.merged} bars` : '');
+    ctx.font = '10px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#000000a8'; ctx.fillRect(lx, ly - 4, lw + 16 + ctx.measureText(label).width, 20);
+    const seg = lw / stops.length;
+    for (let i = 0; i < stops.length; i++) { ctx.fillStyle = stops[i]; ctx.fillRect(lx + 4 + i * seg, ly, seg, 8); }
+    ctx.fillStyle = C.muted; ctx.textAlign = 'left';
+    ctx.fillText(label, lx + lw + 8, ly + 4);
+    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
+  }
+  // time labels under the newest/oldest columns shown
+  ctx.fillStyle = C.muted; ctx.textAlign = 'center';
+  const tickEvery = Math.max(1, Math.ceil(grid.cols / 6));
+  for (let c = 0; c < grid.cols; c += tickEvery) {
+    const x = x0 + (c + 0.5) * colW;
+    if (x > 20 && x < mainW - 20) ctx.fillText(new Date(grid.colTimes[c]).toTimeString().slice(0, 8), x, mainH - 8);
   }
 }
 
@@ -657,7 +754,8 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
       firstT: m.heat[i0].t, lastT, count: i1 - i0, topRow, step, nRows,
       scale: cache.scale, smoothSigma, dim,
     });
-    if (cache.key !== key) {
+    if (cache.key !== key || cache.offOwner !== 'heat') {
+      cache.offOwner = 'heat';
       cache.raster = rasterizeHeat(m.heat, i0, i1, topRow, step, nRows, cache.scale, lutForDim(dim), cache.raster,
         { smoothSigma, scratch: cache.scratch, everyMs: m.heatEveryMs });
       if (off.width !== cache.raster.width || off.height !== cache.raster.height) {
@@ -686,16 +784,7 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
       sx += sw;
     }
   }
-  // book-kind corner label: the canvas itself says real vs proxy, even in a screenshot
-  if (book) {
-    ctx.font = 'bold 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left';
-    const tw = ctx.measureText(book.badge).width;
-    ctx.fillStyle = book.kind === 'real' ? '#12351fdc' : '#4a3410dc';
-    ctx.fillRect(6, 6, tw + 12, 18);
-    ctx.fillStyle = book.kind === 'real' ? '#7ee2a8' : '#ffd479';
-    ctx.fillText(book.badge, 12, 15);
-    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
-  }
+  drawBookBadge(ctx, book); // canvas itself says real vs proxy, even in a screenshot
   // Legend: gradient from the SAME dimmed palette + colour scale the raster used, so a dim
   // change moves raster, hover label and legend together — never a bright legend over a
   // dimmed raster. Top stop = the scale (p97) size; hover remains the exact cell value.
