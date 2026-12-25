@@ -43,6 +43,8 @@ class Stream:
     agg: Optional[FootprintAggregator] = None
     book: Book = field(default_factory=Book)
     heat: HeatmapHistory = field(default_factory=HeatmapHistory)
+    heat_preload: Optional[dict[str, Any]] = None  # recorded columns primed at open (heatprime.py)
+    heat_preload_tried: bool = False  # prime attempted once; reconnects don't rescan sessions
     watchers: int = 0
     idle_since: float = field(default_factory=time.monotonic)
     status: str = "starting"
@@ -104,6 +106,8 @@ class Stream:
         }
         if self.dropped:
             out["dropped"] = dict(self.dropped)  # push-queue entries a cap dropped, by queue
+        if self.heat_preload:
+            out["heat_preload"] = dict(self.heat_preload)  # UI labels these columns preloaded, not live
         return out
 
 

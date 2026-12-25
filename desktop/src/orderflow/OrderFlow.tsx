@@ -390,6 +390,10 @@ export function OrderFlowPanel() {
         <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder (display only — clicking it never places an order)">DOM · display only</button>
         <button className={showDepth ? 'on' : ''} onClick={() => setShowDepth(!showDepth)} title="Depth-history strip under the heatmap: total resting bid vs ask size in the visible band over time">Depth history</button>
         {book ? <span className={`of-book-badge of-book-${book.kind}`} title={book.detail}>{book.badge}</span> : null}
+        {mode === 'heatmap' && model.current.preload ? (
+          <span className="muted" title={`Depth history before the live columns was preloaded from the recorded session ${model.current.preload.session} — the real venue book as recorded, sampled before this panel opened. Hover a column to see whether it is preloaded or live.`}>
+            +{model.current.preload.cols} preloaded recorded cols
+          </span>) : null}
         <button className={showTape ? 'on' : ''} onClick={() => setShowTape(!showTape)} title="Smart Tape: filtered time & sales — clustered big prints, absorption hints, tape speed (ATAS-style)">Smart tape</button>
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan{rulerOn && mode === 'heatmap' ? ' · ruler drag: measure' : ''} · double-click: follow</span>

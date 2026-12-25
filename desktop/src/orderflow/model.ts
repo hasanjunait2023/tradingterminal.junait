@@ -8,7 +8,8 @@ export interface FpBar {
   poc: number | null;
   rows: number[]; // flat [price, bidVol, askVol, ...]
 }
-export interface HeatCol { t: number; base: number; step: number; sizes: number[]; depth?: number[] } // depth: [mid, bidTotal, askTotal] in band
+export interface HeatCol { t: number; base: number; step: number; sizes: number[]; depth?: number[]; pre?: boolean } // depth: [mid, bidTotal, askTotal] in band; pre: preloaded recorded column, not live-sampled
+export interface HeatPreload { kind: string; session: string; cols: number; fromMs: number; toMs: number }
 export interface Dot { t: number; price: number; qty: number; buy: boolean }
 export interface BookSide { prices: number[]; sizes: number[] }
 export interface ReplayClockView { now: number; at: number; speed: number; paused: boolean } // session ms at wall ms `at`
@@ -21,6 +22,9 @@ export class OrderFlowModel {
   bars: FpBar[] = [];
   heat: HeatCol[] = [];
   heatEveryMs = 500;
+  /** Recorded depth-history columns the engine primed at open (real venue book,
+   *  sampled before this panel opened). Null when the heatmap is live-only. */
+  preload: HeatPreload | null = null;
   dots: Dot[] = [];
   liqs: Liq[] = [];
   bids: BookSide = { prices: [], sizes: [] };
@@ -59,7 +63,7 @@ export class OrderFlowModel {
   }
 
   static MAX_BARS = 600;
-  static MAX_HEAT = 3600; // 30 min of 500 ms columns held live (engine snapshot seeds the last 10)
+  static MAX_HEAT = 3600; // 30 min of 500 ms columns held live (engine snapshot seeds up to its 1200-col cap, incl. preloaded recorded columns)
   static MAX_DOTS = 6000;
   static MAX_CVD = 4000;
   static MAX_LIQS = 2000;
@@ -95,9 +99,17 @@ export class OrderFlowModel {
       if (lb) { this.last = lb.c; this.lastTime = lb.t; }
       this.trimProfile(OrderFlowModel.MAX_PROFILE_ROWS);
     }
+    const hp = st.heat_preload;
+    this.preload = hp && Number.isFinite(hp.to_ms) && Number.isFinite(hp.from_ms)
+      ? { kind: String(hp.kind || 'recorded'), session: String(hp.session || ''),
+          cols: Number(hp.cols) || 0, fromMs: hp.from_ms, toMs: hp.to_ms }
+      : null;
     this.heat = [];
     for (const c of (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT)) {
-      this.ingestCol({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4] });
+      // Columns at/before the preload horizon are the recorded prime; anything
+      // newer in the snapshot was live-sampled by the already-running stream.
+      const pre = this.preload !== null && c[0] <= this.preload.toMs;
+      this.ingestCol({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4], ...(pre ? { pre: true } : {}) });
     }
     this.setBook(st.book);
     this.dots = [];
