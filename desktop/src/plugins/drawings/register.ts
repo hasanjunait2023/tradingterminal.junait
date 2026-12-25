@@ -3,9 +3,10 @@
 // from Vela.
 import {
   defineDrawing, LINE_FIELDS, TEXT_FIELDS, FILL_FIELDS,
-  type ComputeContext, type DrawingDefinition, type DrawingShape, type DrawingStyle,
-  type DrawingText, type PathShape, type ShapeBar, type ShapeContext, type TextShape,
+  type DrawingDefinition, type DrawingShape,
+  type PathShape, type ShapeBar, type TextShape,
 } from '@luxalgo/vela/plugin';
+import { readFillColor, readTextValue } from './legacyKeys.ts';
 
 type P = readonly [number, number];
 const lbl = (at: P, text: string, extra: Partial<TextShape> = {}): TextShape =>
@@ -14,36 +15,23 @@ const mid = (a: P, b: P): P => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 const path = (pts: readonly P[], closed = false, extra: Partial<PathShape> = {}): PathShape =>
   ({ kind: 'path', points: pts, closed, ...extra });
 
-// Legacy seam (Q1 slice 3, 2026-12-25): these tools were written against
-// style {fill,color,width} + text {content}; Vela's DrawingStyle/DrawingText
-// name them fillColor/lineColor/lineWidth + value. The runtime spreads the
-// legacy keys through untouched and shapes() reads text.content/style.fill
-// back, so renaming them here would change visuals/defaults -- that is a
-// separate slice needing a screenshot check. Until then the legacy keys are
-// typed explicitly below and crossed into defineDrawing at this one cast;
-// every shape, context field and compute result is checked against Vela's
-// real types.
-type LegacyStyle = Partial<DrawingStyle> & { fill?: string; color?: string; width?: number };
-type LegacyText = Partial<DrawingText> & { content?: string };
-type Ctx<S> = Omit<ShapeContext<Record<string, unknown>, S>, 'style' | 'text'> & {
-  style: DrawingStyle & { fill?: string };
-  text: (DrawingText & { content?: string }) | undefined;
-};
-type LegacyDefinition<S> = Omit<DrawingDefinition<Record<string, unknown>, S>, 'style' | 'text' | 'shapes' | 'compute'> & {
-  style?: LegacyStyle;
-  text?: LegacyText;
-  shapes(ctx: Ctx<S>): DrawingShape[];
-  compute?(ctx: ComputeContext<Record<string, unknown>>, prev: S | undefined): S | Promise<S>;
-};
-function define<S = unknown>(def: LegacyDefinition<S>) {
-  defineDrawing(def as DrawingDefinition<Record<string, unknown>, S>);
+// Vela keys (2026-12-25): defaults use Vela's own names — style
+// fillColor/lineColor/lineWidth, text value — so settings fields
+// (LINE/FILL/TEXT_FIELDS) and the renderer read the same keys the defaults
+// write. Drawings saved before the rename carry legacy {fill,color,width} +
+// {content} inside Vela's opaque workspace document (no load/migrate hook),
+// so shapes() reads text/fill through the compat helpers in legacyKeys.ts:
+// a present Vela key wins, a legacy key only fills the gap.
+// S is the compute() state type; props stay the open record every tool here uses.
+function define<S = unknown>(def: DrawingDefinition<Record<string, unknown>, S>) {
+  defineDrawing(def);
 }
 
 /** A multi-point labelled wave (Elliott, patterns): a polyline with a label at each point. */
 function wave(type: string, label: string, labels: string[], group = 'patterns', closedFill = false) {
   define({
     type, label, group, anchors: labels.length,
-    style: closedFill ? { fill: 'rgba(41,98,255,0.12)' } : undefined,
+    style: closedFill ? { fillColor: 'rgba(41,98,255,0.12)' } : undefined,
     settings: closedFill ? [...LINE_FIELDS, ...FILL_FIELDS] : [...LINE_FIELDS],
     shapes: (c) => {
       const pts = c.points.slice(0, labels.length); // extra anchors must not make undefined labels
@@ -80,37 +68,39 @@ export function registerDrawings() {
   for (const [type, label, dir] of [['tt.arrow-mark-left', 'Arrow mark left', 'left'], ['tt.arrow-mark-right', 'Arrow mark right', 'right']] as const) {
     define({
       type, label, group: 'annotations', anchors: 1,
-      style: { fill: dir === 'left' ? '#f23645' : '#089981', color: 'transparent' },
+      style: { fillColor: dir === 'left' ? '#f23645' : '#089981', lineColor: 'transparent' },
       settings: [...FILL_FIELDS, ...TEXT_FIELDS],
       shapes: (c) => {
         const p = c.points[0];
         if (!p) return [];
         const out: DrawingShape[] = [path(ARROW_PATH(p, dir), true, { fill: true, stroke: null })];
-        if (c.text?.content) out.push(lbl([p[0] + (dir === 'left' ? 30 : -30), p[1] - 16], c.text.content, { align: 'center' }));
+        const words = readTextValue(c.text);
+        if (words) out.push(lbl([p[0] + (dir === 'left' ? 30 : -30), p[1] - 16], words, { align: 'center' }));
         return out;
       },
     });
   }
   define({
     type: 'tt.arrow-marker', label: 'Arrow marker', group: 'annotations', anchors: 2,
-    style: { color: '#2962ff', width: 3 },
+    style: { lineColor: '#2962ff', lineWidth: 3 },
     settings: [...LINE_FIELDS, ...TEXT_FIELDS],
     shapes: (c) => {
       const [a, b] = c.points;
       if (!a || !b) return [];
-      return [{ kind: 'line', from: a, to: b, arrows: 'end' }, ...(c.text?.content ? [lbl(a, c.text.content, { align: 'center', baseline: 'top' })] : [])];
+      const words = readTextValue(c.text);
+      return [{ kind: 'line', from: a, to: b, arrows: 'end' }, ...(words ? [lbl(a, words, { align: 'center', baseline: 'top' })] : [])];
     },
   });
   define({
     type: 'tt.anchored-note', label: 'Anchored note', group: 'annotations', anchors: 2,
-    text: { content: 'Note' },
-    style: { fill: 'rgba(41,98,255,0.85)' },
+    text: { value: 'Note' },
+    style: { fillColor: 'rgba(41,98,255,0.85)' },
     settings: [...TEXT_FIELDS, ...FILL_FIELDS],
     shapes: (c) => {
       const [a, b] = c.points;
       if (!a) return [];
       const at = b ?? [a[0] + 60, a[1] - 40];
-      return [{ kind: 'line', from: a, to: at, stroke: { width: 1 } }, { kind: 'marker', at: a, shape: 'circle', size: 6 }, lbl(at, c.text?.content || 'Note', { plate: { fill: c.style?.fill || 'rgba(41,98,255,0.85)', radius: 4, padding: 6 }, maxWidth: 220 })];
+      return [{ kind: 'line', from: a, to: at, stroke: { width: 1 } }, { kind: 'marker', at: a, shape: 'circle', size: 6 }, lbl(at, readTextValue(c.text) || 'Note', { plate: { fill: readFillColor(c.style) || 'rgba(41,98,255,0.85)', radius: 4, padding: 6 }, maxWidth: 220 })];
     },
   });
 
@@ -157,7 +147,7 @@ export function registerDrawings() {
   define({
     type: 'tt.time-cycles', label: 'Time cycles', group: 'geometry', anchors: 2,
     timeExtent: 'all',
-    style: { fill: 'rgba(156,39,176,0.08)' },
+    style: { fillColor: 'rgba(156,39,176,0.08)' },
     settings: [...LINE_FIELDS, ...FILL_FIELDS],
     shapes: (c) => {
       const [a, b] = c.points;
@@ -171,7 +161,7 @@ export function registerDrawings() {
   });
   define({
     type: 'tt.sector', label: 'Sector', group: 'shapes', anchors: 3,
-    style: { fill: 'rgba(41,98,255,0.15)' },
+    style: { fillColor: 'rgba(41,98,255,0.15)' },
     settings: [...LINE_FIELDS, ...FILL_FIELDS],
     shapes: (c) => {
       const [o, a, b] = c.points;
@@ -189,7 +179,7 @@ export function registerDrawings() {
   // ----- gann / pitchfan ------------------------------------------------------------------
   define({
     type: 'tt.gann-square-fixed', label: 'Gann square fixed', group: 'geometry', anchors: 2,
-    style: { color: '#2962ff' },
+    style: { lineColor: '#2962ff' },
     shapes: (c) => {
       const [a, b] = c.points;
       if (!a || !b) return [];
@@ -233,7 +223,7 @@ export function registerDrawings() {
   // ----- forecasting ----------------------------------------------------------------------
   define({
     type: 'tt.position-forecast', label: 'Position forecast', group: 'measure', anchors: 2,
-    style: { color: '#2962ff' },
+    style: { lineColor: '#2962ff' },
     shapes: (c) => {
       const [a, b] = c.points;
       if (!a || !b) return [];
