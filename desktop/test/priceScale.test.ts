@@ -116,3 +116,41 @@ test('symbol switch never publishes the old centre under the new symbol', () => 
   assert.equal(store.current()!.symbol, 'ETHUSDT');
   assert.ok(Number.isNaN(store.current()!.center));
 });
+
+test('double sync per frame cannot defeat the symbol-switch guard', () => {
+  // Panels sync twice per frame (OrderFlow.tsx / MultiVenue.tsx draw: before
+  // and after the follow re-centre). The guard must hold on BOTH calls, and
+  // on every later frame, until the panel resets the centre to NaN — the
+  // first blocked call must not advance scaleSymbol to the new symbol.
+  const store = new SharedPriceScale();
+  const v = view(14, 67005);
+  syncScaleView(v, store, 'BTCUSDT', 10, 'orderflow');
+  const ver = store.current()!.version;
+  for (let frame = 0; frame < 3; frame++) {
+    // Symbol prop already ETHUSDT, but the model still holds BTC data:
+    // old centre, old step, follow re-centre on the old last price.
+    assert.equal(syncScaleView(v, store, 'ETHUSDT', 10, 'orderflow'), false);
+    v.center = snapCenter(67003, 10); // between-call follow re-centre (stale)
+    assert.equal(syncScaleView(v, store, 'ETHUSDT', 10, 'orderflow'), false);
+    assert.equal(store.current()!.symbol, 'BTCUSDT'); // nothing published
+    assert.equal(store.current()!.version, ver);
+    assert.equal(v.scaleSymbol, 'BTCUSDT'); // centre's owner, not yet advanced
+  }
+  // Flipping back before the reset is safe: the centre really is BTC's.
+  syncScaleView(v, store, 'BTCUSDT', 10, 'orderflow');
+  assert.equal(store.current()!.symbol, 'BTCUSDT');
+  assert.equal(store.current()!.version, ver); // deduped, no spurious bump
+  assert.equal(syncScaleView(v, store, 'ETHUSDT', 10, 'orderflow'), false);
+  // Panel reset lands: NaN centre adopts the new symbol, then the refilled
+  // centre (second sync of that frame) publishes under it.
+  v.center = NaN;
+  syncScaleView(v, store, 'ETHUSDT', 1, 'orderflow');
+  assert.equal(v.scaleSymbol, 'ETHUSDT');
+  assert.equal(store.current()!.symbol, 'ETHUSDT');
+  assert.ok(Number.isNaN(store.current()!.center));
+  v.center = snapCenter(3500.2, 1);
+  syncScaleView(v, store, 'ETHUSDT', 1, 'orderflow');
+  assert.equal(store.current()!.symbol, 'ETHUSDT');
+  assert.equal(store.current()!.step, 1);
+  assert.equal(store.current()!.center, 3500.5);
+});

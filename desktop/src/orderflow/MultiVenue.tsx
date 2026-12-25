@@ -58,7 +58,7 @@ export function MultiVenuePanel() {
     setStatus('connecting');
     const venues = storedVenues() || undefined;
     api('/orderflow/venues/open', { json: { symbol: effSymbol, venues, rows: 160 } })
-      .then((st) => { if (cancelled) return; model.current.load(st); key = st.key; view.current.center = NaN; setStatus('live'); setTick((x) => x + 1); })
+      .then((st) => { if (cancelled) return; model.current.load(st); key = st.key; view.current.center = NaN; view.current.follow = true; setStatus('live'); setTick((x) => x + 1); })
       .catch((e) => { if (!cancelled) { setStatus('error'); toast(`Multi-venue: ${(e as Error).message}`, 'bad'); } });
     const off = onEvent((e) => {
       if (e.type === 'ofmv' && model.current.apply(e)) {

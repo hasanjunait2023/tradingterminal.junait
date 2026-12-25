@@ -122,7 +122,9 @@ export interface ScaleView {
   follow: boolean;
   scaleVer: number; // last shared version applied/published by this view
   scaleKey: string; // last symbol|step|rowH|center|follow this view settled on
-  scaleSymbol: string; // symbol the view's centre belongs to ('' until first sync)
+  scaleSymbol: string; // symbol the view's centre belongs to ('' until first sync);
+  // stays on the OLD symbol while a symbol switch awaits the panel's centre
+  // reset, so repeated syncs keep blocking the stale centre (see below)
 }
 
 const scaleKeyOf = (symbol: string, step: number, v: ScaleView) =>
@@ -143,13 +145,18 @@ export function syncScaleView(view: ScaleView, store: SharedPriceScale, symbol: 
     return true;
   }
   if (symbol && step > 0) {
-    if (view.scaleSymbol && view.scaleSymbol !== symbol) {
-      // Symbol just changed: a finite centre still belongs to the old
-      // instrument until the panel resets it — never publish it under the new
-      // symbol. A NaN (reset) centre is safe to publish straight away.
-      view.scaleSymbol = symbol;
+    if (view.scaleSymbol && view.scaleSymbol !== symbol && Number.isFinite(view.center)) {
+      // Symbol changed but the panel has not reset yet: this finite centre
+      // (and the step beside it) still belongs to the old instrument — never
+      // publish it under the new symbol. Do NOT advance scaleSymbol here:
+      // panels sync twice per frame (before/after the follow re-centre), so
+      // advancing on the first call would let the second call publish the
+      // stale centre/step under the new symbol. scaleSymbol stays on the
+      // centre's owner until a NaN (reset) centre is seen; only then does
+      // the view adopt the new symbol below. Flipping back to the old
+      // symbol meanwhile is safe — the centre genuinely belongs to it.
       view.scaleKey = '';
-      if (Number.isFinite(view.center)) return false;
+      return false;
     }
     view.scaleSymbol = symbol;
     const key = scaleKeyOf(symbol, step, view);
