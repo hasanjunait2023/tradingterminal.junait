@@ -97,7 +97,7 @@ const run = (symbol: string, over: Record<string, string | number | boolean> = {
 test('spec: crypto CVD leg is a labelled tick-rule estimate and marks the divergence', () => {
   const out = run('BTCUSD');
   assert.equal(out.markers?.length, 1);
-  assert.equal(out.markers![0]!.text, 'Bear CVD');
+  assert.equal(out.markers![0]!.text, 'Bear CVD +3'); // lag cue: confirmed right=3 bars after the pivot
   assert.match(JSON.stringify(out.table), /tick-rule estimate/);
   assert.match(JSON.stringify(out.table), /confirmed 3 bars after pivot/);
 });
@@ -136,4 +136,9 @@ test('spec: OI leg is labelled unavailable and never fabricated from volume', ()
   assert.match(JSON.stringify(out.table), /OI source.*unavailable \(no open interest in chart bars\)/);
   // default mode also states the OI basis honestly in the table
   assert.match(JSON.stringify(run('BTCUSD').table), /unavailable \(no open interest/);
+});
+
+test('spec: CVD anchor default aligns with tt.cvd (daily reset)', () => {
+  const anchor = priceFlowDivergence.inputs.find((i) => i.key === 'anchor');
+  assert.equal(anchor?.defval, 'D');
 });

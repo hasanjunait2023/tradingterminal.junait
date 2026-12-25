@@ -10,7 +10,7 @@ import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percenti
 import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
-import { DIM_LEVELS, SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, dimmedLut, fmtExactQty, heatCellAt, heatHoverLines, heatRuns, heatScale, legendStops, newHeatScratch, parseDim, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
+import { DIM_LEVELS, SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, dimmedLut, heatCellAt, heatHoverLines, heatRuns, heatScale, legendLabel, legendStops, newHeatScratch, parseDim, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
 import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templates';
 import { flowStaleness, heatCacheKey, heatScaleKey } from './heatStaleModel';
 import { ReplayBar } from './ReplayBar';
@@ -44,6 +44,20 @@ const stopsForDim = (dim: number): string[] => {
   let stops = LEGEND_STOPS.get(dim);
   if (!stops) { stops = legendStops(LUT, dim, 8); if (LEGEND_STOPS.size < 8) LEGEND_STOPS.set(dim, stops); }
   return stops;
+};
+// Legend caption + measured width cached per (scale, dim): draw runs per frame, and
+// measureText + string building there is pure churn while neither input changed.
+const LEGEND_LABELS = new Map<string, { label: string; width: number }>();
+const legendFor = (ctx: CanvasRenderingContext2D, scale: number, dim: number) => {
+  const key = `${scale}|${dim}`;
+  let hit = LEGEND_LABELS.get(key);
+  if (!hit) {
+    const label = legendLabel(scale, dim);
+    hit = { label, width: ctx.measureText(label).width };
+    if (LEGEND_LABELS.size >= 16) LEGEND_LABELS.clear();
+    LEGEND_LABELS.set(key, hit);
+  }
+  return hit;
 };
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
@@ -791,10 +805,10 @@ function drawHeatmap(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offC
   if (i1 > i0 && mainW > 220 && mainH > 60) {
     const stops = stopsForDim(dim);
     const lw = 96, lx = 6, ly = mainH - 22;
-    const label = `0 → ${fmtExactQty(cache.scale)} (p97, saturates above; hover = exact)${dim > 0 ? ` · dim ${Math.round(dim * 100)}%` : ''}`;
     ctx.font = '10px Inter, system-ui, sans-serif';
+    const { label, width: labelW } = legendFor(ctx, cache.scale, dim);
     // background sized to the measured label: a large exact scale never spills past it
-    ctx.fillStyle = '#000000a8'; ctx.fillRect(lx, ly - 4, lw + 16 + ctx.measureText(label).width, 20);
+    ctx.fillStyle = '#000000a8'; ctx.fillRect(lx, ly - 4, lw + 16 + labelW, 20);
     const seg = lw / stops.length;
     for (let i = 0; i < stops.length; i++) { ctx.fillStyle = stops[i]; ctx.fillRect(lx + 4 + i * seg, ly, seg, 8); }
     ctx.fillStyle = C.muted; ctx.textAlign = 'left';
