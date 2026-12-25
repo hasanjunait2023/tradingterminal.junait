@@ -151,13 +151,15 @@ def register(app: FastAPI, engine: Any, deps: list[Any], root: Optional[Path] = 
         if st is not None and isinstance(st.source, ReplaySource):
             st.source.bind(st, svc.emit)
             state["replay"] = st.source.status()
-        elif st is not None and st.agg is not None and st.heat_preload is None:
+        elif st is not None and st.agg is not None and st.heat_preload is None \
+                and not st.heat_preload_tried:
             # Depth-history preload: a fresh crypto stream starts with an empty
             # heatmap; prime it from the newest recorded session for the same
             # venue+symbol (real recorded book, labelled preloaded in the state).
             # Best-effort: any failure leaves the live-only heatmap untouched.
             cap = st.heat.cols.maxlen or 0
             if len(st.heat.cols) < cap:
+                st.heat_preload_tried = True  # once per stream, hit or miss (no rescan on reconnect)
                 before = st.heat.cols[0][0] if st.heat.cols else int(time.time() * 1000)
                 try:
                     cols, info = await asyncio.to_thread(

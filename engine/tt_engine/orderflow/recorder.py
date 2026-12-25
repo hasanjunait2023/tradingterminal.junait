@@ -239,10 +239,23 @@ class SessionReader:
         out.sort(key=lambda t: t.time_ms)
         return out
 
-    def book_records(self, t_from: int, t_to: int) -> list[tuple[int, int, list, list]]:
+    def book_records(self, t_from: int, t_to: int, *, limit: Optional[int] = None,
+                     newest: bool = False) -> list[tuple[int, int, list, list]]:
+        """Book records in [t_from, t_to), chronological. With `limit`, the cap is
+        applied in SQL (never fetch-then-slice): `newest=True` keeps the newest
+        `limit` records, otherwise the earliest."""
+        if limit is not None and limit <= 0:
+            return []
+        order = "t DESC, rowid DESC" if newest else "t, rowid"
+        sql = f"SELECT t, kind, blob FROM book WHERE t >= ? AND t < ? ORDER BY {order}"
+        params: tuple = (t_from, t_to)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (t_from, t_to, int(limit))
         with self.lock:
-            rows = self.db.execute("SELECT t, kind, blob FROM book WHERE t >= ? AND t < ? ORDER BY t, rowid",
-                                   (t_from, t_to)).fetchall()
+            rows = self.db.execute(sql, params).fetchall()
+        if newest:
+            rows.reverse()
         return [(t, k, *unpack_levels(blob)) for t, k, blob in rows]
 
     def last_snapshot_before(self, t: int) -> Optional[int]:
@@ -250,14 +263,36 @@ class SessionReader:
             r = self.db.execute("SELECT MAX(t) FROM book WHERE kind = ? AND t <= ?", (SNAP, t)).fetchone()
         return r[0] if r and r[0] is not None else None
 
-    def book_at(self, t: int) -> Optional[Book]:
-        """The recorded book as of time t (last snapshot at or before t, then its deltas)."""
+    def book_at(self, t: int, *, max_records: Optional[int] = None) -> Optional[Book]:
+        """The recorded book as of time t (last snapshot at or before t, then its deltas).
+
+        Deltas are streamed in chunks and applied as they arrive, so memory stays
+        flat however far back the snapshot is. With `max_records`, a replay longer
+        than the cap returns None instead of a book built from a truncated delta
+        chain (which would be silently wrong); callers fall back to a snapshot."""
         s = self.last_snapshot_before(t)
         if s is None:
             return None
         book = Book()
-        for _, kind, bids, asks in self.book_records(s, t + 1):
-            (book.reset if kind == SNAP else book.apply)(bids, asks)
+        n = 0
+        with self.lock:
+            cur = self.db.execute(
+                "SELECT kind, blob FROM book WHERE t >= ? AND t < ? ORDER BY t, rowid", (s, t + 1))
+            try:
+                while True:
+                    rows = cur.fetchmany(512)
+                    if not rows:
+                        break
+                    for kind, blob in rows:
+                        n += 1
+                        if max_records is not None and n > max_records:
+                            log.info("book_at(%s): delta replay exceeds cap %s records; no book",
+                                     t, max_records)
+                            return None
+                        bids, asks = unpack_levels(blob)
+                        (book.reset if kind == SNAP else book.apply)(bids, asks)
+            finally:
+                cur.close()
         return book
 
     def liqs(self, t_from: int, t_to: int) -> list[list[Any]]:

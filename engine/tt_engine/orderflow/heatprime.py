@@ -14,7 +14,10 @@ Honesty rules:
   stale depth as if it were recent; any gap stays a visible gap on the time axis.
 - Bounded: at most PRIME_WINDOW_MS of history, at most the heat deque's cap of
   columns in total (oldest primed columns drop first), and a hard cap on book
-  records read. Nothing here places orders or touches risk/alerts.
+  records read, applied in SQL so a busy symbol never loads the whole window
+  into memory. Truncation keeps the NEWEST records (primed columns still reach
+  the live edge; the dropped span stays a visible gap), anchored on the book
+  as of the first kept record. Nothing here places orders or touches risk/alerts.
 """
 from __future__ import annotations
 
@@ -32,7 +35,11 @@ CRYPTO_SOURCES = frozenset({
     "binance-futures", "binance-spot", "bybit-linear", "bybit-spot", "okx-swap", "okx-spot",
 })
 PRIME_WINDOW_MS = 10 * 60_000   # same horizon replay primes on seek (HEAT_PRIME_MS)
-PRIME_MAX_RECORDS = 20_000      # book records read per prime (10 min at 500 ms is ~1.2k)
+PRIME_MAX_RECORDS = 20_000      # book records kept per prime, newest first (10 min at 500 ms is ~1.2k)
+# Anchor-book delta replay cap. book_at streams chunk-wise (flat memory), and with
+# the recorder's 15 s snapshots the replay is normally a few hundred records; the cap
+# only bites on a snapshot-starved session, where no prime beats a wrong book.
+PRIME_MAX_ANCHOR_RECORDS = 60_000
 
 
 def prime_cols(root: Path, source: str, symbol: str, step: float, rows: int,
@@ -64,20 +71,35 @@ def prime_cols(root: Path, source: str, symbol: str, step: float, rows: int,
         return [], None
     reader = SessionReader(session_path(root, str(best["id"])))
     try:
-        book = reader.book_at(win_from)
-        records = reader.book_records(win_from + 1, before_ms)
+        # Cap in SQL, newest kept: one extra row detects truncation without ever
+        # loading a busy window (tens of thousands of records) into memory.
+        records = reader.book_records(win_from + 1, before_ms,
+                                      limit=PRIME_MAX_RECORDS + 1, newest=True)
+        truncated = len(records) > PRIME_MAX_RECORDS
+        if truncated:
+            records = records[-PRIME_MAX_RECORDS:]
+            log.info("heat preload %s %s: window over %s book records, keeping newest "
+                     "from %s (older span stays a gap)", source, sym, PRIME_MAX_RECORDS, records[0][0])
+            # Anchor on the book as of just before the first kept record, so the
+            # kept deltas apply to a true book; no column is painted at win_from.
+            book = reader.book_at(records[0][0] - 1, max_records=PRIME_MAX_ANCHOR_RECORDS)
+            anchor_ms = None
+        else:
+            book = reader.book_at(win_from, max_records=PRIME_MAX_ANCHOR_RECORDS)
+            anchor_ms = win_from
     finally:
         reader.close()
-    if book is None:  # no snapshot at/before the window: start from the first one inside it
+    if book is None:  # no usable snapshot at/before the anchor: start from the first one kept
         first = next((i for i, r in enumerate(records) if r[1] == SNAP), None)
         if first is None:
             return [], None
         records = records[first:]
         book = Book()
+        anchor_ms = None
     heat = HeatmapHistory(every_ms=every_ms, max_cols=max_cols, rows=rows)
-    if book.bids or book.asks:
-        heat.sample(win_from, book, step)  # the book as of the window start
-    for t, kind, bids, asks in records[:PRIME_MAX_RECORDS]:
+    if anchor_ms is not None and (book.bids or book.asks):
+        heat.sample(anchor_ms, book, step)  # the book as of the window start
+    for t, kind, bids, asks in records:
         (book.reset if kind == SNAP else book.apply)(bids, asks)
         heat.sample(t, book, step)
     cols = [c for c in heat.cols if c[0] < before_ms]

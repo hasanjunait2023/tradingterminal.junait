@@ -1,8 +1,14 @@
 """Heatmap depth-history preload: recorded crypto book primes a fresh stream,
 labelled recorded; stale/wrong/proxy sessions never prime; caps hold."""
+import logging
+from types import SimpleNamespace
+
+from tt_engine.orderflow import heatprime
 from tt_engine.orderflow.core import Book, HeatmapHistory
 from tt_engine.orderflow.heatprime import merge_prime, prime_cols
-from tt_engine.orderflow.recorder import DELTA, SNAP, SessionWriter, pack_levels, session_path
+from tt_engine.orderflow.recorder import (
+    DELTA, SNAP, SessionReader, SessionWriter, pack_levels, session_path)
+from tt_engine.orderflow.service import Stream
 
 T0 = 1_700_000_000_000
 
@@ -69,3 +75,55 @@ def test_merge_prime_live_wins_and_cap_holds():
     # re-merging the same prime adds nothing (panel reopen)
     assert merge_prime(heat, primed) == 0
     assert [c[0] for c in heat.cols] == times
+
+
+def test_prime_truncation_keeps_newest_and_reaches_live_edge(tmp_path, monkeypatch, caplog):
+    # Busy window: far more book records than the cap. The cap binds in SQL and
+    # keeps the NEWEST records, so primed columns still reach before_ms instead
+    # of stopping at the earliest slice; the dropped span is a visible gap.
+    monkeypatch.setattr(heatprime, "PRIME_MAX_RECORDS", 10)
+    end = _session(tmp_path, "BINANCE-FUTURES_BTCUSDT_T", n=100)
+    with caplog.at_level(logging.INFO, logger="tt_engine.orderflow.heatprime"):
+        cols, info = prime_cols(tmp_path, "binance-futures", "BTCUSDT", step=1.0, rows=5,
+                                every_ms=500, before_ms=end + 500, max_cols=1200)
+    assert info["kind"] == "recorded"  # labelling unchanged by truncation
+    assert cols[-1][0] == end and info["to_ms"] == end  # reaches the live edge
+    assert cols[0][0] > T0 + 80 * 500  # earliest records dropped, not the newest
+    assert len(cols) <= 10
+    # anchored on the true book: the 99 bid still carries every delta (5 + 99)
+    assert max(cols[-1][3]) >= 104.0
+    assert "keeping newest" in caplog.text
+
+
+def test_book_records_limit_applied_at_source(tmp_path):
+    end = _session(tmp_path, "BINANCE-FUTURES_BTCUSDT_T", n=20)
+    r = SessionReader(session_path(tmp_path, "BINANCE-FUTURES_BTCUSDT_T"))
+    try:
+        newest = r.book_records(T0, end + 1, limit=3, newest=True)
+        assert [t for t, *_ in newest] == [end - 1000, end - 500, end]  # chronological
+        earliest = r.book_records(T0, end + 1, limit=3)
+        assert [t for t, *_ in earliest] == [T0, T0 + 500, T0 + 1000]
+        assert r.book_records(T0, end + 1, limit=0) == []
+    finally:
+        r.close()
+
+
+def test_book_at_delta_replay_capped(tmp_path):
+    end = _session(tmp_path, "BINANCE-FUTURES_BTCUSDT_T", n=50)
+    r = SessionReader(session_path(tmp_path, "BINANCE-FUTURES_BTCUSDT_T"))
+    try:
+        # replay longer than the cap: no book rather than a truncated-delta book
+        assert r.book_at(end, max_records=10) is None
+        book = r.book_at(end, max_records=100)
+        assert book is not None and book.bids[99.0] == 5.0 + 49
+        assert r.book_at(end).bids[99.0] == 5.0 + 49  # uncapped default unchanged
+    finally:
+        r.close()
+
+
+def test_prime_tried_marker_defaults_off_and_stays_out_of_state():
+    # P3: one prime attempt per stream; the marker is internal, never labelled state
+    st = Stream(key="k", source=SimpleNamespace(name="binance-futures", symbol="BTCUSDT"),
+                bar_ms=60_000, step=1.0)
+    assert st.heat_preload_tried is False and st.heat_preload is None
+    assert "heat_preload" not in st.state() and "heat_preload_tried" not in st.state()
