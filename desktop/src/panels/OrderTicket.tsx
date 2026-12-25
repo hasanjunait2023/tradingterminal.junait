@@ -1,9 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, contract, newOrderId, type InstrumentInfoResponse, type RiskDecision } from '../lib/api';
 import { feedbackToast, getState, notify, setState, sounds, toast, useApp } from '../lib/store';
 import { playAlertSound } from '../lib/alertSounds';
-import { OneClickSettings } from './OneClick';
-import { HotkeySettings } from './TradeHotkeys';
+// Settings modes load on first open (2026-12-25 perf: entry chunk at budget);
+// the regular order form stays eager. Fallback keeps the ticket height steady.
+const OneClickSettings = lazy(() => import('./OneClickSettings').then((m) => ({ default: m.OneClickSettings })));
+const HotkeySettings = lazy(() => import('./HotkeySettings').then((m) => ({ default: m.HotkeySettings })));
 import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
@@ -412,7 +414,7 @@ export function OrderTicket() {
         <button className={mode === 'hotkeys' ? 'on' : ''} onClick={() => setMode('hotkeys')}>Hotkeys</button>
       </div>
       <QuoteButtons side={side} onSide={(s) => { setSide(s); setPreparing(true); autoKeyDone.current = ''; }} digits={inst?.instrument.digits ?? null} pipSize={inst?.pip_size ?? null} />
-      {mode === 'hotkeys' ? <HotkeySettings /> : mode === 'oneclick' ? <OneClickSettings /> : (
+      {mode === 'hotkeys' ? <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading hotkey settings…</div>}><HotkeySettings /></Suspense> : mode === 'oneclick' ? <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading one-click settings…</div>}><OneClickSettings /></Suspense> : (
         <>
           <div className="seg">
             <button className={type === 'market' ? 'on' : ''} onClick={() => setType('market')}>Market</button>

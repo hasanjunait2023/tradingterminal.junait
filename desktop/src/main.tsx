@@ -7,7 +7,14 @@ import { connectEngine, isRemote, reconnectEngine } from './lib/api';
 import { getState, warn, resolveWarn } from './lib/store';
 import { closeGuardReport, positionsToReport } from './lib/positionsReport';
 import './plugins';
-import './lib/journalShots'; // entry and exit chart pictures for the journal
+// Entry/exit chart pictures for the journal: lazy chunk (2026-12-25 perf,
+// entry at budget). Import starts now, in parallel with the engine connect
+// below, so the event subscription is live long before the first fill; the
+// first account snapshot is ignored by design either way. A failed load is
+// surfaced in the warnings centre, never silent.
+void import('./lib/journalShots').catch((e) => warn(
+  `Journal entry/exit pictures could not be loaded (${e?.message || e}) — trades still record, pictures will be missing until reload.`,
+  'warn', { key: 'journal-shots', source: 'Journal' }));
 
 const root = createRoot(document.getElementById('root')!);
 let appRendered = false;

@@ -82,3 +82,35 @@ test('chunk split: Manage chunk failure has its own boundary + retry, dialog con
   assert.ok(positions.includes('onClick={(e) => e.stopPropagation()}'), 'card click does not dismiss');
   assert.ok(positions.includes('<ManageModal accountId={acc}'), 'Positions opens the modal through the boundary wrapper');
 });
+
+test('chunk split: ticket settings modes and journal shots load on demand, hosts stay eager', () => {
+  // 2026-12-25 perf: entry chunk was 400.0/400 KiB budget. The One-click and
+  // Hotkeys settings forms (only shown in those ticket modes) and the journal
+  // entry/exit picture watcher were parsed before first paint.
+  const ticket = read('../src/panels/OrderTicket.tsx');
+  const main = read('../src/main.tsx');
+  const app2 = read('../src/App.tsx');
+  for (const mod of ['./OneClickSettings', './HotkeySettings']) {
+    assert.ok(ticket.includes(`import('${mod}')`), `${mod} must be dynamically imported`);
+    assert.ok(!new RegExp(`^import .* from '${mod.replace('/', '\\/')}'`, 'm').test(ticket),
+      `${mod} must not be statically imported in OrderTicket.tsx`);
+  }
+  assert.ok(ticket.includes('Loading hotkey settings'), 'honest fallback while the hotkey chunk loads');
+  assert.ok(ticket.includes('Loading one-click settings'), 'honest fallback while the one-click chunk loads');
+  // The safety hosts stay eager: armed-keys listener/indicator from first
+  // paint, and the settings forms keep the typed LIVE/PROP switch verbatim.
+  assert.ok(app2.includes("from './panels/TradeHotkeys'"), 'TradeHotkeysHost stays eager');
+  const hk = read('../src/panels/HotkeySettings.tsx');
+  const oc = read('../src/panels/OneClickSettings.tsx');
+  assert.ok(hk.includes('realMoneyConfirmed(typed, account?.kind)'), 'hotkey typed switch kept');
+  assert.ok(oc.includes('realMoneyConfirmed(typed, account?.kind)'), 'one-click typed switch kept');
+  assert.ok(!read('../src/panels/TradeHotkeys.tsx').includes('export function HotkeySettings'),
+    'HotkeySettings must not ride the eager host module');
+  assert.ok(!read('../src/panels/OneClick.tsx').includes('export function OneClickSettings'),
+    'OneClickSettings must not ride the eager strip module');
+  // Journal pictures: subscription starts in parallel with engine connect,
+  // failure is surfaced (warnings centre), never a silent static import.
+  assert.ok(main.includes("import('./lib/journalShots')"), 'journalShots must be dynamically imported');
+  assert.ok(!/^import '\.\/lib\/journalShots'/m.test(main), 'journalShots must not be statically imported');
+  assert.ok(main.includes("key: 'journal-shots'"), 'a failed journal-shots load is surfaced, not silent');
+});
