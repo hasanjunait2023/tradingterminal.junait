@@ -21,7 +21,9 @@ export function setAutoShots(on: boolean) { localStorage.setItem('tt.journal.aut
 
 /** The chart canvas as a compact data URL (WebP when the browser encodes it, PNG otherwise).
  *  ``minCssHeight``: refuse a chart squeezed smaller than this (a docked panel pushed it flat). */
-function grab(chart: any, minCssHeight = 0): string | null {
+type Chart = VelaWorkspace['chart'];
+
+function grab(chart: Chart | null | undefined, minCssHeight = 0): string | null {
   const canvas: HTMLCanvasElement | null = chart?.renderer?.screenshotCanvas?.() ?? null;
   if (canvas && minCssHeight && canvas.height / (window.devicePixelRatio || 1) < minCssHeight) return null;
   if (canvas) {
@@ -42,15 +44,18 @@ async function offscreen(symbol: string, timeframe: string, lines: { price: numb
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText = 'position:fixed;left:-20000px;top:0;width:1280px;height:720px;pointer-events:none;';
   document.body.appendChild(host);
-  let ws: any = null;
+  let ws: VelaWorkspace | null = null;
   try {
     ws = new VelaWorkspace(host, {
       layout: false, symbol, timeframe, live: false, theme: getState().theme, persist: false,
       providers: { mt5: () => createEngineProvider(() => getState().activeAccount) },
-    } as any);
+    });
     const chart = ws.chart;
     await Promise.race([chart?.ready?.(), sleep(8000)]);
-    for (let i = 0; i < 20 && !(chart?.data?.bars?.()?.length ?? 1); i++) await sleep(150);
+    // data.bars is not on Vela's typed DataControl surface; the optional chain
+    // keeps this a no-op wait if the runtime does not expose it either.
+    const barsOf = () => (chart?.data as { bars?: () => unknown[] } | undefined)?.bars?.();
+    for (let i = 0; i < 20 && !(barsOf()?.length ?? 1); i++) await sleep(150);
     for (const l of lines) {
       try {
         chart.drawings.add('hline', { anchors: [{ time: Date.now(), price: l.price }], style: { lineColor: l.color, lineWidth: 1, lineStyle: 'dashed' },
@@ -77,8 +82,8 @@ function levelLines(p: Partial<Position> | undefined) {
 }
 
 /** Take one picture of ``symbol`` and attach it to the trade. Returns what the engine stored. */
-export async function captureFor(account: string, positionId: number, symbol: string, kind: ShotKind, note = '', pos?: Partial<Position>): Promise<any> {
-  const ws = getWorkspace() as any;
+export async function captureFor(account: string, positionId: number, symbol: string, kind: ShotKind, note = '', pos?: Partial<Position>): Promise<unknown> {
+  const ws = getWorkspace();
   const chart = ws?.chart;
   const tf = getState().activeTimeframe;
   let data: string | null = null, why = '';
@@ -91,7 +96,7 @@ export async function captureFor(account: string, positionId: number, symbol: st
     if (!data) why = why || `no ${symbol} chart was open and a hidden one could not be drawn`;
   }
   const body = data ? { kind, image_b64: data, symbol, timeframe: tf, note } : { kind, symbol, timeframe: tf, note, skipped_reason: why };
-  const r = await api(`/journal/media/${encodeURIComponent(account)}/${positionId}`, { json: body });
+  const r = await api<unknown>(`/journal/media/${encodeURIComponent(account)}/${positionId}`, { json: body });
   window.dispatchEvent(new CustomEvent('tt-journal-shot', { detail: { account, positionId, kind } }));
   return r;
 }

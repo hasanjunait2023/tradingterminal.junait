@@ -99,21 +99,22 @@ export function dismissStartup() {
   setState({ startupSeen: t });
 }
 export function reopenStartup() { setState({ startupSeen: 0 }); }
-function takeStartupReport(report: any) {
-  if (!report || report.ok == null) return;
+function takeStartupReport(report: unknown) {
+  const rec = asRecord(report);
+  if (!rec || rec.ok == null) return;
   const prev = state.startupReport;
-  setState({ startupReport: report });
-  if (prev?.time_ms === report.time_ms) return;
-  const n = (report.issues || []).length;
+  setState({ startupReport: rec });
+  if (prev?.time_ms === rec.time_ms) return;
+  const n = ((rec.issues || []) as { length?: number }).length ?? 0;
   // one bell entry per report, also across reloads and windows
-  if (String(report.time_ms) !== localStorage.getItem('tt.startupNoticed')) {
-    localStorage.setItem('tt.startupNoticed', String(report.time_ms));
+  if (String(rec.time_ms) !== localStorage.getItem('tt.startupNoticed')) {
+    localStorage.setItem('tt.startupNoticed', String(rec.time_ms));
     notify('system', n ? `Start-up check: ${n} ${n === 1 ? 'item needs' : 'items need'} a look` : 'Start-up check: every account reconciled, nothing to flag', n ? 'bad' : 'good');
   }
 }
 export async function refreshStartupReport(rerun = false) {
   try { takeStartupReport(await api(rerun ? '/reliability/reconcile' : '/reliability/startup_report', rerun ? { method: 'POST' } : {})); }
-  catch (err: any) { if (rerun) toast(`Start-up check: ${err.message}`, 'bad'); }
+  catch (err) { if (rerun) toast(`Start-up check: ${(err as { message?: unknown })?.message}`, 'bad'); }
 }
 export function setTheme(theme: 'dark' | 'light') {
   localStorage.setItem('tt.theme', theme);
@@ -320,5 +321,5 @@ export async function answerRemote(id: string, approve: boolean) {
   try {
     await api(`/remote/devices/${id}/${approve ? 'approve' : 'revoke'}`, { method: 'POST' });
     toast(approve ? 'Remote device approved' : 'Remote device refused', approve ? 'good' : 'info');
-  } catch (err: any) { toast(`Remote device: ${err.message}`, 'bad'); }
+  } catch (err) { toast(`Remote device: ${(err as { message?: unknown })?.message}`, 'bad'); }
 }
