@@ -20,21 +20,21 @@
     }
   },
   "measured_at": {
-    "commit": "8eff2f0",
+    "commit": "5a256c5",
     "date_bd": "2026-12-25"
   },
   "metrics": {
     "desktop_any": {
-      "colon_as_subset": 389,
-      "files_scanned": 156,
+      "colon_as_subset": 352,
+      "files_scanned": 158,
       "top_files": {
         "desktop/src/lib/chartBridge.ts": 44,
         "desktop/src/panels/AIChat.tsx": 26,
         "desktop/src/panels/ChartPanel.tsx": 46,
-        "desktop/src/panels/Settings.tsx": 45,
-        "desktop/src/plugins/drawings/register.ts": 37
+        "desktop/src/panels/PropTracker.tsx": 23,
+        "desktop/src/panels/Settings.tsx": 45
       },
-      "total": 469
+      "total": 432
     },
     "desktop_silent_catch": {
       "files_scanned": 156,
@@ -54,9 +54,9 @@
     }
   },
   "note": "Phase 0 baseline lock (docs/ARCHITECTURE-QUALITY.md). Counts only ratchet down, bundle budgets only down, coverage floors only up. Definitions pinned in scripts/quality_baseline.py. Silent-catch pattern reused from desktop/test/uiuxFollow.test.ts (authoritative per-file allowlist there). Bundle budgets read from desktop/scripts/perf-budget.mjs, coverage floors from scripts/coverage-baseline.json -- this file freezes them, those gates still enforce them.",
-  "rebaseline_reason": "dev cycle 2026-12-25 12:13 PM Q1 slice 2: AISettings payload interfaces, desktop any 518->469",
+  "rebaseline_reason": "dev cycle 2026-12-25 2:13 PM Q1 slice 3: drawings/register typed against Vela ShapeContext/DrawingShape (legacy style/text keys typed at one documented seam), desktop any 469->432; engine_any baseline NOT raised (measured 1148 vs frozen 1145 is a pre-existing regression at base 5a256c5, left for its owner)",
   "test_files": {
-    "desktop": 87,
-    "engine": 73
+    "desktop": 89,
+    "engine": 74
   }
 }
