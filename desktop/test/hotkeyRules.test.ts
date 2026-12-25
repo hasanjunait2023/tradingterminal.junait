@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HOTKEYS_OFF, actionFor, bindingConflict, clickStopSource, comboOf, hotkeyBlocked, isTypingTarget, normalizeCombo,
-  nothingToDo, parseBindings, pendingTypeFor, qtyShortcutFor, reversePlan, roundToDigits, stepRiskPct, stepTicketQty, stopOnRightSide, tpFromR,
+  droppedBindingsNotice, nothingToDo, parseBindings, parseBindingsReport, pendingTypeFor, qtyShortcutFor, reversePlan, roundToDigits, stepRiskPct, stepTicketQty, stopOnRightSide, tpFromR,
 } from '../src/panels/hotkeyRules.ts';
 import { workspaceImportEntries, workspaceKeyAllowed } from '../src/panels/tradeRules.ts';
 
@@ -55,6 +55,28 @@ test('parseBindings keeps only usable, distinct bindings and drops junk', () => 
   assert.deepEqual(parseBindings('[1,2]'), {});
   const b = parseBindings(JSON.stringify({ buy: 'alt+b', sell: 'Alt+B', flatten: 'Ctrl+K', reverse: 'F2', armed: true, bogus: 'Alt+Q' }));
   assert.deepEqual(b, { buy: 'Alt+B', reverse: 'F2' }); // sell duplicates buy, flatten clashes with the command bar
+});
+
+test('parseBindingsReport: dropped stored bindings are reported, never silent', () => {
+  const r = parseBindingsReport(JSON.stringify({ buy: 'alt+b', sell: 'Alt+B', flatten: 'Ctrl+K', bogus: 'Alt+Q', reverse: 42 }));
+  assert.deepEqual(r.bindings, { buy: 'Alt+B' });
+  const byAction = Object.fromEntries(r.dropped.map((d) => [d.action, d]));
+  assert.match(byAction.sell.reason, /already bound/);
+  assert.match(byAction.flatten.reason, /already used: Command bar/);
+  assert.equal(byAction.bogus.reason, 'unknown hotkey action');
+  assert.equal(byAction.reverse.reason, 'not a key combination');
+  const notice = droppedBindingsNotice(r.dropped)!;
+  assert.match(notice, /not loaded/);
+  assert.match(notice, /Sell market \(Alt\+B\)/);
+  assert.match(notice, /nothing is armed/);
+  // clean / empty storage: nothing dropped, no notice
+  assert.deepEqual(parseBindingsReport(null), { bindings: {}, dropped: [] });
+  assert.deepEqual(parseBindingsReport('{"buy":"Alt+B"}').dropped, []);
+  assert.equal(droppedBindingsNotice([]), null);
+  // corrupt storage is said plainly instead of silently wiping every binding
+  const bad = parseBindingsReport('not json');
+  assert.deepEqual(bad.bindings, {});
+  assert.match(droppedBindingsNotice(bad.dropped)!, /could not be read/);
 });
 
 test('actionFor matches bindings and never fires on auto-repeat', () => {

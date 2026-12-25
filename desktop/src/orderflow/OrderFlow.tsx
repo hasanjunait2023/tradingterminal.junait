@@ -10,12 +10,12 @@ import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percenti
 import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
-import { DIM_LEVELS, SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, dimmedLut, heatCellAt, heatHoverLines, heatRuns, heatScale, fmtExactQty, legendLabel, legendStops, newHeatScratch, parseDim, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
+import { DIM_LEVELS, SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, dimmedLut, heatCellAt, heatHoverLines, heatRuns, heatScale, legendLabel, legendStops, newHeatScratch, parseDim, parseSmoothSigma, rasterizeHeat, rulerLabel, visibleRange, type BookInfo, type HeatRaster, type HeatScratch, type RulerPoint } from './bookmap';
 import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templates';
 import { flowStaleness, heatCacheKey, heatScaleKey } from './heatStaleModel';
 import { ReplayBar } from './ReplayBar';
 import { clampRowH, makePriceScale, sharedPriceScale, snapCenter, syncScaleView } from './priceScale';
-import { StaleNote, loadError } from '../panels/PanelState';
+import { StaleNote, connectionLimitNotice, loadError } from '../panels/PanelState';
 import { parseTapeSettings, tapeLabel, type TapeEntry, type TapeSettings } from './smartTape';
 import {
   PROFILE_SCOPES, parseProfileScope, profileFromBars, profileFromMap, sessionSeparatorBars,
@@ -23,7 +23,7 @@ import {
 } from './atasLayout';
 import { ATAS_MAP, CVD_ANCHORS, cvdFromBars, parseCvdAnchor, type CvdAnchor } from './atasCalibration';
 import {
-  VP_HEAT_MAX_COLS, parseOfMode, rasterizeVpHeat, vpHeatCellAt, vpHeatGrid, vpHeatHoverLines,
+  VP_HEAT_MAX_COLS, parseOfMode, rasterizeVpHeat, vpBadge, vpHeatCellAt, vpHeatGrid, vpHeatHoverLines, vpLegendLabel,
   type OfMode, type VpHeatGrid, type VpHeatRaster,
 } from './vpHeat';
 
@@ -46,11 +46,18 @@ const stopsForDim = (dim: number): string[] => {
   if (!stops) { stops = legendStops(LUT, dim, 8); if (LEGEND_STOPS.size < 8) LEGEND_STOPS.set(dim, stops); }
   return stops;
 };
-// Legend caption + measured width cached per (scale, dim): draw runs per frame, and
-// measureText + string building there is pure churn while neither input changed.
+// Font generation: a width measured before the UI font finished loading is stale
+// once it swaps in (legend/badge background sized for the fallback font). Bump on
+// every font-load completion so cached widths re-measure once, then cache again.
+let fontGen = 0;
+if (typeof document !== 'undefined' && document.fonts?.addEventListener) {
+  document.fonts.addEventListener('loadingdone', () => { fontGen++; });
+}
+// Legend caption + measured width cached per (font, scale, dim): draw runs per frame, and
+// measureText + string building there is pure churn while no input changed.
 const LEGEND_LABELS = new Map<string, { label: string; width: number }>();
 const legendFor = (ctx: CanvasRenderingContext2D, scale: number, dim: number) => {
-  const key = `${scale}|${dim}`;
+  const key = `${fontGen}|${ctx.font}|${scale}|${dim}`;
   let hit = LEGEND_LABELS.get(key);
   if (!hit) {
     const label = legendLabel(scale, dim);
@@ -59,6 +66,32 @@ const legendFor = (ctx: CanvasRenderingContext2D, scale: number, dim: number) =>
     LEGEND_LABELS.set(key, hit);
   }
   return hit;
+};
+// Same cache for the VP-heat legend (was rebuilt + measured every frame).
+const VP_LEGEND_LABELS = new Map<string, { label: string; width: number }>();
+const vpLegendFor = (ctx: CanvasRenderingContext2D, scale: number, merged: number) => {
+  const key = `${fontGen}|${ctx.font}|${scale}|${merged}`;
+  let hit = VP_LEGEND_LABELS.get(key);
+  if (!hit) {
+    const label = vpLegendLabel(scale, merged);
+    hit = { label, width: ctx.measureText(label).width };
+    if (VP_LEGEND_LABELS.size >= 16) VP_LEGEND_LABELS.clear();
+    VP_LEGEND_LABELS.set(key, hit);
+  }
+  return hit;
+};
+// Badge width cached per (font, label): measured every frame before, for a
+// label that only changes with source/symbol/mode.
+const BADGE_WIDTHS = new Map<string, number>();
+const badgeWidthFor = (ctx: CanvasRenderingContext2D, label: string) => {
+  const key = `${fontGen}|${ctx.font}|${label}`;
+  let w = BADGE_WIDTHS.get(key);
+  if (w == null) {
+    w = ctx.measureText(label).width;
+    if (BADGE_WIDTHS.size >= 16) BADGE_WIDTHS.clear();
+    BADGE_WIDTHS.set(key, w);
+  }
+  return w;
 };
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
@@ -177,7 +210,7 @@ export function OrderFlowPanel() {
   }, [source, symbol, tf, step, mode, follow, cluster, showDepth, showTape, tapeCfg, smoothSigma, dim, profileScope, cvdAnchor]);
 
   useEffect(() => { api('/orderflow/sources').then((s) => { setSources(s); setSrcErr(''); })
-    .catch((e) => setSrcErr(loadError('Order-flow sources', e))); }, []);
+    .catch((e) => setSrcErr(connectionLimitNotice(e) ?? loadError('Order-flow sources', e))); }, []);
 
   // Open (or join) the stream and keep it watched while this panel shows it.
   useEffect(() => {
@@ -202,7 +235,7 @@ export function OrderFlowPanel() {
         view.current.msPerPx = Math.max(50, (st.heat_every_ms || 500) / 2);
         setStatus(st.status);
       })
-      .catch((e) => { if (!cancelled) { setStatus('error'); toast(`Order flow: ${(e as Error).message}`, 'bad'); } })
+      .catch((e) => { if (!cancelled) { setStatus('error'); toast(connectionLimitNotice(e) ?? `Order flow: ${(e as Error).message}`, 'bad'); } })
       .finally(() => { if (!cancelled) setBusy(false); });
     const off = onEvent((e) => {
       if (e.type === 'of' && model.current.apply(e)) {
@@ -214,7 +247,7 @@ export function OrderFlowPanel() {
         setStatus('reconnecting');
         api('/orderflow/open', { json: { source: effSource, symbol: effSymbol, bar_ms: tf, step: stepNum } })
           .then((st) => { model.current.load(st); setStatus(st.status || 'live'); })
-          .catch((e) => { setStatus('error'); toast(`Order flow stream could not be reopened after the engine restart: ${(e as Error).message}. The heatmap is frozen, not live.`, 'bad'); });
+          .catch((e) => { setStatus('error'); toast(connectionLimitNotice(e) ?? `Order flow stream could not be reopened after the engine restart: ${(e as Error).message}. The heatmap is frozen, not live.`, 'bad'); });
       }
     });
     return () => { cancelled = true; off(); if (key) watchOrderFlow(key, false); setStreamKey(''); };
@@ -389,7 +422,7 @@ export function OrderFlowPanel() {
         ); })() : null}
         <button className={showDom ? 'on' : ''} onClick={() => setShowDom(!showDom)} title="Show the DOM ladder (display only — clicking it never places an order)">DOM · display only</button>
         <button className={showDepth ? 'on' : ''} onClick={() => setShowDepth(!showDepth)} title="Depth-history strip under the heatmap: total resting bid vs ask size in the visible band over time">Depth history</button>
-        {book ? <span className={`of-book-badge of-book-${book.kind}`} title={book.detail}>{book.badge}</span> : null}
+        {book ? <span className={`of-book-badge of-book-${book.kind}`} title={mode === 'vpheat' ? `${book.detail} VP-heat cells are traded volume from that stream, not resting orders.` : book.detail}>{mode === 'vpheat' ? vpBadge(book) : book.badge}</span> : null}
         {mode === 'heatmap' && model.current.preload ? (
           <span className="muted" title={`Depth history before the live columns was preloaded from the recorded session ${model.current.preload.session} — the real venue book as recorded, sampled before this panel opened. Hover a column to see whether it is preloaded or live.`}>
             +{model.current.preload.cols} preloaded recorded cols
@@ -399,7 +432,7 @@ export function OrderFlowPanel() {
         <span className="muted of-hint">Wheel: price zoom · Shift+wheel: time zoom · drag: pan{rulerOn && mode === 'heatmap' ? ' · ruler drag: measure' : ''} · double-click: follow</span>
       </div>
       {book?.warn
-        ? <div className="of-banner" role="note">{following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}</div> : null}
+        ? <div className="of-banner" role="note">{following && resolution.kind === 'mapped' && resolution.mapping.proxy ? bannerText(resolution) : book.detail}{mode === 'vpheat' ? ' VP-heat cells are traded volume from that stream, not resting orders.' : ''}</div> : null}
       {following && resolution.kind === 'unmapped'
         ? <div className="of-banner of-banner-bad" role="note">{resolution.message}</div> : null}
       {srcErr && <StaleNote message={`${srcErr} Only the current source is listed.`} />}
@@ -671,15 +704,17 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   }
 }
 
-/** Book-kind corner label: the canvas itself says real vs proxy, even in a screenshot. */
-function drawBookBadge(ctx: CanvasRenderingContext2D, book: BookInfo | null) {
+/** Book-kind corner label: the canvas itself says real vs proxy, even in a screenshot.
+ *  `label` overrides the badge text (VP-heat: VOLUME, not BOOK — cells are traded). */
+function drawBookBadge(ctx: CanvasRenderingContext2D, book: BookInfo | null, label?: string) {
   if (!book) return;
+  const text = label ?? book.badge;
   ctx.font = 'bold 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left';
-  const tw = ctx.measureText(book.badge).width;
+  const tw = badgeWidthFor(ctx, text);
   ctx.fillStyle = book.kind === 'real' ? '#12351fdc' : '#4a3410dc';
   ctx.fillRect(6, 6, tw + 12, 18);
   ctx.fillStyle = book.kind === 'real' ? '#7ee2a8' : '#ffd479';
-  ctx.fillText(book.badge, 12, 15);
+  ctx.fillText(text, 12, 15);
   ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
 }
 
@@ -719,22 +754,22 @@ function drawVpHeat(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCt
   if (!grid || !grid.cols || !cache.vpRaster) {
     ctx.fillStyle = C.muted; ctx.textAlign = 'center';
     ctx.fillText('Waiting for footprint bars…', mainW / 2, mainH / 2);
-    drawBookBadge(ctx, book);
+    drawBookBadge(ctx, book, vpBadge(book));
     return;
   }
   const colW = (mainW - RIGHT_PAD / 2) / Math.max(1, v.vpCols);
   const x1 = mainW - RIGHT_PAD / 2, x0 = x1 - grid.cols * colW;
   ctx.imageSmoothingEnabled = false; // exact cells stay crisp, like the depth raster
   ctx.drawImage(off, 0, 0, grid.cols, grid.rows, x0, rowY(topRow), grid.cols * colW, nRows * v.rowH);
-  drawBookBadge(ctx, book);
+  drawBookBadge(ctx, book, vpBadge(book));
   // Legend from the same palette + scale the raster used; hover is the exact cell.
+  // Label + width cached per (font, scale, merged) like the heat legend.
   if (mainW > 220 && mainH > 60) {
     const stops = stopsForDim(0);
     const lw = 96, lx = 6, ly = mainH - 22;
-    const label = `traded vol/bar cell 0 → ${fmtExactQty(grid.scale)} (p97, saturates above; hover = exact)` +
-      (grid.merged > 1 ? ` · columns sum ${grid.merged} bars` : '');
     ctx.font = '10px Inter, system-ui, sans-serif';
-    ctx.fillStyle = '#000000a8'; ctx.fillRect(lx, ly - 4, lw + 16 + ctx.measureText(label).width, 20);
+    const { label, width: labelW } = vpLegendFor(ctx, grid.scale, grid.merged);
+    ctx.fillStyle = '#000000a8'; ctx.fillRect(lx, ly - 4, lw + 16 + labelW, 20);
     const seg = lw / stops.length;
     for (let i = 0; i < stops.length; i++) { ctx.fillStyle = stops[i]; ctx.fillRect(lx + 4 + i * seg, ly, seg, 8); }
     ctx.fillStyle = C.muted; ctx.textAlign = 'left';

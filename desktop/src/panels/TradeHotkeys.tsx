@@ -15,7 +15,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { contract, newOrderId, type OrderResult, type PlaceOrderResponse } from '../lib/api';
 import { feedbackToast, getState, notify, toast, useApp } from '../lib/store';
 import { getOneClick, setOneClick, useOneClick } from './OneClick';
-import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, clampPartialPct, comboOf, hotkeyBlocked, isTypingTarget, type ElLike, mergeSuggestedBindings, nothingToDo, parseBindings, partialClosePlan, reversePlan, sizeStep, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
+import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, clampPartialPct, comboOf, droppedBindingsNotice, hotkeyBlocked, isTypingTarget, type ElLike, mergeSuggestedBindings, nothingToDo, parseBindingsReport, partialClosePlan, reversePlan, sizeStep, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
 import { isRealMoney, realMoneyConfirmed, realMoneyWord } from './tradeRules';
 import './hotkeys.css';
 import { Icon } from './Icon';
@@ -39,7 +39,20 @@ const OFF_KEY = 'tt.hotkeys.armed-off'; // a "disarmed at" stamp that reaches ev
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 const arms = new Map<string, HotkeyArm>(); // this window only
-let bindings: HotkeyBindings = (() => { try { return parseBindings(localStorage.getItem(BIND_KEY)); } catch { return {}; } })();
+// Stored bindings that no longer survive parsing (became reserved, duplicate, corrupt)
+// are surfaced once per distinct set — toast + bell — never dropped silently.
+let droppedNoticeShown = '';
+function loadBindings(raw: string | null): HotkeyBindings {
+  const { bindings: next, dropped } = parseBindingsReport(raw);
+  const notice = droppedBindingsNotice(dropped);
+  if (notice && notice !== droppedNoticeShown) {
+    droppedNoticeShown = notice;
+    toast(notice, 'bad');
+    notify('system', notice, 'bad');
+  }
+  return next;
+}
+let bindings: HotkeyBindings = (() => { try { return loadBindings(localStorage.getItem(BIND_KEY)); } catch { return {}; } })();
 let version = 0;
 let inflight = false;
 
@@ -71,7 +84,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e: StorageEvent) => {
     if (e.storageArea && e.storageArea !== localStorage) return;
     if (e.key == null || e.key === OFF_KEY) { disarmAllHotkeys(false); return; } // another window disarmed (or storage cleared)
-    if (e.key === BIND_KEY) { bindings = parseBindings(e.newValue); version++; emit(); }
+    if (e.key === BIND_KEY) { bindings = loadBindings(e.newValue); version++; emit(); }
   });
 }
 function useHotkeys() {

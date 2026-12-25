@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { wrapFocusIndex, insertDialogEntry, isTopmostDialog } from '../src/panels/dialogFocus.ts';
-import { loadError } from '../src/panels/panelStateModel.ts';
+import { connectionLimitNotice, loadError } from '../src/panels/panelStateModel.ts';
 
 const src = join(import.meta.dirname, '..', 'src');
 const read = (rel: string) => readFileSync(join(src, rel), 'utf8');
@@ -34,6 +34,21 @@ test('loadError names what failed and why, plainly', () => {
     'Alerts could not be loaded (engine unreachable).');
   assert.equal(loadError('Alerts', null), 'Alerts could not be loaded.');
   assert.equal(loadError('Alerts', 'boom'), 'Alerts could not be loaded (boom).');
+});
+
+test('connectionLimitNotice: limit refusals get a plain notice, other errors keep theirs', () => {
+  assert.match(connectionLimitNotice(new Error('Too many connections for this account'))!, /^Connection limit reached/);
+  assert.match(connectionLimitNotice('connection limit exceeded (5)')!, /Close an unused stream/);
+  assert.match(connectionLimitNotice(new Error('max connections reached'))!, /^Connection limit reached/);
+  assert.match(connectionLimitNotice(new Error('Engine error (HTTP 429) — retry'))!, /^Rate limit reached/);
+  assert.match(connectionLimitNotice(new Error('rate limit: wait 2s'))!, /^Rate limit reached/);
+  assert.equal(connectionLimitNotice(new Error('unknown symbol NOPE')), null);
+  assert.equal(connectionLimitNotice(new Error('Cannot reach the engine')), null);
+  assert.equal(connectionLimitNotice(null), null);
+  assert.equal(connectionLimitNotice(''), null);
+  // detail is kept but bounded
+  const long = connectionLimitNotice(new Error('too many connections ' + 'x'.repeat(400)))!;
+  assert.ok(long.length < 340 && long.includes('…'));
 });
 
 test('every aria-modal dialog uses the shared focus trap', () => {
