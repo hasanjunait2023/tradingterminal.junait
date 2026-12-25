@@ -65,6 +65,18 @@ on the bar object, so unchanged bars cost nothing per frame):
   invalidate the heat raster/colour-scale caches, and a resent older/duplicate column
   can never corrupt the sorted heat window (duplicate replaces in place, older drops).
 
+## Price-scale sync across views
+
+Heatmap, footprint, TPO, VP-heat, the volume-profile columns, the price axis
+and the DOM ladder all draw from one price scale per frame (same centre, row
+height and cluster step), so their rows cannot drift apart. The Multi-venue
+panel shares that scale when it shows the same symbol at the same cluster
+step: zooming, panning or double-click reset in either panel moves the other
+to the same centre and row height, and centres are snapped to the middle of a
+price row so rows line up exactly. A different symbol (for example the GC
+futures proxy beside a crypto venue) or a different cluster step keeps its own
+scale — those cannot row-align, and the real/proxy labels are unchanged.
+
 ## Footprint analytics
 
 Order flow > **Analytics ▾** (computed by the engine, `GET /orderflow/analytics`):

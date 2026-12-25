@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HOTKEYS_OFF, actionFor, bindingConflict, clickStopSource, comboOf, hotkeyBlocked, isTypingTarget, normalizeCombo,
-  nothingToDo, parseBindings, pendingTypeFor, reversePlan, roundToDigits, stopOnRightSide, tpFromR,
+  nothingToDo, parseBindings, parseBindingsReport, pendingTypeFor, qtyShortcutFor, reversePlan, roundToDigits, stepRiskPct, stepTicketQty, stopOnRightSide, tpFromR,
 } from '../src/panels/hotkeyRules.ts';
+import { droppedBindingsNotice } from '../src/panels/hotkeyNotice.ts';
 import { workspaceImportEntries, workspaceKeyAllowed } from '../src/panels/tradeRules.ts';
 
 const prefs = { lots: 0.1, slPips: 20, tpPips: 0, maxLots: 0.5 };
@@ -55,6 +56,28 @@ test('parseBindings keeps only usable, distinct bindings and drops junk', () => 
   assert.deepEqual(parseBindings('[1,2]'), {});
   const b = parseBindings(JSON.stringify({ buy: 'alt+b', sell: 'Alt+B', flatten: 'Ctrl+K', reverse: 'F2', armed: true, bogus: 'Alt+Q' }));
   assert.deepEqual(b, { buy: 'Alt+B', reverse: 'F2' }); // sell duplicates buy, flatten clashes with the command bar
+});
+
+test('parseBindingsReport: dropped stored bindings are reported, never silent', () => {
+  const r = parseBindingsReport(JSON.stringify({ buy: 'alt+b', sell: 'Alt+B', flatten: 'Ctrl+K', bogus: 'Alt+Q', reverse: 42 }));
+  assert.deepEqual(r.bindings, { buy: 'Alt+B' });
+  const byAction = Object.fromEntries(r.dropped.map((d) => [d.action, d]));
+  assert.match(byAction.sell.reason, /already bound/);
+  assert.match(byAction.flatten.reason, /already used: Command bar/);
+  assert.equal(byAction.bogus.reason, 'unknown hotkey action');
+  assert.equal(byAction.reverse.reason, 'not a key combination');
+  const notice = droppedBindingsNotice(r.dropped)!;
+  assert.match(notice, /not loaded/);
+  assert.match(notice, /Sell market \(Alt\+B\)/);
+  assert.match(notice, /nothing is armed/);
+  // clean / empty storage: nothing dropped, no notice
+  assert.deepEqual(parseBindingsReport(null), { bindings: {}, dropped: [] });
+  assert.deepEqual(parseBindingsReport('{"buy":"Alt+B"}').dropped, []);
+  assert.equal(droppedBindingsNotice([]), null);
+  // corrupt storage is said plainly instead of silently wiping every binding
+  const bad = parseBindingsReport('not json');
+  assert.deepEqual(bad.bindings, {});
+  assert.match(droppedBindingsNotice(bad.dropped)!, /could not be read/);
 });
 
 test('actionFor matches bindings and never fires on auto-repeat', () => {
@@ -199,4 +222,38 @@ test('new actions: partial close, close-all, cancel-all, size up/down stay armed
   assert.equal(nothingToDo('cancelAll', [], [{ symbol: 'EURUSD' }], 'XAUUSD'), null);
   assert.match(nothingToDo('partialClose', pos, [], 'GBPUSD')!, /no open position/);
   assert.equal(nothingToDo('sizeUp', [], [], 'XAUUSD'), null);
+});
+
+test('ticket quantity shortcuts: Alt+=/Alt+- step, Alt+Shift double/halve, nothing else', () => {
+  const ev = (code: string, shift = false) => ({ key: code === 'Equal' ? '=' : '-', code, altKey: true, shiftKey: shift });
+  assert.equal(qtyShortcutFor(ev('Equal')), 'stepUp');
+  assert.equal(qtyShortcutFor(ev('Minus')), 'stepDown');
+  assert.equal(qtyShortcutFor(ev('Equal', true)), 'double');
+  assert.equal(qtyShortcutFor(ev('Minus', true)), 'halve');
+  assert.equal(qtyShortcutFor({ key: '=', code: 'Equal' }), null); // plain = types on the chart
+  assert.equal(qtyShortcutFor({ key: '=', code: 'Equal', ctrlKey: true }), null);
+  // the combos are reserved, so an armed trading hotkey can never steal them
+  assert.match(bindingConflict('Alt+=', 'buy', {})!, /Ticket quantity/);
+  assert.match(bindingConflict('Alt+Shift+-', 'sell', {})!, /Ticket quantity/);
+});
+
+test('stepTicketQty snaps to the lot step and clamps to min/max', () => {
+  assert.equal(stepTicketQty(0.1, 'stepUp', 0.01, 0.01, 50), 0.11);
+  assert.equal(stepTicketQty(0.1, 'stepDown', 0.01, 0.01, 50), 0.09);
+  assert.equal(stepTicketQty(0.01, 'stepDown', 0.01, 0.01, 50), 0.01); // floor = min lot
+  assert.equal(stepTicketQty(0.1, 'double', 0.01, 0.01, 50), 0.2);
+  assert.equal(stepTicketQty(0.1, 'halve', 0.01, 0.01, 50), 0.05);
+  assert.equal(stepTicketQty(0.01, 'halve', 0.01, 0.01, 50), 0.01);
+  assert.equal(stepTicketQty(40, 'double', 0.01, 0.01, 50), 50); // instrument max
+  assert.equal(stepTicketQty(NaN, 'stepUp', 0.01, 0.01, 50), 0.02); // garbage field restarts at min
+  assert.equal(stepTicketQty(0.15, 'stepUp', 0.1, 0.1, 10), 0.3); // coarser step snaps
+});
+
+test('stepRiskPct steps 0.25 and never exceeds the risk ceiling', () => {
+  assert.equal(stepRiskPct(0.5, 'stepUp', 1), 0.75);
+  assert.equal(stepRiskPct(1, 'stepUp', 1), 1);
+  assert.equal(stepRiskPct(0.75, 'double', 1), 1);
+  assert.equal(stepRiskPct(0.5, 'halve', 1), 0.25);
+  assert.equal(stepRiskPct(0.05, 'stepDown', 1), 0.05);
+  assert.equal(stepRiskPct(2, 'stepUp', null), 1); // default 1% ceiling
 });

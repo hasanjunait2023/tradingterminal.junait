@@ -14,6 +14,7 @@ const WINDOW_MS = 5 * 60 * 1000;
 const BACKOFF_MS = [1000, 3000, 8000]; // first retry fast: engine back in seconds
 const STABLE_RUN_MS = 60 * 1000;       // uptime that counts as "it was healthy"
 const POSITIONS_STALE_MS = 60 * 1000;  // older position count is not proof
+const STARTUP_BUDGET_MS = 90 * 1000;   // cold start after rebuild/Defender scan exceeded 30 s on Boss PC (2026-12-24): killing a healthy-but-slow engine caused the red banner; heartbeat line resets this
 
 function createSupervisor() {
   return { restarts: [] }; // timestamps of auto-restarts already granted
@@ -60,7 +61,16 @@ function positionsWarning(count, ageMs) {
   return null;
 }
 
+// Boss 2026-12-24: self-heal silently, no frontline red banner unless critical.
+// Critical = auto-restart gave up, or confirmed open positions are unmanaged.
+// A restarting engine with flat/unknown positions goes to warnings centre only.
+function bannerSeverity({ restarting, giveUp, positionsCount }) {
+  if (giveUp) return 'critical';
+  if (restarting && positionsCount > 0) return 'critical';
+  return 'silent';
+}
+
 module.exports = {
-  MAX_RESTARTS, WINDOW_MS, BACKOFF_MS, STABLE_RUN_MS, POSITIONS_STALE_MS,
-  createSupervisor, resetSupervisor, decideOnExit, positionsWarning,
+  MAX_RESTARTS, WINDOW_MS, BACKOFF_MS, STABLE_RUN_MS, POSITIONS_STALE_MS, STARTUP_BUDGET_MS,
+  createSupervisor, resetSupervisor, decideOnExit, positionsWarning, bannerSeverity,
 };

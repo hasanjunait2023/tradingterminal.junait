@@ -361,6 +361,54 @@ export function parseSmoothSigma(raw: string | null): number {
   return (SMOOTH_SIGMAS as readonly number[]).includes(n) ? n : 0; // off unless a known sigma was stored
 }
 
+// Background dimming (Bookmap-style): fade the heat raster toward the panel background so
+// bubbles/walls/last-price read first. Display only — the recorded sizes never change, so
+// hover still shows the exact resting volume, and the legend is drawn from the SAME dimmed
+// palette + scale the raster used. One dim value feeds raster cache key, hover label and
+// legend in the panel, so the three can never drift apart (no stale raster after a change).
+export const DIM_LEVELS = [0, 0.25, 0.5, 0.75] as const;
+export function clampDim(dim: number): number {
+  return Number.isFinite(dim) ? Math.min(0.9, Math.max(0, dim)) : 0;
+}
+export function parseDim(raw: string | null): number {
+  const n = Number(raw);
+  return (DIM_LEVELS as readonly number[]).includes(n) ? n : 0; // off unless a known level was stored
+}
+
+/** Palette with every entry's alpha scaled by (1 - dim): dim 0 returns the input unchanged
+ *  (same reference, zero cost on the default path); dim > 0 returns a fresh 256-entry LUT.
+ *  RGB is untouched, so hue order (legend reading) is preserved at every dim level. */
+export function dimmedLut(lut: Uint8ClampedArray, dim: number): Uint8ClampedArray {
+  const d = clampDim(dim);
+  if (d <= 0) return lut;
+  const out = new Uint8ClampedArray(lut);
+  const keep = 1 - d;
+  for (let i = 3; i < out.length; i += 4) out[i] = Math.round(out[i] * keep);
+  return out;
+}
+
+/** Legend stops for the dimmed palette: `n` evenly spaced RGBA samples (low→high intensity)
+ *  from the exact LUT the raster used, so the legend can never show undimmed colours over a
+ *  dimmed raster. Bounded: n is clamped to 2..16. */
+export function legendStops(lut: Uint8ClampedArray, dim: number, n = 8): string[] {
+  const d = dimmedLut(lut, dim);
+  const count = Math.min(16, Math.max(2, Math.floor(n) || 2));
+  const entries = Math.floor(d.length / 4);
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const e = Math.round((i / (count - 1)) * (entries - 1)) * 4;
+    out.push(`rgba(${d[e]},${d[e + 1]},${d[e + 2]},${(d[e + 3] / 255).toFixed(3)})`);
+  }
+  return out;
+}
+
+/** Legend caption for the heat scale: exact top-of-scale size (p97), dim state when on.
+ *  Pure so OrderFlow can cache label+measured width per (scale, dim) instead of building
+ *  the string and measuring text on every draw frame. */
+export function legendLabel(scale: number, dim: number): string {
+  return `0 \u2192 ${fmtExactQty(scale)} (p97, saturates above; hover = exact)${dim > 0 ? ` \u00b7 dim ${Math.round(dim * 100)}%` : ''}`;
+}
+
 /** Normalized 1-D Gaussian kernel, radius ceil(3σ) capped at 9 taps each side (bounded work). */
 export function gaussianKernel(sigma: number): number[] {
   const s = clampSigma(sigma);
@@ -442,6 +490,8 @@ export interface HeatCell {
   price: number;        // row low edge
   size: number;         // exact resting size in that cell (0 = nothing rested there)
   side: 'bid' | 'ask' | 'mid' | 'unknown';
+  pre?: boolean;        // preloaded recorded column (sampled before the panel opened)
+  preProxy?: boolean;   // that recorded book is a futures proxy (Rithmic), not spot/FX
 }
 
 /** Cell containing (timeMs, price), or null when no column covers that time (before the first
@@ -462,7 +512,7 @@ export function heatCellAt(heat: HeatCol[], timeMs: number, price: number, every
     const mid = c.depth[0];
     side = rowPrice + c.step <= mid ? 'bid' : rowPrice >= mid ? 'ask' : 'mid';
   }
-  return { t: c.t, price: rowPrice, size: c.sizes[j] || 0, side };
+  return { t: c.t, price: rowPrice, size: c.sizes[j] || 0, side, ...(c.pre ? { pre: true, ...(c.preProxy ? { preProxy: true } : {}) } : {}) };
 }
 
 /** Exact quantity for hover: full precision (grouped), unlike the rounded axis formatter. */
@@ -487,7 +537,7 @@ export function fmtExactQty(q: number): string {
 /** Two hover lines: exact cell first, then the honest book kind (real vs proxy) and, when the
  *  display is smoothed, that the number is the exact unsmoothed cell. */
 export function heatHoverLines(cell: HeatCell | null, book: BookInfo | null, dec: number,
-  smoothSigma = 0, smoothApplied = clampSigma(smoothSigma) > 0.05, stride = 1): [string, string] {
+  smoothSigma = 0, smoothApplied = clampSigma(smoothSigma) > 0.05, stride = 1, dim = 0): [string, string] {
   const kind = book ? book.badge : 'BOOK SOURCE UNKNOWN';
   // Label from what the raster actually did (HeatRaster.smoothed / .stride), not the
   // requested sigma: above the cell caps smoothing is skipped and columns are aggregated,
@@ -499,12 +549,20 @@ export function heatHoverLines(cell: HeatCell | null, book: BookInfo | null, dec
     : smoothApplied ? ` · display smoothed σ${sigma.toFixed(1)}, value is exact cell`
     : ` · smoothing σ${sigma.toFixed(1)} requested but not applied to this view (too large), ` +
       (aggregated ? 'value is exact cell' : 'display and value are exact');
-  if (!cell) return ['No recorded book column here (gap or outside the band)', `${kind}${smooth}${aggregated}`];
+  const d = clampDim(dim);
+  const dimmed = d > 0 ? ` · display dimmed ${Math.round(d * 100)}%, value is exact cell` : '';
+  if (!cell) return ['No recorded book column here (gap or outside the band)', `${kind}${smooth}${aggregated}${dimmed}`];
   const time = new Date(cell.t).toTimeString().slice(0, 8);
   const side = cell.side === 'unknown' ? '' : ` · ${cell.side.toUpperCase()}`;
+  // Preloaded columns are the recorded book, but they were not live-sampled by
+  // this panel — say so beside the real/proxy kind, never instead of it. A proxy
+  // prime (Rithmic futures for FX/gold) names itself proxy again here.
+  const pre = !cell.pre ? '' : cell.preProxy
+    ? ' · preloaded recorded PROXY book (futures proxy, not spot/FX; sampled before this panel opened, not live)'
+    : ' · preloaded recorded book (sampled before this panel opened, not live)';
   return [
     `${time} @ ${cell.price.toFixed(dec)} · resting ${fmtExactQty(cell.size)} exact${side}`,
-    `${kind}${smooth}${aggregated}`,
+    `${kind}${pre}${smooth}${aggregated}${dimmed}`,
   ];
 }
 

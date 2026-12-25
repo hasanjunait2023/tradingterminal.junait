@@ -7,7 +7,7 @@ import { defaults, type Spec } from '../src/plugins/indicators/spec.ts';
 import { OSCILLATOR_SPECS, aroonOscillator, linRegCurve } from '../src/plugins/indicators/oscillators.ts';
 import { AUTO_SPECS, keyLevels, lastSwing } from '../src/plugins/indicators/auto.ts';
 import { SESSION_SPECS, inSession, SESSIONS, volumeProfile, vwapAutoAnchored, twap } from '../src/plugins/indicators/sessions.ts';
-import { STAT_SPECS, advanceDecline, alignedCloses, atrBands, atrBandsValues, basketMoves, betaSpec, betaValues, cumulativeVolumeIndex, cumulativeVolumeIndexValues, maDeviation, maDeviationValues, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
+import { STAT_SPECS, advanceDecline, alignedCloses, atrBands, atrBandsValues, basketMoves, benchmarkAgeLabel, betaSpec, betaValues, cumulativeVolumeIndex, cumulativeVolumeIndexValues, maDeviation, maDeviationValues, moonPhases, performance, seasonality, tickRuleSplit, technicalRating } from '../src/plugins/indicators/stats.ts';
 
 const close = (a: number | null | undefined, b: number, eps = 1e-9) => assert.ok(a != null && Math.abs(a - b) <= eps * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 
@@ -392,4 +392,38 @@ test('beta spec aligns the benchmark by time and stays null without benchmark da
   const none = betaSpec.compute(b, defaults(betaSpec), { series: {}, timeframe: '60' });
   assert.ok(none.plots!.every((p) => p.values.every((x) => x === null)), 'no benchmark data must not fabricate a beta');
   assert.match(none.table!.rows[2]![1]!, /no data/);
+  assert.equal(none.table!.rows[3]![1], 'no data'); // age row never fabricates a fresh benchmark
+  assert.equal(out.table!.rows[3]![1], 'age 0s · current'); // same last bar time as the chart
+});
+
+test('beta benchmark age: lag labelled current within one bar, STALE beyond it', () => {
+  const b = bars(200); // hourly bars
+  assert.equal(benchmarkAgeLabel(b, b.slice(0, -1)), 'age 1h · current'); // one interval: current bar may not have printed
+  assert.equal(benchmarkAgeLabel(b, b.slice(0, -3)), 'age 3h · STALE');
+  assert.equal(benchmarkAgeLabel(b, []), 'no data');
+  assert.equal(benchmarkAgeLabel([], b), 'unknown (no chart bars)');
+  const ahead = [...b, { ...b.at(-1)!, time: b.at(-1)!.time + 7_200_000 }];
+  assert.equal(benchmarkAgeLabel(b, ahead), 'ahead of chart by 2h · not stale');
+  // stale benchmark still computes from aligned bars, but the table says STALE
+  const out = betaSpec.compute(b, { benchmark: 'EURUSD', length: 60 }, { series: { 'EURUSD|60': bars(200, 3_600_000, 42).slice(0, -5) }, timeframe: '60' });
+  assert.equal(out.table!.rows[3]![1], 'age 5h · STALE');
+});
+
+test('beta benchmark age: interval is the median of the last few gaps, not the last gap alone', () => {
+  const H = 3_600_000;
+  const at = (times: number[]): Bar[] => times.map((time) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 }));
+  // Hourly bars whose LAST gap is a 49h weekend jump: a benchmark 3h behind the
+  // newest chart bar is STALE (median interval 1h) — the last-gap rule said current.
+  const weekend = at([...Array.from({ length: 10 }, (_, i) => i * H), 9 * H + 49 * H]);
+  assert.equal(benchmarkAgeLabel(weekend, at([9 * H + 46 * H])), 'age 3h · STALE');
+  assert.equal(benchmarkAgeLabel(weekend, at([9 * H + 48 * H])), 'age 1h · current');
+  // Hourly bars whose last gap is a single 1-minute extra/partial bar: a benchmark
+  // 30m behind is still current (median 1h) — the last-gap rule said STALE.
+  const partial = at([...Array.from({ length: 10 }, (_, i) => i * H), 9 * H + 60_000]);
+  assert.equal(benchmarkAgeLabel(partial, at([9 * H + 60_000 - 1_800_000])), 'age 30m · current');
+  assert.equal(benchmarkAgeLabel(partial, at([9 * H + 60_000 - 2 * H])), 'age 2h · STALE');
+  // Few bars: median of what exists (2 gaps 1h/3h -> 2h); one bar: any lag is stale.
+  assert.equal(benchmarkAgeLabel(at([0, H, 4 * H]), at([2 * H])), 'age 2h · current');
+  assert.equal(benchmarkAgeLabel(at([0, H, 4 * H]), at([H])), 'age 3h · STALE');
+  assert.equal(benchmarkAgeLabel(at([5 * H]), at([4 * H])), 'age 1h · STALE');
 });

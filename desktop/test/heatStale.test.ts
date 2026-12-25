@@ -24,17 +24,30 @@ test('staleness: fresh live data is not stale; threshold is 6 missed columns / 2
 test('staleness: silent stall (no pushes) labels STALE while status still says live, then recovers', () => {
   const stalled = flowStaleness({ ...base, nowWallMs: 110_000, nowAxisMs: 110_000 });
   assert.equal(stalled.stale, true);
-  assert.match(stalled.label, /^STALE — .* for 10s · not live$/);
+  assert.match(stalled.label, /^STALE — no pushes for 10s · feed may be down · not live$/);
   // next good push + column: ages reset, badge clears itself (no latch)
   const recovered = flowStaleness({ ...base, nowWallMs: 110_100, lastPushWallMs: 110_050, nowAxisMs: 110_100, lastColT: 109_500 });
   assert.equal(recovered.stale, false);
   assert.equal(recovered.label, '');
 });
 
-test('staleness: columns stop but pushes continue (empty-book flush) still labels STALE', () => {
+test('staleness: columns stop but pushes continue = QUIET, claiming neither dead feed nor quiet market', () => {
   const s = flowStaleness({ ...base, nowWallMs: 120_000, lastPushWallMs: 119_950, nowAxisMs: 120_000, lastColT: 99_500 });
-  assert.equal(s.stale, true);
-  assert.match(s.label, /no new book column for 20s/);
+  assert.equal(s.stale, true); // badge still shows: the heatmap itself is frozen
+  assert.equal(s.kind, 'quiet');
+  // Observed fact only (pushes arriving); cause is ambiguous — quiet/empty book and
+  // a stalled column producer are indistinguishable here, so both are named and
+  // neither "feed live/dead" nor "quiet market" is asserted as the diagnosis.
+  assert.match(s.label, /^QUIET — pushes arriving, no new book column for 20s · quiet\/empty book or column stall$/);
+  assert.doesNotMatch(s.label, /feed (live|dead|down)|STALE/);
+});
+
+test('staleness: pushes stop too = dead feed, and dead wins when both silences are old', () => {
+  const dead = flowStaleness({ ...base, nowWallMs: 120_000, nowAxisMs: 120_000 }); // push age 20.1s, column age 20s
+  assert.equal(dead.kind, 'dead');
+  assert.match(dead.label, /^STALE — no pushes for 20s · feed may be down · not live$/);
+  assert.doesNotMatch(dead.label, /QUIET|quiet market/); // vice versa: no quiet claim when pushes stopped
+  assert.equal(flowStaleness(base).kind, null);
 });
 
 test('staleness: already-labelled states never double-label (reconnecting, replay, pre-load)', () => {

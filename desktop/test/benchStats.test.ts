@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore -- plain .mjs bench helpers, same pattern as perfBudget.test.ts
 import {
-  assertPaperAccounts, envInt, isPaperAccount, percentile, preflightPaperEngine, summarize,
+  assertPaperAccounts, envInt, isPaperAccount, localUiUrl, percentile, preflightPaperEngine, summarize,
 } from '../../tests-ui/bench_stats.mjs';
 
 test('percentile: linear interpolation, endpoints, single sample, unsorted input untouched', () => {
@@ -37,6 +37,19 @@ test('envInt: unset/blank falls back, typos and out-of-range are loud errors', (
   assert.throws(() => envInt('RUNS', '0', 3, { min: 1, max: 10 }), /RUNS must be an integer/);
   assert.throws(() => envInt('RUNS', '2.5', 3, { min: 1, max: 10 }), /RUNS must be an integer/);
   assert.throws(() => envInt('TT_PORT', '70000', 8765, { min: 1, max: 65535 }), /TT_PORT/);
+});
+
+test('localUiUrl: localhost only, fail closed, refused value never echoed', () => {
+  assert.equal(localUiUrl(undefined), 'http://localhost:5173');
+  assert.equal(localUiUrl('  '), 'http://localhost:5173');
+  assert.equal(localUiUrl('http://localhost:5173/'), 'http://localhost:5173');
+  assert.equal(localUiUrl('http://127.0.0.1:5173'), 'http://127.0.0.1:5173');
+  assert.equal(localUiUrl('https://[::1]:5173/app/'), 'https://[::1]:5173/app');
+  for (const bad of ['http://example.com:5173', 'http://192.168.1.5:5173', 'http://localhost.evil.com',
+    'http://user:pass@localhost:5173', 'file:///etc/passwd', 'not a url', 'http://0.0.0.0:5173'])
+    assert.throws(() => localUiUrl(bad), /TT_UI_URL must be a localhost URL/, bad);
+  // BARS cap wired in bench_startup_tick via envInt max (100k in-page bars refused)
+  assert.throws(() => envInt('BARS', '100000', 2000, { min: 100, max: 20000 }), /BARS must be an integer in \[100, 20000\]/);
 });
 
 test('isPaperAccount: only positively-identified simulator/demo/paper passes', () => {

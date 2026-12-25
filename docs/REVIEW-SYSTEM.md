@@ -302,3 +302,19 @@ tools/connectors used, specialist agents, evidence) before merge.
 Reviewer checks the entry exists and is honest ("none"/"not recorded"
 is acceptable, invented usage is a FAIL). Screenshot-gate and E2E
 evidence paths belong in the entry.
+
+## 9. Pre-deploy PC smoke gate (Boss 2026-12-24, mandatory)
+
+Errors reached Boss's screen (engine killed at a 30 s cold-start budget after
+a rebuild, red frontline banner) because no gate proved a cold start before
+deploy. From now on, **no PC deploy/rebuild is reported done** until:
+
+1. `python scripts/pre_deploy_smoke.py` PASS (heartbeat → ready inside the
+   90 s supervisor budget → `/health` ok → kill → restart → health ok),
+   run against a throwaway data dir, never Boss's accounts.
+2. Desktop unit tests + typecheck + production build green on the same commit.
+3. After relaunch on the PC: `/health` commit matches the deployed commit and
+   desktop.log shows no engine-exit in the first 2 minutes.
+4. Self-heal is silent: a restarting engine with no confirmed open positions
+   goes to the warnings centre only. Frontline red is reserved for critical
+   (auto-restart gave up, or confirmed open positions unmanaged).

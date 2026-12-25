@@ -8,7 +8,7 @@ import { replayFrame } from '../panels/journalMetrics';
 
 const MARK = 'tt-replay';
 let drawn: string[] = []; // Vela keeps no custom props on most drawing types, so track the ids
-if (import.meta.env.DEV) (window as any).__ttReplayIds = () => [...drawn]; // test hook, dev builds only
+if (import.meta.env.DEV) (window as Window & { __ttReplayIds?: () => string[] }).__ttReplayIds = () => [...drawn]; // test hook, dev builds only
 
 export interface ReplayData {
   trade: { account_id: string; position_id: number; symbol: string; side: string; open_ms: number; close_ms: number | null; avg_entry: number; avg_exit: number | null; net: number };
@@ -17,7 +17,7 @@ export interface ReplayData {
 }
 
 export function clearReplay() {
-  const c = (getWorkspace() as any)?.chart;
+  const c = getWorkspace()?.chart;
   if (!c || !drawn.length) return;
   try { c.drawings.removeMany(drawn); } catch { /* chart rebuilt */ }
   drawn = [];
@@ -27,7 +27,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Open the trade on the chart. Returns false when no chart is open in this window. */
 export async function openReplay(account: string, positionId: number, stepThrough = false): Promise<boolean> {
-  const ws = getWorkspace() as any;
+  const ws = getWorkspace();
   if (!ws?.chart) { toast('Open a chart to replay the trade', 'bad'); return false; }
   const d = await api<ReplayData>(`/journal/replay/${encodeURIComponent(account)}/${positionId}`);
   const t = d.trade;
@@ -40,7 +40,8 @@ export async function openReplay(account: string, positionId: number, stepThroug
   const end = t.close_ms ?? Date.now();
   const boxEnd = Math.max(end, t.open_ms + f.barMs * 12); // a scalp still gets a readable box
   const buy = t.side === 'buy';
-  const add = (type: string, spec: any) => {
+  type Drawings = typeof c.drawings;
+  const add = (type: Parameters<Drawings['add']>[0], spec: NonNullable<Parameters<Drawings['add']>[1]>) => {
     try { const x = c.drawings.add(type, { ...spec, props: { tt: MARK } }); if (x) { drawn.push(x.id); c.drawings.lock?.(x.id, true); } } catch { /* refused */ }
   };
   if (d.sl != null) {

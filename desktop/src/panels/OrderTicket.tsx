@@ -2,12 +2,15 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, contract, newOrderId, type InstrumentInfoResponse, type RiskDecision } from '../lib/api';
 import { feedbackToast, getState, notify, setState, sounds, toast, useApp } from '../lib/store';
 import { playAlertSound } from '../lib/alertSounds';
-import { OneClickSettings } from './OneClick';
-import { HotkeySettings } from './TradeHotkeys';
+// Settings modes load on first open (2026-12-25 perf: entry chunk at budget);
+// the regular order form stays eager. Fallback keeps the ticket height steady.
+const loadOneClickSettings = () => import('./OneClickSettings').then((m) => ({ default: m.OneClickSettings }));
+const loadHotkeySettings = () => import('./HotkeySettings').then((m) => ({ default: m.HotkeySettings }));
 import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 import { TicketExtras } from './TicketExtras';
+import { isTypingTarget, qtyShortcutFor, type ElLike, stepRiskPct, stepTicketQty } from './hotkeyRules';
 import { useNow } from './QuoteAgeChip'; // freshness/stale logic only; live-seconds chip hidden from frontline (Boss 2026-12-24)
 import { pricesStale, quoteFreshness } from './quoteAge';
 import { DEFAULT_DEVIATION_POINTS, validateTicketExtras, type OrderPreset, type TicketExpiry } from './ticketRules';
@@ -15,6 +18,7 @@ import { atr14, chipLabel, pipsBetween, projectedMoney, refreshAutoLevels, type 
 import { setPrepLines, type PrepKind } from '../lib/chartBridge';
 import { StaleNote, loadError } from './PanelState';
 import { PairIcon } from './PairIcon';
+import { LazyChunk } from './LazyChunk';
 
 type Side = 'buy' | 'sell';
 type OType = 'market' | 'limit' | 'stop' | 'stop_limit';
@@ -111,6 +115,24 @@ export function OrderTicket() {
   useEffect(() => { localStorage.setItem('tt.ticket.mode', mode); }, [mode]);
   // click-to-place on the chart uses these same SL / TP / sizing inputs (memory only)
   useEffect(() => { publishTicketLevels(accountId, symbol, { sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct }); }, [accountId, symbol, sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct]);
+  // Quantity shortcuts (Alt+=/Alt+- step, Alt+Shift+=/Alt+Shift+- double/halve): edit the
+  // lots / risk-% field only — never send or arm anything, quiet while typing in any field.
+  useEffect(() => {
+    if (mode !== 'regular') return;
+    const k = (e: KeyboardEvent) => {
+      const act = qtyShortcutFor(e);
+      if (!act || e.repeat || isTypingTarget(e.target as ElLike | null) || isTypingTarget(document.activeElement as ElLike | null)) return;
+      e.preventDefault();
+      if (sizeBy === 'lots') {
+        const i = inst?.instrument;
+        const step = i?.lot_step ?? 0.01;
+        const v = stepTicketQty(Number(lots), act, step, i?.min_lot ?? 0.01, i?.max_lot);
+        setLots(v.toFixed(Math.min(8, Math.max(2, Math.ceil(-Math.log10(step))))));
+      } else if (riskUnit === 'pct') setRiskPct(String(stepRiskPct(Number(riskPct), act, ceiling)));
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [mode, sizeBy, lots, riskPct, riskUnit, inst, ceiling]);
   useEffect(() => {
     setInst(null); setInstErr('');
     if (accountId && symbol) contract.instrument(accountId, symbol)
@@ -393,7 +415,12 @@ export function OrderTicket() {
         <button className={mode === 'hotkeys' ? 'on' : ''} onClick={() => setMode('hotkeys')}>Hotkeys</button>
       </div>
       <QuoteButtons side={side} onSide={(s) => { setSide(s); setPreparing(true); autoKeyDone.current = ''; }} digits={inst?.instrument.digits ?? null} pipSize={inst?.pip_size ?? null} />
-      {mode === 'hotkeys' ? <HotkeySettings /> : mode === 'oneclick' ? <OneClickSettings /> : (
+      {mode === 'hotkeys' ? <LazyChunk name="Hotkey settings" load={loadHotkeySettings} componentProps={{}}
+        loading={<div className="muted" style={{ padding: 12 }}>Loading hotkey settings…</div>}
+        failure={(retry) => <div className="muted" style={{ padding: 12 }}>Hotkey settings could not be loaded. <button type="button" onClick={retry}>Retry loading hotkey settings</button></div>} />
+      : mode === 'oneclick' ? <LazyChunk name="One-click settings" load={loadOneClickSettings} componentProps={{}}
+        loading={<div className="muted" style={{ padding: 12 }}>Loading one-click settings…</div>}
+        failure={(retry) => <div className="muted" style={{ padding: 12 }}>One-click settings could not be loaded. <button type="button" onClick={retry}>Retry loading one-click settings</button></div>} /> : (
         <>
           <div className="seg">
             <button className={type === 'market' ? 'on' : ''} onClick={() => setType('market')}>Market</button>

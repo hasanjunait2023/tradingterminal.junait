@@ -95,8 +95,8 @@ test('named malformed-payload spots guard their fields', () => {
 });
 
 test('silent catches: only justified background ones remain, anywhere in src', () => {
-  // 22 at audit start -> 4: service-worker registration + 3 fullscreen
-  // toggles, each with a comment saying why no UI state depends on it.
+  // 22 at audit start -> 4 -> 0 (2026-12-25 silent-catch stream: service-
+  // worker + fullscreen failures now console.warn with context).
   // Walk ALL of desktop/src (App.tsx, plugins/, … included) so a silent
   // catch cannot creep back in a folder this test forgot to list; the
   // allowlist is explicit per file — adding one means editing it here.
@@ -111,8 +111,7 @@ test('silent catches: only justified background ones remain, anywhere in src', (
     const n = (read(f).match(/\.catch\(\(\) => \{\}\)/g) ?? []).length;
     if (n) found[f] = n;
   }
-  assert.deepEqual(found, { 'main.tsx': 1, 'panels/Watchlist.tsx': 3 },
-    'only the commented service-worker + fullscreen catches remain');
+  assert.deepEqual(found, {}, 'no silent catches remain anywhere in src');
 });
 
 // ----- P2 repairs (review of fb8a0fe): unreadable must not read as none/off -----

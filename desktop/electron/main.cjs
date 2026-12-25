@@ -185,15 +185,23 @@ function startEngine() {
     let settled = false;
     const fail = (e) => { if (!settled) { settled = true; reject(e); } };
     const rl = readline.createInterface({ input: proc.stdout });
-    const timer = setTimeout(() => {
-      logLine('engine did not start in 30 s; killing it so the supervisor can retry');
-      try { proc.kill(); } catch { /* already gone */ }
-      fail(new Error('engine did not start in 30 s (see engine.log)'));
-    }, 30000);
-    rl.once('line', (line) => {
+    let timer = null;
+    const armTimer = () => {
       clearTimeout(timer);
-      try { engine = JSON.parse(line); settled = true; resolve(engine); }
-      catch (e) { try { proc.kill(); } catch { /* already gone */ } fail(e); }
+      timer = setTimeout(() => {
+        logLine(`engine did not start in ${supervisorPolicy.STARTUP_BUDGET_MS / 1000} s; killing it so the supervisor can retry`);
+        try { proc.kill(); } catch { /* already gone */ }
+        fail(new Error('engine did not start in time (see engine.log)'));
+      }, supervisorPolicy.STARTUP_BUDGET_MS);
+    };
+    armTimer();
+    rl.on('line', (line) => {
+      if (settled) return;
+      let parsed;
+      try { parsed = JSON.parse(line); } catch (e) { clearTimeout(timer); try { proc.kill(); } catch { /* already gone */ } fail(e); return; }
+      if (parsed.starting) { armTimer(); return; } // heartbeat: alive and loading, not hung
+      clearTimeout(timer);
+      engine = parsed; settled = true; resolve(engine);
     });
     let err = '';
     proc.stderr.on('data', (d) => { err = (err + d.toString()).slice(-4000); });
@@ -229,8 +237,10 @@ function onEngineExit(proc, code, signal, err, uptimeMs) {
     maxAttempts: supervisorPolicy.MAX_RESTARTS,
     delayMs: decision.delayMs || 0,
     positionsWarning: warning,
+    positionsCount: lastPositions.count,
+    severity: supervisorPolicy.bannerSeverity({ restarting: decision.action === 'restart', giveUp: decision.action === 'give-up', positionsCount: lastPositions.count }),
   });
-  for (const w of windows) if (!w.isDestroyed() && !w.isFocused()) w.flashFrame(true);
+  if (decision.action === 'give-up' || lastPositions.count > 0) for (const w of windows) if (!w.isDestroyed() && !w.isFocused()) w.flashFrame(true);
   if (decision.action === 'restart') {
     restartTimer = setTimeout(() => { restartTimer = null; relaunchEngine(); }, decision.delayMs);
     return;

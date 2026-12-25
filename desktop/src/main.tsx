@@ -4,10 +4,17 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { ErrorBoundary } from './panels/ErrorBoundary';
 import { connectEngine, isRemote, reconnectEngine } from './lib/api';
-import { getState } from './lib/store';
+import { getState, warn, resolveWarn } from './lib/store';
 import { closeGuardReport, positionsToReport } from './lib/positionsReport';
 import './plugins';
-import './lib/journalShots'; // entry and exit chart pictures for the journal
+// Entry/exit chart pictures for the journal: lazy chunk (2026-12-25 perf,
+// entry at budget). Import starts now, in parallel with the engine connect
+// below, so the event subscription is live long before the first fill; the
+// first account snapshot is ignored by design either way. A failed load is
+// surfaced in the warnings centre, never silent.
+void import('./lib/journalShots').catch((e) => warn(
+  `Journal entry/exit pictures could not be loaded (${e?.message || e}) — trades still record, pictures will be missing until reload.`,
+  'warn', { key: 'journal-shots', source: 'Journal' }));
 
 const root = createRoot(document.getElementById('root')!);
 let appRendered = false;
@@ -54,26 +61,32 @@ function showEngineBanner(text: string, opts: { ok?: boolean; restartButton?: bo
 }
 
 window.tt?.onEngineExit((info) => {
-  const warn = info.positionsWarning ? ` ${info.positionsWarning}` : '';
+  const warnText = info.positionsWarning ? ` ${info.positionsWarning}` : '';
+  // Boss 2026-12-24: self-heal silently. Restarting with no confirmed open
+  // positions = warnings centre only, never a frontline red banner.
+  if (info.restarting && info.severity !== 'critical') {
+    warn(`Engine restarting automatically (attempt ${info.attempt} of ${info.maxAttempts})`,
+      'warn', { key: 'engine-down', source: 'Engine', detail: `Exit code ${info.code ?? 'unknown'}.${warnText}` });
+    return;
+  }
   if (info.restarting) {
     showEngineBanner(
       `⚠ Engine stopped (code ${info.code ?? 'unknown'}). Restarting automatically ` +
-      `(attempt ${info.attempt} of ${info.maxAttempts})…${warn}`);
+      `(attempt ${info.attempt} of ${info.maxAttempts})…${warnText}`);
   } else if (info.giveUp) {
     showEngineBanner(
       `⚠ Engine stopped (code ${info.code ?? 'unknown'}) and auto-restart gave up after ` +
-      `${info.maxAttempts} tries in 5 minutes.${warn}`, { restartButton: true });
+      `${info.maxAttempts} tries in 5 minutes.${warnText}`, { restartButton: true });
   } else {
-    showEngineBanner(`⚠ Engine stopped (code ${info.code ?? 'unknown'}).${warn}`, { restartButton: true });
+    showEngineBanner(`⚠ Engine stopped (code ${info.code ?? 'unknown'}).${warnText}`, { restartButton: true });
   }
 });
 
 window.tt?.onEngineRestarted(({ info }) => {
   if (!appRendered) { location.reload(); return; } // window opened while the engine was down
   reconnectEngine(info);
-  showEngineBanner(
-    'Engine restarted and reconnected. Check the start-up reconciliation report and your open positions.',
-    { ok: true, autoHideMs: 20_000 });
+  resolveWarn('engine-down');
+  document.getElementById('engine-banner')?.remove(); // recovered: no frontline residue
 });
 
 // Tell the supervisor how many positions are open, so its death banner/dialog can
@@ -95,4 +108,5 @@ if (window.tt) {
 }
 
 // Phone/browser through the remote gateway: cache the app shell so it opens fast (never API data).
-if (isRemote() && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // background cache only: no UI state depends on it, failure just means no offline shell
+if (isRemote() && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js')
+  .catch((e) => console.warn('[service-worker] registration failed, no offline shell:', e)); // background cache only: no UI state depends on it

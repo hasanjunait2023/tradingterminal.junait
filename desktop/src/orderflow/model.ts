@@ -8,7 +8,18 @@ export interface FpBar {
   poc: number | null;
   rows: number[]; // flat [price, bidVol, askVol, ...]
 }
-export interface HeatCol { t: number; base: number; step: number; sizes: number[]; depth?: number[] } // depth: [mid, bidTotal, askTotal] in band
+export interface HeatCol { t: number; base: number; step: number; sizes: number[]; depth?: number[]; pre?: boolean; preProxy?: boolean } // depth: [mid, bidTotal, askTotal] in band; pre: preloaded recorded column, not live-sampled; preProxy: that recorded book is a futures proxy (Rithmic), not spot/FX
+export interface HeatPreload { kind: string; session: string; cols: number; fromMs: number; toMs: number; proxy: boolean; source: string; symbol: string; label: string }
+
+/** Panel-bar badge for the preload prime: remaining held preloaded columns, or
+ *  null once they have all aged out (the badge clears instead of showing the
+ *  initial prime count forever). Proxy primes keep their futures wording. */
+export function preloadBadgeLabel(colsLeft: number, preload?: HeatPreload | null): string | null {
+  if (colsLeft <= 0) return null;
+  return preload?.proxy
+    ? `+${colsLeft} preloaded recorded proxy cols (${preload.symbol} futures)`
+    : `+${colsLeft} preloaded recorded cols`;
+}
 export interface Dot { t: number; price: number; qty: number; buy: boolean }
 export interface BookSide { prices: number[]; sizes: number[] }
 export interface ReplayClockView { now: number; at: number; speed: number; paused: boolean } // session ms at wall ms `at`
@@ -21,6 +32,14 @@ export class OrderFlowModel {
   bars: FpBar[] = [];
   heat: HeatCol[] = [];
   heatEveryMs = 500;
+  /** Recorded depth-history columns the engine primed at open (sampled before this
+   *  panel opened; proxy=true when the recorded book is the Rithmic futures proxy
+   *  for FX/gold spot, never a spot book). Null when the heatmap is live-only. */
+  preload: HeatPreload | null = null;
+  /** Preloaded columns still held in `heat` (the badge count). Maintained in
+   *  ingestCol as columns splice out / are replaced — preload.cols is the
+   *  initial prime size and goes stale as live columns age the prime out. */
+  preloadColsLeft = 0;
   dots: Dot[] = [];
   liqs: Liq[] = [];
   bids: BookSide = { prices: [], sizes: [] };
@@ -59,7 +78,7 @@ export class OrderFlowModel {
   }
 
   static MAX_BARS = 600;
-  static MAX_HEAT = 3600; // 30 min of 500 ms columns held live (engine snapshot seeds the last 10)
+  static MAX_HEAT = 3600; // 30 min of 500 ms columns held live (engine snapshot seeds up to its 1200-col cap, incl. preloaded recorded columns)
   static MAX_DOTS = 6000;
   static MAX_CVD = 4000;
   static MAX_LIQS = 2000;
@@ -95,9 +114,21 @@ export class OrderFlowModel {
       if (lb) { this.last = lb.c; this.lastTime = lb.t; }
       this.trimProfile(OrderFlowModel.MAX_PROFILE_ROWS);
     }
+    const hp = st.heat_preload;
+    this.preload = hp && Number.isFinite(hp.to_ms) && Number.isFinite(hp.from_ms)
+      ? { kind: String(hp.kind || 'recorded'), session: String(hp.session || ''),
+          cols: Number(hp.cols) || 0, fromMs: hp.from_ms, toMs: hp.to_ms,
+          proxy: hp.proxy === true || hp.kind === 'recorded-proxy',
+          source: String(hp.source || ''), symbol: String(hp.symbol || ''),
+          label: String(hp.label || '') }
+      : null;
     this.heat = [];
+    this.preloadColsLeft = 0;
     for (const c of (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT)) {
-      this.ingestCol({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4] });
+      // Columns at/before the preload horizon are the recorded prime; anything
+      // newer in the snapshot was live-sampled by the already-running stream.
+      const pre = this.preload !== null && c[0] <= this.preload.toMs;
+      this.ingestCol({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4], ...(pre ? { pre: true, ...(this.preload!.proxy ? { preProxy: true } : {}) } : {}) });
     }
     this.setBook(st.book);
     this.dots = [];
@@ -154,10 +185,19 @@ export class OrderFlowModel {
     if (!Number.isFinite(col.t)) return false; // NaN time would break the sorted window
     const last = this.heat[this.heat.length - 1];
     if (last && col.t < last.t) return false;
-    if (last && col.t === last.t) this.heat[this.heat.length - 1] = col;
-    else {
+    if (last && col.t === last.t) {
+      if (last.pre && !col.pre) this.preloadColsLeft--;
+      else if (!last.pre && col.pre) this.preloadColsLeft++;
+      this.heat[this.heat.length - 1] = col;
+    } else {
       this.heat.push(col);
-      if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
+      if (col.pre) this.preloadColsLeft++;
+      if (this.heat.length > OrderFlowModel.MAX_HEAT) {
+        // Each column is counted once on the way out, so this stays amortised O(1).
+        for (const gone of this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT)) {
+          if (gone.pre) this.preloadColsLeft--;
+        }
+      }
     }
     this.heatRev++;
     return true;

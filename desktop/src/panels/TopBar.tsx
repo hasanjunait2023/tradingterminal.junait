@@ -1,8 +1,8 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, contract, onEvent } from '../lib/api';
 // Settings (37 KB source + AI provider forms) renders only when opened:
 // code-split so it never costs first paint. Local chunk in Electron.
-const Settings = lazy(() => import('./Settings').then((m) => ({ default: m.Settings })));
+const loadSettings = () => import('./Settings').then((m) => ({ default: m.Settings }));
 import { AppMenu, Bell } from './AppChrome';
 import { feedbackToast, setState, useApp, type AccountView } from '../lib/store';
 import { WarningsCentre } from './WarningsCentre';
@@ -12,6 +12,35 @@ import { Icon } from './Icon';
 import { copierChip } from './copierRules';
 import { SignalsStrip } from './SignalsStrip';
 import { AccountsMenu } from './AccountsStrip';
+import { LazyChunk } from './LazyChunk';
+import { useDialogFocus } from './dialogFocus';
+
+/** Loading / load-failed card for lazy Settings: same dialog contract as the
+ *  real modal (focus trap, Escape closes, card click does not dismiss). With
+ *  onRetry it is the chunk-load failure card: Retry + Close, never a blank
+ *  screen or a crashed terminal (the boundary lives in LazyChunk). */
+function SettingsFallback({ onClose, onRetry }: { onClose: () => void; onRetry?: () => void }) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(cardRef, onClose);
+  return (
+    <div className="modal" onClick={onClose}>
+      <div ref={cardRef} className="modal-card wide settings-card" role="dialog" aria-modal="true" aria-busy={!onRetry}
+        aria-label="Settings" onClick={(e) => e.stopPropagation()}>
+        {onRetry ? (
+          <div style={{ padding: 12 }}>
+            <div className="muted">Settings could not be loaded. Nothing was changed; retry, or close and keep trading.</div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <button type="button" data-dialog-autofocus onClick={onRetry}>Retry loading settings</button>
+              <button type="button" onClick={onClose}>Close</button>
+            </div>
+          </div>
+        ) : (
+          <div className="muted" style={{ padding: 12 }}>Loading settings…</div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
   const frac = Math.min(1, limit ? used / limit : 0);
@@ -142,7 +171,10 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
       <button onClick={() => setSettings('accounts')} title="Accounts and AI keys" aria-label="Settings"><Icon name="settings" /></button>
       <AppMenu onShortcuts={onShortcuts} />
       <button className={`kill ${a?.kill_switch ? 'on' : ''}`} onClick={kill}>{a?.kill_switch ? 'Kill ON' : 'Kill'}</button>
-      {settings && <Suspense fallback={null}><Settings key={settings} initialSection={settings} onClose={() => setSettings(null)} /></Suspense>}
+      {settings && <LazyChunk key={settings} name="Settings" load={loadSettings}
+        componentProps={{ initialSection: settings, onClose: () => setSettings(null) }}
+        loading={<SettingsFallback onClose={() => setSettings(null)} />}
+        failure={(retry) => <SettingsFallback onClose={() => setSettings(null)} onRetry={retry} />} />}
     </header>
   );
 }

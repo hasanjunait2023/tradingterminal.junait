@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 // @ts-ignore - plain CommonJS shared with the Electron main process, no types
 import policy from '../electron/supervisor-policy.cjs';
 
-const { createSupervisor, decideOnExit, positionsWarning, MAX_RESTARTS, WINDOW_MS } = policy;
+const { createSupervisor, decideOnExit, positionsWarning, bannerSeverity, STARTUP_BUDGET_MS, MAX_RESTARTS, WINDOW_MS } = policy;
 const T0 = 1_700_000_000_000;
 
 test('unexpected exit restarts with growing backoff, first retry fast (<10 s back)', () => {
@@ -90,4 +90,12 @@ test('positions warning: none open is silent, unknown/stale says check MT5', () 
   assert.match(positionsWarning(null, null), /check MT5/i);
   assert.match(positionsWarning(0, 10 * 60_000), /check MT5/i); // stale zero is not proof
   assert.match(positionsWarning(2, 10 * 60_000), /2 open position/); // last known still shown
+});
+
+test('self-heal silent: restarting flat/unknown is warnings-centre, not frontline', () => {
+  assert.equal(bannerSeverity({ restarting: true, giveUp: false, positionsCount: 0 }), 'silent');
+  assert.equal(bannerSeverity({ restarting: true, giveUp: false, positionsCount: null }), 'silent');
+  assert.equal(bannerSeverity({ restarting: true, giveUp: false, positionsCount: 2 }), 'critical');
+  assert.equal(bannerSeverity({ restarting: false, giveUp: true, positionsCount: 0 }), 'critical');
+  assert.ok(STARTUP_BUDGET_MS >= 90_000, 'cold-start budget must exceed observed >30s PC start');
 });

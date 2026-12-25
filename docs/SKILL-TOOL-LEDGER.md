@@ -134,3 +134,35 @@ never invent usage after the fact.
 - Tools/connectors: git worktrees, node test runner, engine venv pytest, vite build, perf:budget, scripts/parity_counts.py; mempool.space public API (engine-side fetch, CSP untouched)
 - Specialist agents: 4 builders + 1 independent reviewer (A/D PASS WITH FINDINGS, B/C PASS, no P1), coordinator merge+proof
 - Evidence: desktop 551/551 pass, build clean (index 398.62 kB), perf:budget within (389.3/400, 1450.6/1600, 6467.7/7000 KiB), PARITY --check OK 407 items 393 present 8 partial 0 to-build, engine targeted 19/19 (onchain+orderflow). Review repairs fd1b0a3 (PARITY prose line, bench kind check, NaN heat guard). E2/Boss-screen pending PC install.
+
+## 2026-12-25 12:13 AM BD cycle (standing permission, pc-fixes aa07b5c -> b13d700)
+### tt/perf-polish4 (553bcac) / tt/review-p3s (394cae3) queued-retry + proof repairs
+- Skills loaded: none; clean-room research via web search (ATAS changelog divergence/volume-profile-heatmap/crypto depth preload; Bookmap v8 hover/dimming-sync already queued, CME-data-bound proxy only)
+- Tools/connectors: git worktrees/merge, node test runner, tsc, vite build, perf:budget, heavy-guard.sh --defer (load1 22-25 post-reboot, proof queued until headroom)
+- Specialist agents: 2 independent reviewers (both PASS WITH FINDINGS, zero overlap), coordinator merge+repair+proof
+- Evidence: desktop 592/592 pass, typecheck clean, build clean (index 407.14 kB), perf:budget within (entry 397.6/400 after OnboardingTour split, vendor 1450.6/1600, total 6532.9/7000 KiB); engine diff zero. Repairs b13d700 (Manage fallback dialog contract). E2/Boss-screen pending PC install.
+
+## 2026-12-25 4:13 AM BD cycle (standing permission, pc-fixes 257cc65 -> a94fde5)
+### tt/q0-baseline (bea4419+b3b500d) / tt/bookmap-hover (e66db49+7729647) / tt/atas-divergence (f8272c0) / tt/review-follow2 (ca4cbb9+d10d820) — cancelled 2:13 AM streams retried FIRST (queue-not-skip)
+- Skills loaded: none; clean-room research via web search (no new TradingView/Bookmap/ATAS release beyond 23 Dec; Bookmap 8.1 two-click drawings + order-size shortcuts queued as candidates)
+- Tools/connectors: git worktrees/merge, node test runner, tsc, vite build, perf:budget, scripts/parity_counts.py, scripts/quality_baseline.py, engine venv pytest, heavy-guard.sh --defer (load1 ~22-38)
+- Specialist agents: 4 builders finishing cancelled partial work + 2 independent reviewers (all PASS WITH FINDINGS; P2s repaired on-branch: legend p97/saturates label, Manage boundary message), coordinator merge+proof
+- Evidence: desktop 609/609 pass, typecheck clean, build clean, perf:budget within after CommandBar lazy-split repair a94fde5 (entry 401.9->399.0/400, vendor 1450.6/1600, total 6539.8/7000 KiB; budget NOT raised), PARITY --check OK 407 items 393 present 8 partial, quality_baseline check exit 0 (any 547, silent-catch 4, engine Any 1145/type:ignore 39), engine gate test 3/3. E2/Boss-screen pending PC install.
+
+### tt/q1-types (47bdcc5) / tt/bookmap81 (8247e25) / tt/atas-vpheat (3e71878) / tt/parity-p3 (fe2ca92) — dev cycle 2026-12-25 10:13 AM BD, cancelled 8:13 AM streams retried FIRST (queue-not-skip)
+- Skills loaded: none; clean-room research via web search (no new role-model release beyond TradingView Advanced Charts 34.0.1 23 Dec + Bookmap 8.1 alpha build 2 14 Dec; new candidates: ATAS heatmap/footprint/DOM price-scale sync, Bookmap language-restart confirmation)
+- Tools/connectors: git worktrees/merge, node test runner, tsc, vite build, perf:budget, scripts/parity_counts.py, scripts/quality_baseline.py, engine venv pytest
+- Specialist agents: 4 builders (targeted tests, load1 ~7-10) + 2 independent reviewers (all PASS WITH FINDINGS, no P1; cross-branch fmtExactQty import trap caught by reviewer), coordinator merge+repairs+sequential proof
+- Evidence: desktop 636/636 pass, typecheck clean, vite build clean, perf:budget within after ShortcutsSheet lazy-split repair 6ca3ef5 (entry 400.7->398.3/400, vendor 1450.6/1600, total 6547.3/7000 KiB; budget NOT raised), PARITY --check OK 407 items 393 present 8 partial (all 8 Boss/paid/licence-pending, none closable by code), quality baseline any 547->518 ratcheted down (49c0bfd), engine gate test 3/3. E2/Boss-screen pending PC install.
+
+### tt/q1-types2 (b96566c) / tt/atas-scale-sync (3fef522+87796e6) / tt/heat-preload (9abffc9+4b14268) / tt/bookmap81-minors (3655904) — dev cycle 2026-12-25 12:13 PM BD, queue top items
+- Skills loaded: none; research from backlog queue (no new role-model release checked this cycle beyond 10:13 AM notes)
+- Tools/connectors: git worktrees/merge, node test runner, tsc, vite build, perf:budget, scripts/parity_counts.py, scripts/quality_baseline.py, engine venv pytest
+- Specialist agents: 4 builders (targeted tests, load1 ~9-14) + 1 independent reviewer (q1 PASS, others PASS WITH FINDINGS; P2s repaired on-branch: symbol-switch double-sync guard, heatprime SQL-bounded fetch) + 2 repair agents, coordinator merge+repairs+sequential proof
+- Evidence: desktop 652/652 pass, typecheck clean after MultiVenue scale-name repair, vite build clean, perf:budget within after hotkey-notice lazy-split repair 167868b (entry 400.0/400 KiB exactly, vendor 1450.6/1600, total 6552.7/7000; budget NOT raised), PARITY --check OK 408 items 394 present 8 partial, quality any 518->469, engine targeted pytest 35/35 (heatprime+orderflow+caps). Language-restart item honestly skipped (no language setting exists). E2/Boss-screen pending PC install.
+
+### tt/q1-types3 (5792293) / tt/heat-preload-fx (53884c3) / tt/preload-badge (6555dce) / tt/chunk-split2 (3dccea5) — dev cycle 2026-12-25 2:13 PM BD, queue top items
+- Skills loaded: none; research from backlog queue (no new role-model release beyond 10:13 AM notes)
+- Tools/connectors: git worktrees/merge, node test runner, tsc, vite build, perf:budget, scripts/parity_counts.py, scripts/quality_baseline.py, engine venv pytest, heavy-guard --defer sequential proof
+- Specialist agents: 4 builders (targeted tests, load1 ~7-19) + 1 independent reviewer (B/C PASS, A/D PASS WITH FINDINGS, no P1), coordinator semantic B+C conflict resolution (proxy wording + ageing badge count both kept, +1 pinning test) + sequential proof
+- Evidence: desktop 657/657 pass, vite build clean (tsc via build), perf:budget within (entry 400.0->392.1/400 KiB headroom restored, vendor 1450.6/1600, total 6556.5/7000; budget NOT raised), PARITY --check OK 408/394/8, quality desktop any 469->432 (drawings/register 37->0), engine targeted pytest 29/29 (heatprime+orderflow). Quality check FAILS on engine_any 1148>1145 — verified pre-existing at base 5a256c5, baseline NOT raised, queued fix. E2/Boss-screen pending PC install.

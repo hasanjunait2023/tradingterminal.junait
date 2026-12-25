@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { wrapFocusIndex, insertDialogEntry, isTopmostDialog } from '../src/panels/dialogFocus.ts';
-import { loadError } from '../src/panels/panelStateModel.ts';
+import { connectionLimitNotice, loadError } from '../src/panels/panelStateModel.ts';
 
 const src = join(import.meta.dirname, '..', 'src');
 const read = (rel: string) => readFileSync(join(src, rel), 'utf8');
@@ -36,6 +36,21 @@ test('loadError names what failed and why, plainly', () => {
   assert.equal(loadError('Alerts', 'boom'), 'Alerts could not be loaded (boom).');
 });
 
+test('connectionLimitNotice: limit refusals get a plain notice, other errors keep theirs', () => {
+  assert.match(connectionLimitNotice(new Error('Too many connections for this account'))!, /^Connection limit reached/);
+  assert.match(connectionLimitNotice('connection limit exceeded (5)')!, /Close an unused stream/);
+  assert.match(connectionLimitNotice(new Error('max connections reached'))!, /^Connection limit reached/);
+  assert.match(connectionLimitNotice(new Error('Engine error (HTTP 429) — retry'))!, /^Rate limit reached/);
+  assert.match(connectionLimitNotice(new Error('rate limit: wait 2s'))!, /^Rate limit reached/);
+  assert.equal(connectionLimitNotice(new Error('unknown symbol NOPE')), null);
+  assert.equal(connectionLimitNotice(new Error('Cannot reach the engine')), null);
+  assert.equal(connectionLimitNotice(null), null);
+  assert.equal(connectionLimitNotice(''), null);
+  // detail is kept but bounded
+  const long = connectionLimitNotice(new Error('too many connections ' + 'x'.repeat(400)))!;
+  assert.ok(long.length < 340 && long.includes('…'));
+});
+
 test('every aria-modal dialog uses the shared focus trap', () => {
   const modalFiles = files.filter((f) => read(f).includes('aria-modal'));
   assert.ok(modalFiles.length >= 8, `modal files found: ${modalFiles.join(', ')}`);
@@ -63,13 +78,14 @@ test('top panels render an honest in-panel state instead of silent empty', () =>
   assert.doesNotMatch(panelState, /toast\(/, 'no toast');
 });
 
-test('silent catches ratchet: only background/secondary ones remain', () => {
+test('silent catches ratchet: none remain', () => {
   // 50 at audit (2026-12-23, pc-fixes 6feda25) -> 22 (uiux-follow) -> 4
-  // (robustness audit, tt/audit-robust): service-worker registration and
-  // fullscreen toggles only, each commented — no UI state depends on them,
-  // and their failure is visible on screen. Everything user-facing now
-  // shows an honest in-panel state. Walked over all of src with an explicit
-  // per-file allowlist: adding a silent catch means editing this list.
+  // (robustness audit, tt/audit-robust) -> 0 (2026-12-25, tt/silent-catch):
+  // the last four (service-worker registration, watchlist fullscreen
+  // toggles) now log via console.warn with context — no UI state depends
+  // on them and their failure is visible on screen, so no warning-centre
+  // entry, but never silent. Everything user-facing shows an honest
+  // in-panel state. Walked over all of src: any silent catch fails here.
   assert.ok(files.some((f) => f.endsWith('App.tsx')) && files.some((f) => f.includes('plugins')),
     'walk covers App.tsx and plugins/');
   const found: Record<string, number> = {};
@@ -77,8 +93,7 @@ test('silent catches ratchet: only background/secondary ones remain', () => {
     const n = (read(f).match(/\.catch\(\(\) => \{\}\)/g) ?? []).length;
     if (n) found[f.replace(/^\.\//, '')] = n;
   }
-  assert.deepEqual(found, { 'main.tsx': 1, 'panels/Watchlist.tsx': 3 },
-    'only the commented service-worker + fullscreen catches remain');
+  assert.deepEqual(found, {}, 'no silent catches remain anywhere in desktop/src');
 });
 
 // ----- P2 repairs (nested dialogs, Journal meta errors, Telegram token check) -----

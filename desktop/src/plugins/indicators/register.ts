@@ -9,8 +9,9 @@ import { SESSION_SPECS } from './sessions.ts';
 import { STAT_SPECS } from './stats.ts';
 import { TRADER_SPECS } from './trader.ts';
 import { PRAVEX_SPECS } from './pravex.ts';
+import { DIVERGENCE_SPECS } from './divergence.ts';
 
-export const ALL_SPECS: Spec[] = [...OSCILLATOR_SPECS, ...AUTO_SPECS, ...SESSION_SPECS, ...STAT_SPECS, ...TRADER_SPECS, ...PRAVEX_SPECS];
+export const ALL_SPECS: Spec[] = [...OSCILLATOR_SPECS, ...AUTO_SPECS, ...SESSION_SPECS, ...STAT_SPECS, ...TRADER_SPECS, ...PRAVEX_SPECS, ...DIVERGENCE_SPECS];
 
 const DASH = (s?: string) => (s === 'dashed' || s === 'dotted' ? s : 'solid') as 'solid' | 'dashed' | 'dotted';
 

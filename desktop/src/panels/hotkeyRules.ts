@@ -97,6 +97,8 @@ const RESERVED: Record<string, string> = {
   'Ctrl+Shift+I': 'Developer tools', 'F11': 'Full screen', 'F12': 'Developer tools', 'Alt+F4': 'Close window', 'Ctrl+Tab': 'Next tab', 'Ctrl+Shift+Tab': 'Previous tab',
   'Escape': 'Close dialogs', 'Tab': 'Move focus', 'Shift+Tab': 'Move focus', 'Enter': 'Press the focused button', 'Space': 'Press the focused button',
   'Delete': 'Delete drawing', 'Backspace': 'Delete drawing',
+  'Alt+=': 'Ticket quantity step up', 'Alt+-': 'Ticket quantity step down',
+  'Alt+Shift+=': 'Ticket quantity double', 'Alt+Shift+-': 'Ticket quantity halve',
 };
 
 /** Why a combo cannot be a trading hotkey (a conflict or an unsafe key), or null when it is free. */
@@ -116,17 +118,41 @@ export function bindingConflict(combo: string, action: HotkeyAction, bindings: H
   return null;
 }
 
-/** Read stored bindings: only known actions with a usable, non-conflicting combo survive. */
-export function parseBindings(raw: string | null | undefined): HotkeyBindings {
-  let j: any = {};
-  try { j = raw ? JSON.parse(raw) : {}; } catch { j = {}; }
-  if (!j || typeof j !== 'object' || Array.isArray(j)) return {};
-  const out: HotkeyBindings = {};
-  for (const a of HOTKEY_ACTIONS) {
-    const v = typeof j[a.id] === 'string' ? normalizeCombo(j[a.id]) : null;
-    if (v && !bindingConflict(v, a.id, out)) out[a.id] = v;
+export interface DroppedBinding { action: string; label: string; combo: string; reason: string }
+
+/** Read stored bindings: only known actions with a usable, non-conflicting combo survive.
+ *  Anything dropped is REPORTED (never silently): a trader whose stored key stopped
+ *  working — e.g. a combo that became reserved in an update — must be told which
+ *  binding went and why, or the key just feels dead. */
+export function parseBindingsReport(raw: string | null | undefined): { bindings: HotkeyBindings; dropped: DroppedBinding[] } {
+  const dropped: DroppedBinding[] = [];
+  if (raw == null || raw === '') return { bindings: {}, dropped };
+  let j: any;
+  try { j = JSON.parse(raw); } catch {
+    return { bindings: {}, dropped: [{ action: '(all)', label: 'All hotkey bindings', combo: '', reason: 'the stored bindings could not be read' }] };
   }
-  return out;
+  if (!j || typeof j !== 'object' || Array.isArray(j)) {
+    return { bindings: {}, dropped: [{ action: '(all)', label: 'All hotkey bindings', combo: '', reason: 'the stored bindings were not a binding list' }] };
+  }
+  const out: HotkeyBindings = {};
+  const known = new Set<string>(HOTKEY_ACTIONS.map((a) => a.id));
+  for (const a of HOTKEY_ACTIONS) {
+    if (!(a.id in j)) continue;
+    const label = a.label.split(':')[0]!.split(' (')[0]!;
+    const v = typeof j[a.id] === 'string' ? normalizeCombo(j[a.id]) : null;
+    if (!v) { dropped.push({ action: a.id, label, combo: String(j[a.id] ?? ''), reason: 'not a key combination' }); continue; }
+    const conflict = bindingConflict(v, a.id, out);
+    if (conflict) { dropped.push({ action: a.id, label, combo: v, reason: conflict }); continue; }
+    out[a.id] = v;
+  }
+  for (const k of Object.keys(j)) {
+    if (!known.has(k)) dropped.push({ action: k, label: k, combo: typeof j[k] === 'string' ? j[k] : '', reason: 'unknown hotkey action' });
+  }
+  return { bindings: out, dropped };
+}
+
+export function parseBindings(raw: string | null | undefined): HotkeyBindings {
+  return parseBindingsReport(raw).bindings;
 }
 
 /** Which action a key event triggers, if any (auto-repeat never triggers anything). */
@@ -140,7 +166,7 @@ export function actionFor(e: KeyLike & { repeat?: boolean }, bindings: HotkeyBin
 
 // ----- typing detection ---------------------------------------------------------------------------
 
-interface ElLike { tagName?: string; isContentEditable?: boolean; getAttribute?: (n: string) => string | null; closest?: (s: string) => unknown; type?: string }
+export interface ElLike { tagName?: string; isContentEditable?: boolean; getAttribute?: (n: string) => string | null; closest?: (s: string) => unknown; type?: string }
 /** Is the key going to a text field, an editor or a dialog the trader is typing in? Then hotkeys stay quiet. */
 export function isTypingTarget(el: ElLike | null | undefined): boolean {
   if (!el) return false;
@@ -209,6 +235,35 @@ export function sizeStep(lots: number, dir: 1 | -1, step = 0.01, cap?: number): 
   if (cap != null && cap > 0) next = Math.min(next, cap);
   return Math.round(next * 1e8) / 1e8;
 }
+// ----- ticket quantity shortcuts (Bookmap-style, field-only) -------------------------------------
+// Alt+= / Alt+- step the regular ticket's quantity, Alt+Shift+= / Alt+Shift+- double / halve it.
+// These only edit the lots (or risk %) field: they never send, arm or confirm an order, and the
+// caller must keep them quiet while typing (isTypingTarget). Server risk check stays authority.
+export type QtyShortcut = 'stepUp' | 'stepDown' | 'double' | 'halve';
+export function qtyShortcutFor(e: KeyLike): QtyShortcut | null {
+  const c = comboOf(e);
+  return c === 'Alt+=' ? 'stepUp' : c === 'Alt+-' ? 'stepDown'
+    : c === 'Alt+Shift+=' ? 'double' : c === 'Alt+Shift+-' ? 'halve' : null;
+}
+/** Quantity after a shortcut: snapped to the lot step, clamped to [min, max] (max optional).
+ *  An unusable current value restarts from min; halve never drops below min. */
+export function stepTicketQty(cur: number, act: QtyShortcut, step = 0.01, min = 0.01, max?: number): number {
+  const s = step > 0 ? step : 0.01, lo = min > 0 ? min : s;
+  const base = Number.isFinite(cur) && cur > 0 ? cur : lo;
+  const raw = act === 'stepUp' ? base + s : act === 'stepDown' ? base - s : act === 'double' ? base * 2 : base / 2;
+  let v = Math.round(raw / s) * s;
+  v = Math.max(lo, v);
+  if (max != null && max > 0) v = Math.min(v, Math.floor(max / s + 1e-9) * s);
+  return Math.round(v * 1e8) / 1e8;
+}
+/** Risk-% sizing after a shortcut: 0.25 steps, clamped to [0.05, ceiling] — never above the cap. */
+export function stepRiskPct(cur: number, act: QtyShortcut, ceiling?: number | null): number {
+  const cap = ceiling != null && ceiling > 0 ? ceiling : 1;
+  const base = Number.isFinite(cur) && cur > 0 ? cur : 0.25;
+  const raw = act === 'stepUp' ? base + 0.25 : act === 'stepDown' ? base - 0.25 : act === 'double' ? base * 2 : base / 2;
+  return Math.round(Math.max(0.05, Math.min(cap, raw)) * 100) / 100;
+}
+
 /** Reverse: the net position on the symbol and the order that takes its place. null when flat. */
 export function reversePlan(positions: readonly PosLike[], symbol: string): { close: number; side: 'buy' | 'sell'; volume: number } | null {
   const mine = positions.filter((p) => p.symbol === symbol);

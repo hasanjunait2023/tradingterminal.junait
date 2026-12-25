@@ -9,13 +9,14 @@ import asyncio
 import copy
 import logging
 import math
+import time
 from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from . import analytics, replay
+from . import analytics, heatprime, replay
 from .core import Bar, Book
 from .backfill import Backfiller
 from .recorder import Recorder, delete_session, list_sessions, valid_session_id
@@ -150,6 +151,29 @@ def register(app: FastAPI, engine: Any, deps: list[Any], root: Optional[Path] = 
         if st is not None and isinstance(st.source, ReplaySource):
             st.source.bind(st, svc.emit)
             state["replay"] = st.source.status()
+        elif st is not None and st.agg is not None and st.heat_preload is None \
+                and not st.heat_preload_tried:
+            # Depth-history preload: a fresh stream starts with an empty heatmap;
+            # prime it from the newest recorded session for the same venue+symbol
+            # (crypto: real recorded book; Rithmic: recorded futures-proxy book,
+            # labelled recorded-proxy in the state, never as spot/FX).
+            # Best-effort: any failure leaves the live-only heatmap untouched.
+            cap = st.heat.cols.maxlen or 0
+            if len(st.heat.cols) < cap:
+                st.heat_preload_tried = True  # once per stream, hit or miss (no rescan on reconnect)
+                before = st.heat.cols[0][0] if st.heat.cols else int(time.time() * 1000)
+                try:
+                    cols, info = await asyncio.to_thread(
+                        heatprime.prime_cols, ex.root, st.source.name, st.source.symbol,
+                        st.agg.step, st.heat.rows, st.heat.every_ms, before, cap)
+                    added = heatprime.merge_prime(st.heat, cols)  # loop thread: pump appends here too
+                    if added and info:
+                        kept = list(st.heat.cols)[:added]
+                        st.heat_preload = {**info, "cols": added,
+                                           "from_ms": kept[0][0], "to_ms": kept[-1][0]}
+                        state = st.state()
+                except Exception as e:  # noqa: BLE001 - preload must never break opening a stream
+                    log.info("heat preload skipped for %s: %s", st.key, e)
         return state
 
     svc.open = open_stream

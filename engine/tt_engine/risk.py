@@ -17,7 +17,7 @@ The engine is pure: it reads state and returns a decision; it never sends anythi
 from __future__ import annotations
 
 import math
-from typing import Any, Iterable, Optional
+from typing import TYPE_CHECKING, Iterable, Optional
 
 from pydantic import BaseModel, Field
 
@@ -29,12 +29,18 @@ from .models import (
     OrderType,
     PendingOrder,
     Position,
+    PropRules,
     RiskDecision,
     Side,
     Tick,
     account_mode_mismatch,
 )
 from . import sizing
+
+if TYPE_CHECKING:
+    from datetime import date
+
+    from .exposure import TradeCounts
 
 _EPS = 1e-9
 # SEC-05: a market order is sized off the tick, so its price must be seconds-fresh; a pending
@@ -205,7 +211,7 @@ def check_order(
     pendings: list[PendingOrder],
     now_ms: int,
     news: Optional[list[NewsEvent]] = None,
-    trade_counts: Any = None,  # exposure.TradeCounts for new entries (None: per-day caps not checked, e.g. a modify)
+    trade_counts: Optional["TradeCounts"] = None,  # new entries today (None: per-day caps not checked, e.g. a modify)
     news_exempt: bool = False,  # a modify that does not add risk: news locks (own and prop) don't apply
 ) -> RiskDecision:
     rp = account.risk
@@ -447,7 +453,7 @@ def _keep_day(d: dict, prefix: str, day: str) -> dict:
     return {k: v for k, v in d.items() if not k.startswith(prefix) or ":" not in k or k.split(":", 1)[1] == day}
 
 
-def _nth_sunday(year: int, month: int, n: int) -> "Any":
+def _nth_sunday(year: int, month: int, n: int) -> "date":
     import datetime as _dt
     if n > 0:
         d = _dt.date(year, month, 1)
@@ -504,7 +510,7 @@ def update_prop_day(state: RiskState, info: AccountInfo, day_key: str, realized_
     return s
 
 
-def prop_day_reference(pr: "Any", state: RiskState) -> float:
+def prop_day_reference(pr: PropRules, state: RiskState) -> float:
     """The firm's daily-loss reference for today, by its basis (balance, equity or the higher)."""
     if state.prop_day_key:
         bal, eq = state.prop_day_start_balance, state.prop_day_start_equity

@@ -110,7 +110,8 @@ async function fetchBars(params: URLSearchParams, ticker: string): Promise<OHLCV
 
 export function createEngineProvider(accountId: () => string): DataProvider {
   return {
-    info: () => ({ name: 'MT5', description: 'MetaTrader 5 via the local engine' }) as any,
+    info: () => ({ name: 'MT5', displayName: 'MetaTrader 5 via the local engine',
+      capabilities: { enumerate: true, stream: true, symbolInfo: true } }),
 
     async getBars(ticker, timeframe, range) {
       // Instant paint first: if the account list has not arrived yet, the
@@ -207,7 +208,7 @@ export function createEngineProvider(accountId: () => string): DataProvider {
     },
 
     async getSymbolInfo(ticker) {
-      return { ticker, timezone: 'Etc/UTC', session: '24x7', type: /BTC|ETH/.test(ticker) ? 'crypto' : 'forex' } as any;
+      return { ticker, timezone: 'Etc/UTC', session: '24x7', type: /BTC|ETH/.test(ticker) ? 'crypto' : 'forex' };
     },
 
     subscribe(ticker, timeframe, onBar) {
