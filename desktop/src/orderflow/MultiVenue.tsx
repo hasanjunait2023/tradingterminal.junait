@@ -9,6 +9,7 @@ import { decimalsFor, fmtQty, heatPalette, percentile } from './model';
 import './orderflow-extra.css';
 import { StaleNote, loadError } from '../panels/PanelState';
 import { MultiVenueModel, VENUE_COLORS, cvdSplit, cvdSummary, rowBreakdown, sumColumn } from './venues';
+import { clampRowH, makePriceScale, sharedPriceScale, snapCenter, syncScaleView, type ScaleView } from './priceScale';
 
 const LUT = heatPalette();
 const AXIS_W = 70, RIGHT_PAD = 30;
@@ -38,7 +39,9 @@ export function MultiVenuePanel() {
   const model = useRef(new MultiVenueModel());
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const view = useRef({ rowH: 8, msPerPx: 500, dirty: true, hover: null as null | { x: number; y: number }, center: NaN });
+  const view = useRef({ rowH: 8, msPerPx: 500, dirty: true, hover: null as null | { x: number; y: number }, center: NaN, follow: true, scaleVer: 0, scaleKey: '', scaleSymbol: '' });
+  const effSymbolRef = useRef(effSymbol);
+  effSymbolRef.current = effSymbol;
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden; view.current.dirty = true;
 
@@ -87,29 +90,30 @@ export function MultiVenuePanel() {
       view.current.dirty = true;
     };
     const ro = new ResizeObserver(resize); ro.observe(hostEl); resize();
+    const offScale = sharedPriceScale.subscribe(() => { view.current.dirty = true; });
     const loop = (ts: number) => {
       raf = requestAnimationFrame(loop);
       if (w < 60 || h < 80) return;
       if (!view.current.dirty && ts - last < 250) return; // the time axis moves on its own
       view.current.dirty = false; last = ts;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw(ctx, off, offCtx, w, h, model.current, view.current, enabledSet(model.current, hiddenRef.current));
+      draw(ctx, off, offCtx, w, h, model.current, view.current, enabledSet(model.current, hiddenRef.current), effSymbolRef.current);
     };
     raf = requestAnimationFrame(loop);
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const v = view.current, f = e.deltaY > 0 ? 1 / 1.12 : 1.12;
       if (e.shiftKey || e.ctrlKey) v.msPerPx = Math.min(30000, Math.max(50, v.msPerPx / f));
-      else v.rowH = Math.min(30, Math.max(2, v.rowH * f));
+      else v.rowH = clampRowH(v.rowH * f);
       v.dirty = true;
     };
     const onMove = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); view.current.hover = { x: e.clientX - r.left, y: e.clientY - r.top }; view.current.dirty = true; };
     const onLeave = () => { view.current.hover = null; view.current.dirty = true; };
-    const onDbl = () => { view.current.center = NaN; view.current.dirty = true; };
+    const onDbl = () => { view.current.center = NaN; view.current.follow = true; view.current.dirty = true; };
     cv.addEventListener('wheel', onWheel, { passive: false });
     cv.addEventListener('mousemove', onMove); cv.addEventListener('mouseleave', onLeave); cv.addEventListener('dblclick', onDbl);
     return () => {
-      cancelAnimationFrame(raf); ro.disconnect();
+      cancelAnimationFrame(raf); ro.disconnect(); offScale();
       cv.removeEventListener('wheel', onWheel); cv.removeEventListener('mousemove', onMove);
       cv.removeEventListener('mouseleave', onLeave); cv.removeEventListener('dblclick', onDbl);
     };
@@ -162,7 +166,7 @@ function enabledSet(m: MultiVenueModel, hidden: Set<string>) {
 }
 
 function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D, w: number, h: number,
-  m: MultiVenueModel, v: { rowH: number; msPerPx: number; hover: null | { x: number; y: number }; center: number }, enabled: Set<string>) {
+  m: MultiVenueModel, v: { rowH: number; msPerPx: number; hover: null | { x: number; y: number } } & ScaleView, enabled: Set<string>, symbol = '') {
   CVD_H = Math.round(Math.max(60, Math.min(110, h * 0.26)));
   const mainW = w - AXIS_W, mainH = h - CVD_H;
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
@@ -174,10 +178,14 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     return;
   }
   const dec = decimalsFor(step);
-  if (!isFinite(v.center) || Math.abs((m.mid - v.center) / step) * v.rowH > mainH * 0.35) v.center = m.mid;
-  const yOf = (p: number) => mainH / 2 - ((p - v.center) / step) * v.rowH;
-  const rowsHalf = Math.ceil(mainH / 2 / v.rowH) + 1, nRows = rowsHalf * 2 + 1;
-  const topRow = Math.round((Math.floor(v.center / step) * step + rowsHalf * step) * 1e10) / 1e10;
+  // Price-scale sync: same symbol+step as the Order flow view -> same centre
+  // and row height, so rows line up across panels. Centre is row-snapped
+  // (it used to be the raw mid, offsetting every row by a fraction of a step).
+  syncScaleView(v, sharedPriceScale, symbol, step, 'multivenue');
+  if (!isFinite(v.center) || (v.follow && Math.abs((m.mid - v.center) / step) * v.rowH > mainH * 0.35)) v.center = snapCenter(m.mid, step);
+  syncScaleView(v, sharedPriceScale, symbol, step, 'multivenue');
+  const scale = makePriceScale(mainH, v.rowH, step, v.center);
+  const { yOf, rowY, nRows, topRow } = scale;
   const now = m.cols[m.cols.length - 1].t;
   const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
   let i0 = m.cols.length;
@@ -203,7 +211,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     });
     offCtx.putImageData(img, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    const yTop = yOf(topRow + step);
+    const yTop = rowY(topRow);
     for (let x = 0; x < cols.length; x++) {
       const x0 = xOf(cols[x].t), x1 = x + 1 < cols.length ? xOf(cols[x + 1].t) : x0 + m.everyMs / v.msPerPx;
       if (x1 > x0) ctx.drawImage(off, x, 0, 1, nRows, x0, yTop, Math.max(1, x1 - x0), nRows * v.rowH);
@@ -223,9 +231,9 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   ctx.fillStyle = C.muted; ctx.textAlign = 'right';
   const every = Math.max(1, Math.ceil(20 / v.rowH));
   for (let i = 0; i < nRows; i++) {
-    const p = Math.round((topRow - i * step) * 1e10) / 1e10;
+    const p = scale.rowPrice(i);
     if (Math.round(p / step) % every !== 0) continue;
-    const y = yOf(p) + v.rowH / 2 - v.rowH;
+    const y = rowY(p) + v.rowH / 2;
     if (y > 8 && y < mainH - 8 && Math.abs(y - my) > 14) ctx.fillText(p.toFixed(dec), w - 6, y);
   }
   ctx.fillStyle = C.last; ctx.fillRect(mainW, my - 9, AXIS_W, 18);
@@ -234,7 +242,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   // hover: price, total and the venues behind it
   const hv = v.hover;
   if (hv && hv.x < mainW && hv.y < mainH && cols.length) {
-    const p = Math.floor((v.center + (mainH / 2 - hv.y) / v.rowH * step) / step + 1e-9) * step;
+    const p = scale.priceAtY(hv.y);
     let ci = cols.length - 1;
     while (ci > 0 && xOf(cols[ci].t) > hv.x) ci--;
     const c = cols[ci], row = Math.round((p - c.base) / c.step);

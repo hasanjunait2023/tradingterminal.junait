@@ -380,6 +380,7 @@ Vela also has indicators TradingView lists under other names or not at all: chai
 | Trading panel: order ticket, positions, orders, history | ✅ present | this app (engine + UI) |
 | Trade from chart (drag SL/TP lines) | ✅ present | drag SL/TP lines; engine re-checks risk |
 | DOM / depth of market | ✅ present | Order flow panel DOM ladder (crypto, CME via Rithmic) |
+| Order-flow price-scale sync (ATAS-style) | ✅ present | Heatmap/footprint/TPO/VP-heat/profiles/axis/DOM share one scale per frame (`orderflow/priceScale.ts`); Multi-venue panel adopts centre+row height for the same symbol+step, row-snapped; different symbol/step (proxy) keeps its own scale |
 | Paper trading | ✅ present | simulator account |
 | Multi-account / prop accounts | ✅ present | engine (MT5 per-account workers) |
 | Hotkeys / keyboard-first | ✅ present | Vela keymap + app hotkeys; armed trading hotkeys (order ticket > Hotkeys tab) |
