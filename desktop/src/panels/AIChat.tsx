@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
+import { api, apiStream, onEvent as onEngineEvent, type EngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
 import { StaleNote, loadError } from './PanelState';
@@ -12,10 +12,37 @@ import './ai.css';
 import { Icon } from './Icon';
 
 interface RouteUse { cost_usd: number; model_calls: number; provider?: string; model?: string }
-interface Usage { tokens_in: number; tokens_out: number; cost_usd: number; priced: boolean; model_calls: number; providers: string[]; day_spend_usd?: number; month_spend_usd?: number; deep?: boolean; cache_read?: number; cache_write?: number; cache_saved_usd?: number; route?: string; routes?: Record<string, RouteUse>; route_notes?: string[] }
+interface Usage { tokens_in: number; tokens_out: number; cost_usd: number; priced: boolean; model_calls: number; providers: string[]; day_spend_usd?: number; month_spend_usd?: number; deep?: boolean; cache_read?: number; cache_write?: number; cache_saved_usd?: number; route?: string; routes?: Record<string, RouteUse>; route_notes?: string[]; served_by?: { provider: string; label: string; via: string }[] }
 /** Where a number in an answer came from (the grounding check's match): a tool call and its audit row, his message, or his knowledge. */
 export interface SourceMark { raw: string; value: number; source: { kind: string; name?: string; call?: number; audit_id?: number } }
 interface NewsItem { title: string; source: string; time: string; currency: string; event: string; direction: string; impact: string }
+interface ProviderOption { id: string; label?: string; model?: string; key_ref?: string; has_key?: boolean }
+/** A saved analysis as streamed back on the 'analysis' event (engine save_analysis record). */
+interface AnalysisData { id?: number; symbol?: string; timeframe?: string; bias?: string; confidence?: number | null;
+  horizon_bars?: number; invalidation?: number | null; ref_price?: number | null; levels?: number[]; summary?: string }
+/** One audit-log row (GET /ai/audit/{id}): the tool call a grounded number came from. */
+interface AuditRow { id: number; name: string; time_ms: number; args?: Record<string, unknown> | null; result?: unknown }
+interface Bar { open: number; high: number; low: number; close: number }
+/** Deep-analysis cost estimate (GET /ai/deep/estimate) shown before the run is confirmed. */
+interface DeepEstimate { label: string; model?: string; route_note?: string; model_calls_est: number;
+  tokens_in_est: number; tokens_out_est: number; priced: boolean; cost_usd_est: number; basis: string;
+  daily_budget_usd?: number; today_usd?: number }
+interface BriefItem { id: number; created_ms: number; status: string; trigger: string; watchlist: string;
+  delivered?: string; error?: string }
+interface BriefOpen { text?: string; error?: string; unverified?: string }
+/** An AI trade proposal from the store: propose-only, Boss confirms in the ticket (never an order tool). */
+interface Proposal { id: string | number; account_id?: string; account_kind?: string; account_name?: string;
+  side: string; symbol: string; order_type: string; entry?: number | null; sl?: number; tp?: number | null;
+  rationale?: string;
+  decision: { allowed: boolean; volume: number; risk_money: number; risk_pct: number;
+    reward_risk?: number | null; reasons: string[] } }
+/** Minimal Web Speech shape (not in the TS DOM lib) for the mic button. */
+interface VoiceResultEvent { results: ArrayLike<ArrayLike<{ transcript: string }>> }
+interface VoiceRecognition { lang: string; interimResults: boolean;
+  onresult: ((e: VoiceResultEvent) => void) | null; onerror: (() => void) | null; start: () => void }
+type VoiceRecognitionCtor = new () => VoiceRecognition;
+/** Plain error text for a toast/label: the thrown message when there is one (api() throws Error). */
+const errMsg = (e: unknown) => { const m = (e as { message?: unknown } | null)?.message; return m ? String(m) : String(e); };
 interface Msg {
   role: 'user' | 'ai' | 'tool' | 'error' | 'note' | 'analysis' | 'pending' | 'deep' | 'news';
   text: string;
@@ -23,8 +50,8 @@ interface Msg {
   marks?: SourceMark[];
   news?: NewsItem[];
   usage?: Usage;
-  analysis?: any;
-  action?: any;
+  analysis?: AnalysisData;
+  action?: PendingAction;
   status?: 'pending' | 'done' | 'dismissed' | 'busy' | 'failed';
   label?: string;
 }
@@ -88,7 +115,7 @@ function MarkedText({ text, marks, sources, onSource }: { text: string; marks?: 
 }
 
 /** The tool result a number came from, read back from the audit log. */
-function SourceView({ view, onClose }: { view: { mark: SourceMark; row?: any; error?: string }; onClose: () => void }) {
+function SourceView({ view, onClose }: { view: { mark: SourceMark; row?: AuditRow; error?: string }; onClose: () => void }) {
   const r = view.row;
   return (
     <div className="ai-card ai-source" role="dialog" aria-label="Source of a number">
@@ -126,7 +153,8 @@ function NewsCard({ items }: { items: NewsItem[] }) {
   );
 }
 
-function AnalysisCard({ a }: { a: any }) {
+function AnalysisCard({ a }: { a: AnalysisData }) {
+  const levels = a.levels || [];
   const bias = String(a.bias || 'neutral');
   const conf = typeof a.confidence === 'number' ? Math.round(a.confidence * 100) : null;
   return (
@@ -143,7 +171,7 @@ function AnalysisCard({ a }: { a: any }) {
         <div><span>Invalidation</span><b className="bad">{a.invalidation == null ? '—' : fmtNum(a.invalidation, 5)}</b></div>
         <div><span>Price then</span><b>{a.ref_price == null ? '—' : fmtNum(a.ref_price, 5)}</b></div>
       </div>
-      {a.levels?.length > 0 && <div className="ai-levels"><span className="muted">Levels</span>{a.levels.map((l: number, i: number) => <span key={i} className="ai-level">{fmtNum(l, 5)}</span>)}</div>}
+      {levels.length > 0 && <div className="ai-levels"><span className="muted">Levels</span>{levels.map((l, i) => <span key={i} className="ai-level">{fmtNum(l, 5)}</span>)}</div>}
       {a.summary && <div className="ai-card-sum">{a.summary}</div>}
       <div className="muted ai-card-foot">Scored automatically after the horizon · AI settings › Analyses</div>
     </div>
@@ -185,7 +213,7 @@ function MiniChart() {
   async function draw() {
     const st = getState();
     try {
-      const rows: any[] = await api(`/bars?${new URLSearchParams({ account_id: st.activeAccount, symbol: st.activeSymbol, timeframe: st.activeTimeframe, limit: '80' })}`);
+      const rows = await api<Bar[]>(`/bars?${new URLSearchParams({ account_id: st.activeAccount, symbol: st.activeSymbol, timeframe: st.activeTimeframe, limit: '80' })}`);
       const c = ref.current; if (!c || !rows.length) { setLabel('No bars yet'); return; }
       const g = c.getContext('2d'); if (!g) return;
       const W = c.width = c.clientWidth * 2, H = c.height = 240;
@@ -197,7 +225,7 @@ function MiniChart() {
         g.beginPath(); g.moveTo(i * w + w / 2, Y(r.high)); g.lineTo(i * w + w / 2, Y(r.low)); g.stroke();
         g.fillRect(i * w + 1, Y(Math.max(r.open, r.close)), Math.max(w - 2, 1), Math.max(Math.abs(Y(r.open) - Y(r.close)), 2)); });
       setLabel(`${st.activeSymbol} ${st.activeTimeframe} · last ${rows[rows.length - 1].close}`);
-    } catch (e: any) { setLabel(e.message); }
+    } catch (e) { setLabel(errMsg(e)); }
   }
   useEffect(() => { draw(); }, []);
   return <div className="aiq-mini"><canvas ref={ref} aria-label="Live mini chart" />
@@ -205,7 +233,7 @@ function MiniChart() {
 }
 
 export function AIChat() {
-  const [providers, setProviders] = useState<any[]>([]);
+  const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [provider, setProvider] = useState(localStorage.getItem('tt.ai') || '');
   const [session, setSession] = useState<string | null>(null);
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -216,11 +244,11 @@ export function AIChat() {
   const [routing, setRouting] = useState<{ default_provider?: string; analysis_provider?: string }>({});
   const [fallback, setFallback] = useState('');
   const [deep, setDeep] = useState(false); // off by default; never remembered between starts
-  const [deepAsk, setDeepAsk] = useState<{ q: string; pid: string; est: any } | null>(null);
-  const [srcView, setSrcView] = useState<{ mark: SourceMark; row?: any; error?: string } | null>(null);
-  const [briefs, setBriefs] = useState<any[] | null>(null); // the morning-brief panel (null = closed)
+  const [deepAsk, setDeepAsk] = useState<{ q: string; pid: string; est: DeepEstimate } | null>(null);
+  const [srcView, setSrcView] = useState<{ mark: SourceMark; row?: AuditRow; error?: string } | null>(null);
+  const [briefs, setBriefs] = useState<BriefItem[] | null>(null); // the morning-brief panel (null = closed)
   const [briefNew, setBriefNew] = useState(0);
-  const [briefOpen, setBriefOpen] = useState<any | null>(null);
+  const [briefOpen, setBriefOpen] = useState<BriefOpen | null>(null);
   const sessionProvider = useRef('');
   const [tab, setTab] = useState<'chat' | 'all' | 'quant'>('chat');
   const [pendingImage, setPendingImage] = useState<string | null>(null);
@@ -266,7 +294,7 @@ export function AIChat() {
   }
   useEffect(() => { loadProviders(); }, []);
   // a scheduled morning brief arrives as an engine event: the bell counts it and the notification centre lists it
-  useEffect(() => onEngineEvent((e: any) => {
+  useEffect(() => onEngineEvent((e) => {
     if (e.type !== 'ai_brief') return;
     setBriefNew((n) => n + 1);
     notify('info', `Morning brief ready${e.brief?.watchlist?.length ? ` (${e.brief.watchlist.join(', ')})` : ''}`, 'info');
@@ -275,15 +303,15 @@ export function AIChat() {
     setBriefNew(0);
     try { const h = asArray((await api('/ai/brief?limit=10'))?.history);
       if (h) setBriefs(h); else toast(unreadable('Morning briefs'), 'bad');
-    } catch (err: any) { toast(err.message, 'bad'); }
+    } catch (err) { toast(errMsg(err), 'bad'); }
   }
   async function showBrief(id: number) {
-    try { setBriefOpen(await api(`/ai/briefs/${id}`)); } catch (err: any) { toast(err.message, 'bad'); }
+    try { setBriefOpen(await api(`/ai/briefs/${id}`)); } catch (err) { toast(errMsg(err), 'bad'); }
   }
   async function openSource(mark: SourceMark) {
     setSrcView({ mark });
     try { setSrcView({ mark, row: await api(`/ai/audit/${mark.source.audit_id}`) }); }
-    catch (err: any) { setSrcView({ mark, error: err.message }); }
+    catch (err) { setSrcView({ mark, error: errMsg(err) }); }
   }
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [msgs, proposals, deepAsk]);
   useEffect(() => {
@@ -311,7 +339,7 @@ export function AIChat() {
     return patch.usage ? [...xs, { role: 'note', text: fmtCost(patch.usage as Usage) }] : xs;
   });
 
-  function onEvent(ev: any) {
+  function onEvent(ev: EngineEvent) {
     if (ev.type === 'text' && ev.text) push({ role: 'ai', text: ev.text });
     else if (ev.type === 'tool') push({ role: 'tool', text: `Tool: ${ev.name}${ev.stage ? ` · ${ev.stage}` : ''}` });
     else if (ev.type === 'error') push({ role: 'error', text: ev.message });
@@ -320,9 +348,10 @@ export function AIChat() {
     else if (ev.type === 'news' && ev.items?.length) push({ role: 'news', text: '', news: ev.items });
     else if (ev.type === 'compaction') push({ role: 'note', text: `The earlier part of this chat was summarised to keep it fast (${ev.removed_messages} messages, about ${Math.round(ev.tokens_before / 1000)}k → ${Math.round(ev.tokens_after / 1000)}k tokens; ${ev.facts} exact tool values kept).` });
     else if (ev.type === 'usage') {
-      patchLastAi({ usage: ev });
-      for (const n of ev.route_notes || []) push({ role: 'note', text: `Model routing: ${String(n).slice(0, 240)}` });
-      const served = servedByNote(ev);
+      const u = ev as unknown as Usage; // the usage event carries the Usage fields beside its type
+      patchLastAi({ usage: u });
+      for (const n of u.route_notes || []) push({ role: 'note', text: `Model routing: ${String(n).slice(0, 240)}` });
+      const served = servedByNote(u);
       if (served) push({ role: 'note', text: served });
     }
     else if (ev.type === 'fallback') push({ role: 'note', text: `${ev.from} did not answer (${String(ev.reason || '').slice(0, 120)}). Using ${ev.label || ev.to} instead.` });
@@ -354,7 +383,7 @@ export function AIChat() {
       try {
         const est = await api(`/ai/deep/estimate?chat_provider_id=${encodeURIComponent(pid)}&q=${encodeURIComponent(q)}&symbol=${encodeURIComponent(getState().activeSymbol || '')}`);
         setDeepAsk({ q, pid, est });
-      } catch (e: any) { toast(e.message, 'bad'); }
+      } catch (e) { toast(errMsg(e), 'bad'); }
       return;
     }
     setText(''); setPendingImage(null);
@@ -371,8 +400,8 @@ export function AIChat() {
         if (ev.session_id) setSession(ev.session_id);
         onEvent(ev);
       }
-    } catch (e: any) {
-      push({ role: 'error', text: e.message });
+    } catch (e) {
+      push({ role: 'error', text: errMsg(e) });
     } finally {
       setBusy(false);
     }
@@ -388,8 +417,8 @@ export function AIChat() {
       for await (const ev of apiStream('/ai/deep', {
         text: q, chat_provider_id: pid || undefined, account_id: st.activeAccount, chart: { symbol: st.activeSymbol, timeframe: st.activeTimeframe },
       })) onEvent(ev);
-    } catch (e: any) {
-      push({ role: 'error', text: e.message });
+    } catch (e) {
+      push({ role: 'error', text: errMsg(e) });
     } finally { setBusy(false); }
   }
 
@@ -402,13 +431,13 @@ export function AIChat() {
       await api(`/ai/pending/${m.action.id}/${confirmIt ? 'confirm' : 'dismiss'}`, { json: {} });
       set(confirmIt ? 'done' : 'dismissed');
       if (confirmIt) toast(PENDING_DONE[m.action.kind] || 'Done', 'good');
-    } catch (e: any) {
+    } catch (e) {
       set('failed');
-      toast(e.message, 'bad');
+      toast(errMsg(e), 'bad');
     }
   }
 
-  async function decide(p: any, accept: boolean) {
+  async function decide(p: Proposal, accept: boolean) {
     try {
       if (accept) {
         if (!confirm(`${(p.account_kind || '').toUpperCase()} account ${p.account_name}: send ${p.side.toUpperCase()} ${p.symbol}, about ${p.decision.volume} lot (re-sized at the live price, never above 1%)?`)) return;
@@ -417,7 +446,7 @@ export function AIChat() {
       } else {
         await api(`/proposals/${p.id}/reject`, { json: {} });
       }
-    } catch (e: any) { toast(e.message, 'bad'); }
+    } catch (e) { toast(errMsg(e), 'bad'); }
     setState({ proposals: getState().proposals.filter((x) => x.id !== p.id) });
   }
 
@@ -431,17 +460,18 @@ export function AIChat() {
     setMsgs(c.msgs.map((m) => ({ role: m.role as Msg['role'], text: m.text }))); setTab('chat');
   }
   function askTemplate(t: string) { setText(t); }
-  function prepare(p: any) {
+  function prepare(p: Proposal) {
     const d = preparePayload(p); if (!d) { toast('Proposal has no valid symbol/side to prepare', 'bad'); return; }
     setState({ activeSymbol: d.symbol });
     window.dispatchEvent(new CustomEvent('tt-signal-prep', { detail: d }));
     toast(`Prepared ${d.side.toUpperCase()} ${d.symbol} in the order ticket — set SL/TP and confirm yourself`, 'info');
   }
   function mic() {
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const w = window as Window & { SpeechRecognition?: VoiceRecognitionCtor; webkitSpeechRecognition?: VoiceRecognitionCtor };
+    const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SR) { toast('Voice input is not available in this build — type instead', 'info'); return; }
     const r = new SR(); r.lang = 'bn-BD'; r.interimResults = false;
-    r.onresult = (e: any) => setText((t) => `${t} ${e.results[0][0].transcript}`.trim());
+    r.onresult = (e) => setText((t) => `${t} ${e.results[0][0].transcript}`.trim());
     r.onerror = () => toast('Voice input failed — type instead', 'bad');
     r.start();
   }
@@ -460,7 +490,7 @@ export function AIChat() {
 [Attached ${f.name}]
 ${body.slice(0, 8000)}`.trim());
   }
-  const est = deepAsk?.est;
+  const est = deepAsk?.est as DeepEstimate; // only read inside the deepAsk card below
   return (
     <div className="ai">
       <div className="aiq-tabs" role="tablist" aria-label="AI chats">
@@ -596,13 +626,13 @@ ${body.slice(0, 8000)}`.trim());
           </div>
         )}
         {msgs.map((m, i) => {
-          if (m.role === 'analysis') return <AnalysisCard key={i} a={m.analysis} />;
+          if (m.role === 'analysis') return <AnalysisCard key={i} a={m.analysis!} />;
           if (m.role === 'news') return <NewsCard key={i} items={m.news || []} />;
           if (m.role === 'pending') return (
             <div key={i} className={`ai-card ai-pending ${m.status}`} role="group" aria-label="Waiting for your confirmation">
-              <div className="ai-card-head"><b>{PENDING_TITLE[m.action.kind] || 'Confirm?'}</b><span className="ai-grow" />
+              <div className="ai-card-head"><b>{PENDING_TITLE[m.action!.kind] || 'Confirm?'}</b><span className="ai-grow" />
                 <span className={m.status === 'done' ? 'good' : m.status === 'failed' ? 'bad' : 'muted'}>{m.status === 'done' ? 'done' : m.status === 'dismissed' ? 'dismissed' : m.status === 'failed' ? 'failed' : 'needs your click'}</span></div>
-              <PendingDetails action={m.action} />
+              <PendingDetails action={m.action!} />
               {(m.status === 'pending' || m.status === 'busy') && <>
                 <div className="muted ai-card-foot">The AI asked for this without your own words in this message, so nothing is created until you confirm.</div>
                 <div className="p-actions">
