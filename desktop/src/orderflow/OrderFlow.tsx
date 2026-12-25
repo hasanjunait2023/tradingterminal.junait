@@ -14,6 +14,7 @@ import { DIM_LEVELS, SMOOTH_SIGMAS, classifyBook, depthSeriesWindow, dimmedLut, 
 import { FOOTPRINT_PRESETS, applyPreset, matchPreset, presetById } from './templates';
 import { flowStaleness, heatCacheKey, heatScaleKey } from './heatStaleModel';
 import { ReplayBar } from './ReplayBar';
+import { clampRowH, makePriceScale, sharedPriceScale, snapCenter, syncScaleView } from './priceScale';
 import { StaleNote, loadError } from '../panels/PanelState';
 import { parseTapeSettings, tapeLabel, type TapeEntry, type TapeSettings } from './smartTape';
 import {
@@ -61,7 +62,7 @@ const legendFor = (ctx: CanvasRenderingContext2D, scale: number, dim: number) =>
 };
 const C = { bg: '#151619', grid: '#1f2125', text: '#e3e5e9', muted: '#7f838c', buy: '#26a69a', sell: '#ef5350', poc: '#f0c040', last: '#3d8bfd' };
 
-interface View { rowH: number; center: number; follow: boolean; msPerPx: number; timeOff: number; barW: number; barOff: number; vpCols: number }
+interface View { rowH: number; center: number; follow: boolean; msPerPx: number; timeOff: number; barW: number; barOff: number; vpCols: number; scaleVer: number; scaleKey: string; scaleSymbol: string }
 
 export function OrderFlowPanel() {
   const [source, setSource] = useState(() => localStorage.getItem('tt.of.src') || 'binance-futures');
@@ -128,14 +129,14 @@ export function OrderFlowPanel() {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const model = useRef(new OrderFlowModel());
-  const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0, vpCols: 160 });
+  const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0, vpCols: 160, scaleVer: 0, scaleKey: '', scaleSymbol: '' });
   const tapeProxyFor = following && resolution.kind === 'mapped' && resolution.mapping.proxy ? resolution.chart : null;
   const tapeHead = tapeLabel(effSource || source, effSymbol || symbol, tapeProxyFor);
   const ui = useRef({
     mode, showDom, showDepth, book, showTape, tapeHead, profileScope, cvdAnchor, dirty: true,
     hover: null as null | { x: number; y: number }, fx, cluster,
     tapeFrozen: null as TapeEntry[] | null,
-    smoothSigma, rulerOn, dim,
+    smoothSigma, rulerOn, dim, symbol: effSymbol,
     // ruler endpoints + last drawn geometry live in refs: mouse-move never touches React state
     ruler: null as null | { a: RulerPoint; b: RulerPoint; dragging: boolean },
     geom: null as null | { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number; profL?: number },
@@ -143,7 +144,7 @@ export function OrderFlowPanel() {
   ui.current.mode = mode; ui.current.showDom = showDom; ui.current.showDepth = showDepth; ui.current.book = book;
   ui.current.showTape = showTape; ui.current.tapeHead = tapeHead; ui.current.profileScope = profileScope; ui.current.cvdAnchor = cvdAnchor;
   ui.current.fx = fx; ui.current.cluster = cluster; ui.current.dirty = true;
-  ui.current.smoothSigma = smoothSigma; ui.current.rulerOn = rulerOn; ui.current.dim = dim;
+  ui.current.smoothSigma = smoothSigma; ui.current.rulerOn = rulerOn; ui.current.dim = dim; ui.current.symbol = effSymbol;
   if (!rulerOn) ui.current.ruler = null;
   model.current.tape.settings = tapeCfg;
   const toggleTapePause = () => {
@@ -237,6 +238,7 @@ export function OrderFlowPanel() {
     const ro = new ResizeObserver(resize);
     ro.observe(hostEl);
     resize();
+    const offScale = sharedPriceScale.subscribe(() => { ui.current.dirty = true; });
     const loop = (ts: number) => {
       raf = requestAnimationFrame(loop);
       if (w < 50 || h < 50) return;
@@ -264,7 +266,7 @@ export function OrderFlowPanel() {
         if (ui.current.mode === 'heatmap') v.msPerPx = Math.min(60000, Math.max(20, v.msPerPx / f));
         else if (ui.current.mode === 'footprint') v.barW = Math.min(260, Math.max(24, v.barW * f));
         else if (ui.current.mode === 'vpheat') v.vpCols = Math.min(VP_HEAT_MAX_COLS, Math.max(12, Math.round(v.vpCols / f)));
-      } else v.rowH = Math.min(48, Math.max(3, v.rowH * f));
+      } else v.rowH = clampRowH(v.rowH * f);
       ui.current.dirty = true;
     };
     let drag: null | { x: number; y: number; center: number; timeOff: number; barOff: number } = null;
@@ -313,7 +315,7 @@ export function OrderFlowPanel() {
     cv.addEventListener('dblclick', onDbl);
     window.addEventListener('keydown', onKey);
     return () => {
-      cancelAnimationFrame(raf); ro.disconnect();
+      cancelAnimationFrame(raf); ro.disconnect(); offScale();
       cv.removeEventListener('wheel', onWheel); cv.removeEventListener('mousedown', onDown);
       window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp);
       cv.removeEventListener('mouseleave', onLeave); cv.removeEventListener('dblclick', onDbl);
@@ -460,6 +462,7 @@ interface HeatUi {
   smoothSigma: number; rulerOn: boolean; dim?: number;
   ruler: { a: RulerPoint; b: RulerPoint; dragging: boolean } | null;
   geom: { mainW: number; mainH: number; center: number; rowH: number; step: number; now: number; msPerPx: number; profL?: number } | null;
+  symbol?: string;
 }
 
 function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: CanvasRenderingContext2D, cache: HeatCache,
@@ -490,18 +493,20 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
     return;
   }
   const step = m.step, dec = decimalsFor(step);
+  // Price-scale sync (ATAS-style): adopt a newer centre/row height published by
+  // another order-flow view of the same symbol+step, else publish ours below.
+  syncScaleView(v, sharedPriceScale, heatUi.symbol ?? '', step, 'orderflow');
   // keep the last price in the middle band while following
-  if (!isFinite(v.center)) v.center = m.rowOf(m.last) + step / 2;
-  const yOf = (p: number) => mainH / 2 - ((p - v.center) / step) * v.rowH;
+  if (!isFinite(v.center)) v.center = snapCenter(m.last, step);
+  let scale = makePriceScale(mainH, v.rowH, step, v.center);
   if (v.follow) {
-    const y = yOf(m.last);
-    if (y < mainH * 0.2 || y > mainH * 0.8) v.center = m.rowOf(m.last) + step / 2;
+    const y = scale.yOf(m.last);
+    if (y < mainH * 0.2 || y > mainH * 0.8) { v.center = snapCenter(m.last, step); scale = makePriceScale(mainH, v.rowH, step, v.center); }
   }
-  const rowsHalf = Math.ceil(mainH / 2 / v.rowH) + 1;
-  const topRow = m.rowOf(v.center + rowsHalf * step);
-  const nRows = rowsHalf * 2 + 1;
-  const rowPrice = (i: number) => Math.round((topRow - i * step) * 1e10) / 1e10; // i=0 is the top row
-  const rowY = (p: number) => yOf(p + step); // top edge of the row whose low edge is p
+  syncScaleView(v, sharedPriceScale, heatUi.symbol ?? '', step, 'orderflow');
+  // ONE scale object feeds heatmap, footprint, TPO, VP-heat, profile columns,
+  // price axis and DOM ladder this frame — their rows cannot drift apart.
+  const { topRow, nRows, rowPrice, rowY, yOf } = scale;
 
   // Volume profiles (cached: recomputed only when a bar lands / scope changes)
   let profSession: VolumeProfile | null = null, profVisible: VolumeProfile | null = null, profLabel = '';
