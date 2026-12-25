@@ -8,8 +8,8 @@ export interface FpBar {
   poc: number | null;
   rows: number[]; // flat [price, bidVol, askVol, ...]
 }
-export interface HeatCol { t: number; base: number; step: number; sizes: number[]; depth?: number[]; pre?: boolean } // depth: [mid, bidTotal, askTotal] in band; pre: preloaded recorded column, not live-sampled
-export interface HeatPreload { kind: string; session: string; cols: number; fromMs: number; toMs: number }
+export interface HeatCol { t: number; base: number; step: number; sizes: number[]; depth?: number[]; pre?: boolean; preProxy?: boolean } // depth: [mid, bidTotal, askTotal] in band; pre: preloaded recorded column, not live-sampled; preProxy: that recorded book is a futures proxy (Rithmic), not spot/FX
+export interface HeatPreload { kind: string; session: string; cols: number; fromMs: number; toMs: number; proxy: boolean; source: string; symbol: string; label: string }
 export interface Dot { t: number; price: number; qty: number; buy: boolean }
 export interface BookSide { prices: number[]; sizes: number[] }
 export interface ReplayClockView { now: number; at: number; speed: number; paused: boolean } // session ms at wall ms `at`
@@ -22,8 +22,9 @@ export class OrderFlowModel {
   bars: FpBar[] = [];
   heat: HeatCol[] = [];
   heatEveryMs = 500;
-  /** Recorded depth-history columns the engine primed at open (real venue book,
-   *  sampled before this panel opened). Null when the heatmap is live-only. */
+  /** Recorded depth-history columns the engine primed at open (sampled before this
+   *  panel opened; proxy=true when the recorded book is the Rithmic futures proxy
+   *  for FX/gold spot, never a spot book). Null when the heatmap is live-only. */
   preload: HeatPreload | null = null;
   dots: Dot[] = [];
   liqs: Liq[] = [];
@@ -102,14 +103,17 @@ export class OrderFlowModel {
     const hp = st.heat_preload;
     this.preload = hp && Number.isFinite(hp.to_ms) && Number.isFinite(hp.from_ms)
       ? { kind: String(hp.kind || 'recorded'), session: String(hp.session || ''),
-          cols: Number(hp.cols) || 0, fromMs: hp.from_ms, toMs: hp.to_ms }
+          cols: Number(hp.cols) || 0, fromMs: hp.from_ms, toMs: hp.to_ms,
+          proxy: hp.proxy === true || hp.kind === 'recorded-proxy',
+          source: String(hp.source || ''), symbol: String(hp.symbol || ''),
+          label: String(hp.label || '') }
       : null;
     this.heat = [];
     for (const c of (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT)) {
       // Columns at/before the preload horizon are the recorded prime; anything
       // newer in the snapshot was live-sampled by the already-running stream.
       const pre = this.preload !== null && c[0] <= this.preload.toMs;
-      this.ingestCol({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4], ...(pre ? { pre: true } : {}) });
+      this.ingestCol({ t: c[0], base: c[1], step: c[2], sizes: capSizes(c[3]), depth: c[4], ...(pre ? { pre: true, ...(this.preload!.proxy ? { preProxy: true } : {}) } : {}) });
     }
     this.setBook(st.book);
     this.dots = [];

@@ -61,3 +61,23 @@ test('preload: snapshot cap still bounds held columns', () => {
   m.load(state({ heatmap: many, heat_preload: { kind: 'recorded', session: 'S1', cols: 4000, from_ms: 1000, to_ms: 1000 + 3999 * 500 } }));
   assert.equal(m.heat.length, OrderFlowModel.MAX_HEAT);
 });
+
+test('preload: Rithmic proxy prime is labelled proxy end to end, never spot', () => {
+  const m = new OrderFlowModel();
+  m.load(state({ heat_preload: { kind: 'recorded-proxy', proxy: true, source: 'rithmic', symbol: 'GC',
+    label: 'GC futures via Rithmic — recorded proxy book, not an FX/gold spot book',
+    session: 'R1', cols: 2, from_ms: 1000, to_ms: 1500 } }));
+  assert.equal(m.preload?.proxy, true);
+  assert.equal(m.preload?.symbol, 'GC');
+  assert.deepEqual(m.heat.map((c) => !!c.preProxy), [true, true, false, false]);
+  const proxy = classifyBook('rithmic', 'GC', { chart: 'XAUUSD', proxy: true });
+  const lines = heatHoverLines(heatCellAt(m.heat, 1100, 99, 500), proxy, 2, 0);
+  assert.match(lines[1], /PROXY BOOK/);
+  assert.match(lines[1], /preloaded recorded PROXY book \(futures proxy, not spot\/FX/);
+  // live columns after the horizon carry no preload mark at all
+  assert.doesNotMatch(heatHoverLines(heatCellAt(m.heat, 2100, 99, 500), proxy, 2, 0)[1], /preloaded/);
+  // a plain recorded (crypto) prime is not proxy
+  m.load(state({ heat_preload: { kind: 'recorded', session: 'S1', cols: 2, from_ms: 1000, to_ms: 1500 } }));
+  assert.equal(m.preload?.proxy, false);
+  assert.ok(m.heat.every((c) => !c.preProxy));
+});

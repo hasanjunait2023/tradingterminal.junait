@@ -1,5 +1,6 @@
 """Heatmap depth-history preload: recorded crypto book primes a fresh stream,
-labelled recorded; stale/wrong/proxy sessions never prime; caps hold."""
+labelled recorded; recorded Rithmic futures book primes only as recorded-proxy
+(never as FX/gold spot); stale/wrong/sim sessions never prime; caps hold."""
 import logging
 from types import SimpleNamespace
 
@@ -45,9 +46,7 @@ def test_prime_rejects_stale_wrong_and_proxy(tmp_path):
     # wrong symbol / wrong venue
     assert prime_cols(tmp_path, "binance-futures", "ETHUSDT", 1.0, 5, 500, end + 500, 1200)[1] is None
     assert prime_cols(tmp_path, "bybit-linear", "BTCUSDT", 1.0, 5, 500, end + 500, 1200)[1] is None
-    # proxy/sim/replay books are never primed by this path
-    _session(tmp_path, "RITHMIC_GC_T", source="rithmic", symbol="GC")
-    assert prime_cols(tmp_path, "rithmic", "GC", 0.1, 5, 500, end + 500, 1200)[1] is None
+    # sim books are never primed by this path
     assert prime_cols(tmp_path, "sim", "BTCUSDT", 1.0, 5, 500, end + 500, 1200)[1] is None
 
 
@@ -127,3 +126,32 @@ def test_prime_tried_marker_defaults_off_and_stays_out_of_state():
                 bar_ms=60_000, step=1.0)
     assert st.heat_preload_tried is False and st.heat_preload is None
     assert "heat_preload" not in st.state() and "heat_preload_tried" not in st.state()
+
+
+def test_prime_rithmic_proxy_labelled_never_spot(tmp_path):
+    # XAUUSD chart -> GC futures proxy: the recorded GC book primes, labelled
+    # recorded-proxy end to end, never as a real FX/gold spot book.
+    end = _session(tmp_path, "RITHMIC_GC_T", source="rithmic", symbol="GC")
+    cols, info = prime_cols(tmp_path, "rithmic", "GC", step=1.0, rows=5,
+                            every_ms=500, before_ms=end + 500, max_cols=1200)
+    assert cols and info["kind"] == "recorded-proxy" and info["proxy"] is True
+    assert info["source"] == "rithmic" and info["symbol"] == "GC"
+    assert "proxy" in info["label"] and "not an FX/gold spot book" in info["label"]
+    assert info["cols"] == len(cols) and info["to_ms"] == cols[-1][0] < end + 500
+
+
+def test_prime_rithmic_absent_stale_and_wrong_contract_stay_empty(tmp_path):
+    # No recorded session for the mapped venue: honest empty, nothing fabricated.
+    assert prime_cols(tmp_path, "rithmic", "GC", 0.1, 5, 500, T0 + 500, 1200) == ([], None)
+    end = _session(tmp_path, "RITHMIC_GC_T", source="rithmic", symbol="GC")
+    # stale recording: no old futures depth painted as recent
+    assert prime_cols(tmp_path, "rithmic", "GC", 0.1, 5, 500,
+                      before_ms=end + 3_600_000, max_cols=1200) == ([], None)
+    # a different contract month is a different price: never cross-prime
+    assert prime_cols(tmp_path, "rithmic", "GCG7", 0.1, 5, 500, end + 500, 1200)[1] is None
+    assert prime_cols(tmp_path, "rithmic", "6E", 0.00005, 5, 500, end + 500, 1200)[1] is None
+    # exchange suffix is the same contract: GC.COMEX recording primes a GC stream
+    end2 = _session(tmp_path, "RITHMIC_GC2_T", source="rithmic", symbol="GC.COMEX",
+                    start=end + 10_000)
+    cols, info = prime_cols(tmp_path, "rithmic", "GC", 1.0, 5, 500, end2 + 500, 1200)
+    assert cols and info["kind"] == "recorded-proxy" and info["session"] == "RITHMIC_GC2_T"
