@@ -477,7 +477,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Item | Status | How / why |
 | --- | --- | --- |
 | Exness, prop firms and Vantage through MT5 (one portable terminal per account) | ✅ present | `brokers/mt5.py`; Vantage has no retail API (`docs/BROKER_APIS.md`) |
-| Exness Trader API (signed REST + WebSocket, demo default, live behind three switches) | 🟡 partial | `brokers/exness_api.py`, tested against a fake server; a real demo/trial key check is still VERIFY-ON-PC |
+| Exness Trader API (signed REST + WebSocket, demo default, live behind three switches) | 🟡 partial | `brokers/exness_api.py`, tested against a fake server; a real demo/trial key check is still VERIFY-ON-PC (re-audited 2026-12-25: code + fake-server tests present, no real-key evidence; stays partial, Boss-pending) |
 | Simulator paper account | ✅ present | `brokers/sim.py` |
 
 ## AI assistant (2026-12-21 night)
@@ -520,8 +520,8 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | Keep Windows awake while positions are open | ✅ present | `keepawake.py` |
 | Electron single instance, crash reload, hang dialog, window state | ✅ present | `electron/main.cjs` |
 | doctor check for MT5's internal MCP server and AI trading | ✅ present | `doctor.py` |
-| CI on Windows and Linux | 🟡 partial | `.github/workflows/ci.yml` written; not run on GitHub yet; branch protection is his setting |
-| Update script with backup and rollback | 🟡 partial | `scripts/update.ps1`, `update.sh`, `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows |
+| CI on Windows and Linux | 🟡 partial | `.github/workflows/ci.yml` written; not run on GitHub yet; branch protection is his setting (re-audited 2026-12-25: workflow present, push is Boss-tap; stays partial) |
+| Update script with backup and rollback | 🟡 partial | `scripts/update.ps1`, `update.sh`, `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows (re-audited 2026-12-25: both scripts + updater.py present; stays partial, Boss-pending) |
 | Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs` (FPS/p95/heap, synthetic 10k/100k bars) + `tests-ui/bench_startup_tick.mjs` (startup time-to-first-paint + synthetic tick-to-paint p50/p95 via provider onBar, fail-closed paper preflight; shared stats in `tests-ui/bench_stats.mjs`, unit-tested); both to run on his GPU, numbers not yet measured there; no 8-hour soak script yet (audited 2026-12-24) |
 | BitLocker check in doctor | ✅ present | `doctor.bitlocker_check`: read-only `Get-BitLockerVolume` JSON, `manage-bde -status` fallback, on the data folder's drive; WARN only when Windows says it is not encrypted (or protection is suspended), INFO when it can't tell (no admin, localized output, tools missing), SKIP off Windows; not yet run on his PC |
 

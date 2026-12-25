@@ -131,7 +131,7 @@ export const priceFlowDivergence: Spec = {
   inputs: [
     { key: 'mode', title: 'Oscillator', type: 'string', defval: 'CVD+RSI', options: ['CVD+RSI', 'CVD', 'RSI', 'OI'] },
     { key: 'rsiLength', title: 'RSI length', type: 'int', defval: 14, min: 2, max: 100 },
-    { key: 'anchor', title: 'CVD reset', type: 'string', defval: 'Never', options: ['D', 'W', 'M', 'Never'] },
+    { key: 'anchor', title: 'CVD reset', type: 'string', defval: 'D', options: ['D', 'W', 'M', 'Never'] }, // default matches tt.cvd
     { key: 'left', title: 'Pivot left bars', type: 'int', defval: 5, min: 1, max: 20 },
     { key: 'right', title: 'Pivot right bars (= confirmation lag)', type: 'int', defval: 5, min: 1, max: 20 },
     { key: 'maxGap', title: 'Max bars between pivots', type: 'int', defval: 60, min: 5, max: 300 },
@@ -155,7 +155,7 @@ export const priceFlowDivergence: Spec = {
 
     const events: DivergenceEvent[] = [];
     if (cvdAllowed) {
-      const anchor = str(i.anchor, 'Never');
+      const anchor = str(i.anchor, 'D');
       events.push(...findDivergences(b, cvdEstimateValues(b, anchor), 'CVD',
         { ...opts, segments: cvdAnchorSegments(b, anchor) }));
     }
@@ -170,7 +170,8 @@ export const priceFlowDivergence: Spec = {
       position: e.kind === 'bullish' ? 'belowBar' : 'aboveBar',
       shape: e.kind === 'bullish' ? 'arrowUp' : 'arrowDown',
       color: e.kind === 'bullish' ? C.green : C.red,
-      text: `${e.kind === 'bullish' ? 'Bull' : 'Bear'} ${e.source}`,
+      // lag cue on the marker itself: +N = confirmed N bars after this pivot bar
+      text: `${e.kind === 'bullish' ? 'Bull' : 'Bear'} ${e.source} +${right}`,
     }));
     const segs: Seg[] = events.map((e) => ({
       x1: e.from, y1: e.priceFrom, x2: e.to, y2: e.priceTo,

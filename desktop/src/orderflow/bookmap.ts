@@ -402,6 +402,13 @@ export function legendStops(lut: Uint8ClampedArray, dim: number, n = 8): string[
   return out;
 }
 
+/** Legend caption for the heat scale: exact top-of-scale size (p97), dim state when on.
+ *  Pure so OrderFlow can cache label+measured width per (scale, dim) instead of building
+ *  the string and measuring text on every draw frame. */
+export function legendLabel(scale: number, dim: number): string {
+  return `0 \u2192 ${fmtExactQty(scale)} (p97, saturates above; hover = exact)${dim > 0 ? ` \u00b7 dim ${Math.round(dim * 100)}%` : ''}`;
+}
+
 /** Normalized 1-D Gaussian kernel, radius ceil(3σ) capped at 9 taps each side (bounded work). */
 export function gaussianKernel(sigma: number): number[] {
   const s = clampSigma(sigma);

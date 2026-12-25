@@ -14,6 +14,7 @@ import { digitsFor, formatPrice } from './watchlistRules';
 import { StaleNote, loadError } from './PanelState';
 import { PairIcon } from './PairIcon';
 import { useDialogFocus } from './dialogFocus';
+import { chunkLoadRetry, initialChunkLoad, type ChunkLoadState } from './chunkBoundaryModel';
 
 /** Loading / load-failed card for the lazy Manage modal: same dialog contract
  * as the real modal (focus trap, Escape closes, card click does not dismiss).
@@ -48,15 +49,20 @@ function ManageFallback({ onClose, onRetry }: { onClose: () => void; onRetry?: (
  * React caches a rejected lazy import, so remounting the same one would throw
  * again without ever re-fetching the chunk. */
 class ManageChunkBoundary extends Component<
-  { onClose: () => void; onRetry: () => void; children: ReactNode },
-  { failed: boolean }
+  { onClose: () => void; onRetry: (attempt: number) => void; children: ReactNode },
+  ChunkLoadState
 > {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
+  state = initialChunkLoad();
+  static getDerivedStateFromError() { return { failed: true }; } // partial merge keeps attempt
   componentDidCatch(error: unknown) {
     console.error('[manage] manage panel failed to load:', error);
   }
-  private retry = () => { this.setState({ failed: false }); this.props.onRetry(); };
+  private retry = () => {
+    const next = chunkLoadRetry(this.state);
+    if (next === this.state) return; // not failed: never remount a healthy chunk
+    this.setState(next);
+    this.props.onRetry(next.attempt);
+  };
   render() {
     if (this.state.failed) return <ManageFallback onClose={this.props.onClose} onRetry={this.retry} />;
     return this.props.children;
@@ -70,7 +76,7 @@ function ManageModal(props: { accountId: string; ticket: number; symbol: string;
   // Fresh lazy per attempt so Retry really re-imports after a chunk failure.
   const ManagePosition = useMemo(() => lazy(loadManagePosition), [attempt]);
   return (
-    <ManageChunkBoundary onClose={props.onClose} onRetry={() => setAttempt((a) => a + 1)}>
+    <ManageChunkBoundary onClose={props.onClose} onRetry={setAttempt}>
       <Suspense fallback={<ManageFallback onClose={props.onClose} />}>
         <ManagePosition accountId={props.accountId} ticket={props.ticket} symbol={props.symbol} onClose={props.onClose} onChanged={props.onChanged} />
       </Suspense>

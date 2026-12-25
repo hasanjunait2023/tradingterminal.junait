@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DIM_LEVELS, clampDim, classifyBook, dimmedLut, heatCellAt, heatHoverLines, legendStops,
-  parseDim, rasterizeHeat,
+  legendLabel, parseDim, rasterizeHeat,
 } from '../src/orderflow/bookmap.ts';
 import { heatCacheKey } from '../src/orderflow/heatStaleModel.ts';
 import { heatPalette, type HeatCol } from '../src/orderflow/model.ts';
@@ -87,4 +87,10 @@ test('dim change busts the raster cache key (no stale raster), same dim reuses i
   // Stall (no new columns, only the dim changes): key still moves, so the same columns
   // re-raster at the new dim instead of keeping the old dimming until data resumes.
   assert.notEqual(heatCacheKey({ ...base, dim: 0.25 }), heatCacheKey({ ...base, dim: 0.75 }));
+});
+
+test('legend label: exact scale, dim stated only when on (cached by OrderFlow per scale|dim)', () => {
+  assert.equal(legendLabel(1234.5, 0), '0 \u2192 1,234.5 (p97, saturates above; hover = exact)');
+  assert.equal(legendLabel(1234.5, 0.5), '0 \u2192 1,234.5 (p97, saturates above; hover = exact) \u00b7 dim 50%');
+  assert.match(legendLabel(Number.NaN, 0), /0 \u2192 \u2014 /); // no scale yet: honest dash, never NaN text
 });

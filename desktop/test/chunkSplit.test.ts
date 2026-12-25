@@ -73,7 +73,8 @@ test('chunk split: Manage chunk failure has its own boundary + retry, dialog con
   // so remounting the same one would throw again without re-fetching).
   assert.ok(positions.includes('useMemo(() => lazy(loadManagePosition), [attempt])'),
     'retry recreates the lazy component per attempt');
-  assert.ok(positions.includes('onRetry={() => setAttempt((a) => a + 1)}'), 'boundary retry bumps the attempt');
+  assert.ok(positions.includes('onRetry={setAttempt}'), 'boundary retry hands ManageModal the next attempt');
+  assert.ok(positions.includes('chunkLoadRetry(this.state)'), 'boundary transitions via the runtime-tested model');
   // ManageFallback dialog contract (b13d700) kept for both loading and failure:
   // focus trap/Escape via useDialogFocus, card click does not dismiss.
   assert.ok(positions.includes('useDialogFocus(cardRef, onClose)'), 'fallback keeps focus trap + Escape');
