@@ -1,11 +1,11 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, contract, newOrderId, type InstrumentInfoResponse, type RiskDecision } from '../lib/api';
 import { feedbackToast, getState, notify, setState, sounds, toast, useApp } from '../lib/store';
 import { playAlertSound } from '../lib/alertSounds';
 // Settings modes load on first open (2026-12-25 perf: entry chunk at budget);
 // the regular order form stays eager. Fallback keeps the ticket height steady.
-const OneClickSettings = lazy(() => import('./OneClickSettings').then((m) => ({ default: m.OneClickSettings })));
-const HotkeySettings = lazy(() => import('./HotkeySettings').then((m) => ({ default: m.HotkeySettings })));
+const loadOneClickSettings = () => import('./OneClickSettings').then((m) => ({ default: m.OneClickSettings }));
+const loadHotkeySettings = () => import('./HotkeySettings').then((m) => ({ default: m.HotkeySettings }));
 import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
@@ -18,6 +18,7 @@ import { atr14, chipLabel, pipsBetween, projectedMoney, refreshAutoLevels, type 
 import { setPrepLines, type PrepKind } from '../lib/chartBridge';
 import { StaleNote, loadError } from './PanelState';
 import { PairIcon } from './PairIcon';
+import { LazyChunk } from './LazyChunk';
 
 type Side = 'buy' | 'sell';
 type OType = 'market' | 'limit' | 'stop' | 'stop_limit';
@@ -414,7 +415,12 @@ export function OrderTicket() {
         <button className={mode === 'hotkeys' ? 'on' : ''} onClick={() => setMode('hotkeys')}>Hotkeys</button>
       </div>
       <QuoteButtons side={side} onSide={(s) => { setSide(s); setPreparing(true); autoKeyDone.current = ''; }} digits={inst?.instrument.digits ?? null} pipSize={inst?.pip_size ?? null} />
-      {mode === 'hotkeys' ? <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading hotkey settings…</div>}><HotkeySettings /></Suspense> : mode === 'oneclick' ? <Suspense fallback={<div className="muted" style={{ padding: 12 }}>Loading one-click settings…</div>}><OneClickSettings /></Suspense> : (
+      {mode === 'hotkeys' ? <LazyChunk name="Hotkey settings" load={loadHotkeySettings} componentProps={{}}
+        loading={<div className="muted" style={{ padding: 12 }}>Loading hotkey settings…</div>}
+        failure={(retry) => <div className="muted" style={{ padding: 12 }}>Hotkey settings could not be loaded. <button type="button" onClick={retry}>Retry loading hotkey settings</button></div>} />
+      : mode === 'oneclick' ? <LazyChunk name="One-click settings" load={loadOneClickSettings} componentProps={{}}
+        loading={<div className="muted" style={{ padding: 12 }}>Loading one-click settings…</div>}
+        failure={(retry) => <div className="muted" style={{ padding: 12 }}>One-click settings could not be loaded. <button type="button" onClick={retry}>Retry loading one-click settings</button></div>} /> : (
         <>
           <div className="seg">
             <button className={type === 'market' ? 'on' : ''} onClick={() => setType('market')}>Market</button>
