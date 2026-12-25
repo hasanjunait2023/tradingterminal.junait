@@ -20,11 +20,61 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Callable, Optional, TypedDict, cast
 
 from .db import Store, now_ms
 
 log = logging.getLogger("tt.selfheal")
+
+
+class IncidentEvent(TypedDict, total=False):
+    """Warnings-centre event emitted per incident episode / resolution."""
+    type: str
+    fingerprint: str
+    source: str
+    category: str
+    severity: str
+    account_id: str
+    message: str
+    playbook: str
+    regression: bool
+    status: str
+    time: int
+
+
+class RecordResult(TypedDict):
+    fingerprint: str
+    category: str
+    severity: str
+    playbook: str
+    regression: bool
+    new_episode: bool
+
+
+class IncidentRow(TypedDict):
+    """One incidents-table row (see SCHEMA below)."""
+    fingerprint: str
+    source: str
+    category: str
+    severity: str
+    account_id: str
+    message: str
+    playbook: str
+    status: str
+    first_ms: int
+    last_ms: int
+    resolved_ms: Optional[int]
+    count: int
+    episodes: int
+    regression: int
+    last_recovery_ms: Optional[int]
+
+
+class SelfHealStatus(TypedDict):
+    open: int
+    regressions: int
+    breakers_open: list[str]
+    heartbeats: dict[str, float]
 
 # --- error taxonomy -----------------------------------------------------------
 # category -> (severity, playbook). Playbook = the automatic recovery the
@@ -139,7 +189,7 @@ CREATE INDEX IF NOT EXISTS incidents_status_last ON incidents(status, last_ms);
 @dataclass
 class SelfHealer:
     store: Store
-    emit: Callable[[dict[str, Any]], None] = lambda e: None
+    emit: Callable[[IncidentEvent], None] = lambda e: None
     breakers: dict[str, CircuitBreaker] = field(default_factory=dict)
     heartbeats: dict[str, float] = field(default_factory=dict)  # loop name -> monotonic
     _open: set[str] = field(default_factory=set)
@@ -154,7 +204,7 @@ class SelfHealer:
 
     # --- incidents ------------------------------------------------------------
     def record(self, source: str, message: str, account_id: str = "",
-               category: Optional[str] = None) -> dict[str, Any]:
+               category: Optional[str] = None) -> RecordResult:
         """Ledger one error (deduped). Emits ONE warnings-centre event per
         episode — repeats only bump the count, never re-light the badge."""
         cat = category or classify(message)
@@ -225,14 +275,14 @@ class SelfHealer:
             n += self.resolve("broker", cat, account_id, "broker connection is back")
         return n
 
-    def incidents(self, limit: int = 100) -> list[dict[str, Any]]:
+    def incidents(self, limit: int = 100) -> list[IncidentRow]:
         try:
-            return [dict(r) for r in self.store.query(
+            return [cast("IncidentRow", dict(r)) for r in self.store.query(
                 "SELECT * FROM incidents ORDER BY (status='open') DESC, last_ms DESC LIMIT ?", (limit,))]
         except Exception:  # noqa: BLE001
             return []
 
-    def status(self) -> dict[str, Any]:
+    def status(self) -> SelfHealStatus:
         rows = self.incidents(200)
         return {"open": sum(1 for r in rows if r["status"] == "open"),
                 "regressions": sum(1 for r in rows if r["regression"]),

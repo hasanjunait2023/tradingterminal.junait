@@ -15,12 +15,11 @@ import asyncio
 import json
 import sys
 import time
-from typing import Any
 
 from .config import data_dir, load_settings, settings_path
 
 
-def _out(name: str, ok: bool, **info: Any) -> int:
+def _out(name: str, ok: bool, **info: object) -> int:
     print(json.dumps({"check": name, "result": "PASS" if ok else "FAIL", **info}, default=str))
     return 0 if ok else 1
 
