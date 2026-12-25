@@ -184,8 +184,8 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   syncScaleView(v, sharedPriceScale, symbol, step, 'multivenue');
   if (!isFinite(v.center) || (v.follow && Math.abs((m.mid - v.center) / step) * v.rowH > mainH * 0.35)) v.center = snapCenter(m.mid, step);
   syncScaleView(v, sharedPriceScale, symbol, step, 'multivenue');
-  const scale = makePriceScale(mainH, v.rowH, step, v.center);
-  const { yOf, rowY, nRows, topRow } = scale;
+  const pscale = makePriceScale(mainH, v.rowH, step, v.center);
+  const { yOf, rowY, nRows, topRow } = pscale;
   const now = m.cols[m.cols.length - 1].t;
   const xOf = (t: number) => mainW - RIGHT_PAD - (now - t) / v.msPerPx;
   let i0 = m.cols.length;
@@ -231,7 +231,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   ctx.fillStyle = C.muted; ctx.textAlign = 'right';
   const every = Math.max(1, Math.ceil(20 / v.rowH));
   for (let i = 0; i < nRows; i++) {
-    const p = scale.rowPrice(i);
+    const p = pscale.rowPrice(i);
     if (Math.round(p / step) % every !== 0) continue;
     const y = rowY(p) + v.rowH / 2;
     if (y > 8 && y < mainH - 8 && Math.abs(y - my) > 14) ctx.fillText(p.toFixed(dec), w - 6, y);
@@ -242,7 +242,7 @@ function draw(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, offCtx: Can
   // hover: price, total and the venues behind it
   const hv = v.hover;
   if (hv && hv.x < mainW && hv.y < mainH && cols.length) {
-    const p = scale.priceAtY(hv.y);
+    const p = pscale.priceAtY(hv.y);
     let ci = cols.length - 1;
     while (ci > 0 && xOf(cols[ci].t) > hv.x) ci--;
     const c = cols[ci], row = Math.round((p - c.base) / c.step);

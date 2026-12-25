@@ -15,7 +15,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { contract, newOrderId, type OrderResult, type PlaceOrderResponse } from '../lib/api';
 import { feedbackToast, getState, notify, toast, useApp } from '../lib/store';
 import { getOneClick, setOneClick, useOneClick } from './OneClick';
-import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, clampPartialPct, comboOf, droppedBindingsNotice, hotkeyBlocked, isTypingTarget, type ElLike, mergeSuggestedBindings, nothingToDo, parseBindingsReport, partialClosePlan, reversePlan, sizeStep, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
+import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, clampPartialPct, comboOf, hotkeyBlocked, isTypingTarget, type ElLike, mergeSuggestedBindings, nothingToDo, parseBindingsReport, partialClosePlan, reversePlan, sizeStep, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
 import { isRealMoney, realMoneyConfirmed, realMoneyWord } from './tradeRules';
 import './hotkeys.css';
 import { Icon } from './Icon';
@@ -44,11 +44,17 @@ const arms = new Map<string, HotkeyArm>(); // this window only
 let droppedNoticeShown = '';
 function loadBindings(raw: string | null): HotkeyBindings {
   const { bindings: next, dropped } = parseBindingsReport(raw);
-  const notice = droppedBindingsNotice(dropped);
-  if (notice && notice !== droppedNoticeShown) {
-    droppedNoticeShown = notice;
-    toast(notice, 'bad');
-    notify('system', notice, 'bad');
+  if (dropped.length) {
+    // Notice wording lives in a lazy chunk (entry perf budget); bindings
+    // themselves apply immediately, only the explanation loads on demand.
+    void import('./hotkeyNotice').then(({ droppedBindingsNotice }) => {
+      const notice = droppedBindingsNotice(dropped);
+      if (notice && notice !== droppedNoticeShown) {
+        droppedNoticeShown = notice;
+        toast(notice, 'bad');
+        notify('system', notice, 'bad');
+      }
+    }).catch(() => { /* bindings already applied; notice is best-effort */ });
   }
   return next;
 }

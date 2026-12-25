@@ -155,13 +155,6 @@ export function parseBindings(raw: string | null | undefined): HotkeyBindings {
   return parseBindingsReport(raw).bindings;
 }
 
-/** One user-visible line for dropped stored bindings, or null when none dropped. */
-export function droppedBindingsNotice(dropped: readonly DroppedBinding[]): string | null {
-  if (!dropped.length) return null;
-  const parts = dropped.map((d) => `${d.label}${d.combo ? ` (${d.combo})` : ''}: ${d.reason}`);
-  return `Trading hotkey binding${dropped.length > 1 ? 's' : ''} not loaded — ${parts.join('; ')}. Rebind in Order → Trading hotkeys; nothing is armed by this.`;
-}
-
 /** Which action a key event triggers, if any (auto-repeat never triggers anything). */
 export function actionFor(e: KeyLike & { repeat?: boolean }, bindings: HotkeyBindings): HotkeyAction | null {
   if (e.repeat) return null;

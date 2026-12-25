@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HOTKEYS_OFF, actionFor, bindingConflict, clickStopSource, comboOf, hotkeyBlocked, isTypingTarget, normalizeCombo,
-  droppedBindingsNotice, nothingToDo, parseBindings, parseBindingsReport, pendingTypeFor, qtyShortcutFor, reversePlan, roundToDigits, stepRiskPct, stepTicketQty, stopOnRightSide, tpFromR,
+  nothingToDo, parseBindings, parseBindingsReport, pendingTypeFor, qtyShortcutFor, reversePlan, roundToDigits, stepRiskPct, stepTicketQty, stopOnRightSide, tpFromR,
 } from '../src/panels/hotkeyRules.ts';
+import { droppedBindingsNotice } from '../src/panels/hotkeyNotice.ts';
 import { workspaceImportEntries, workspaceKeyAllowed } from '../src/panels/tradeRules.ts';
 
 const prefs = { lots: 0.1, slPips: 20, tpPips: 0, maxLots: 0.5 };
