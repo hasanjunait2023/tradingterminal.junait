@@ -1,12 +1,60 @@
 // Bridges the Vela workspace with the engine: AI chart commands, position lines you can drag to
 // move SL/TP, and screenshots for the AI. Only the active cell's chart is driven.
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
+import type {
+  DrawingPoint, DrawingStyle, DrawingText, DrawingTypeKey, SerializedDrawing, Vela, VelaEventMap,
+} from '@luxalgo/vela';
 import { api, contract, onEvent } from './api';
 import { getState, setState, toast, type Position } from './store';
 import { expandTileCalls } from './pineTileSyntax';
 import { isPhantomTradeLine, labelAligns } from './tradeLineLabels';
 
 let ws: VelaWorkspace | null = null;
+
+// Precise local shapes for the seams Vela's published types do not cover.
+// The position tool keeps its sizing fields as top-level drawing fields
+// (not in SerializedDrawing); older runtimes exposed a legacy indicators
+// object that current Vela replaced with indicators()/addNativeIndicator().
+type DrawingDoc = SerializedDrawing & { accountBalance?: number; riskPercent?: number };
+interface DrawingInit {
+  anchors?: DrawingPoint[];
+  style?: Partial<DrawingStyle>;
+  text?: DrawingText;
+  props?: Record<string, unknown>;
+}
+type PositionInit = DrawingInit & { accountBalance?: number; riskPercent?: number };
+type LegacyFn = (this: unknown, ...args: unknown[]) => unknown;
+interface LegacyIndicators {
+  list?: () => unknown;
+  add?: LegacyFn;
+  setSettings?: LegacyFn;
+  remove?: LegacyFn;
+}
+interface LegacyChart {
+  indicators?: LegacyIndicators;
+  studies?: () => unknown;
+  addIndicator?: LegacyFn;
+  setIndicatorSettings?: LegacyFn;
+  removeIndicator?: LegacyFn;
+}
+const legacyOf = (c: Vela): LegacyChart => c as unknown as LegacyChart;
+/** AI ui_request params from the engine (untrusted JSON, fields optional). */
+interface UiParams {
+  symbol?: string;
+  timeframe?: string;
+  kind?: string;
+  color?: string;
+  text?: string;
+  points?: Array<{ time_ms?: number; price: number }>;
+  source?: string;
+  attach?: boolean;
+  ids?: string[];
+  name?: string;
+  settings?: Record<string, unknown>;
+  symbols?: unknown;
+}
+type UiResult = Record<string, unknown>;
+const errMessage = (err: unknown): unknown => (err as { message?: unknown } | null)?.message;
 const AI_MARK = 'tt-ai';
 const ORDER_MARK = 'tt-order';
 const PREP_MARK = 'tt-prep';
@@ -30,21 +78,21 @@ export function setShowTradeLines(on:boolean){ try{localStorage.setItem(LINES_KE
 
 export function attachWorkspace(w: VelaWorkspace) {
   ws = w;
-  if (import.meta.env.DEV) (window as any).__ttWorkspace = w; // test hook, dev builds only
-  const chart = w.chart as any;
+  if (import.meta.env.DEV) (window as Window & { __ttWorkspace?: VelaWorkspace }).__ttWorkspace = w; // test hook, dev builds only
+  const chart = w.chart;
   // drop lines left over from a previous session (they are rebuilt from live positions)
   try {
     for (const c of allCharts()) {
-      const stale = (c.drawings.all() as any[])
-        .filter((d) => [AI_MARK, SIGNAL_MARK].includes(d.props?.tt) || isPhantomTradeLine(d, new Set()))
+      const stale = c.drawings.all()
+        .filter((d) => d.props?.tt === AI_MARK || d.props?.tt === SIGNAL_MARK || isPhantomTradeLine(d, new Set()))
         .map((d) => d.id);
       if (stale.length) c.drawings.removeMany(stale);
     }
   } catch { /* chart not ready yet */ }
-  chart.on('drawing:edited', (e: any) => onDrawingEdited(e));
-  chart.on('drawing:dragging', (e: any) => onPrepDragging(e));
-  chart.on('drawing:removed', (e: any) => onPrepRemoved(e));
-  chart.on('market:changed', (e: any) => {
+  chart.on('drawing:edited', (e) => onDrawingEdited(e));
+  chart.on('drawing:dragging', (e) => onPrepDragging(e));
+  chart.on('drawing:removed', (e) => onPrepRemoved(e));
+  chart.on('market:changed', (e) => {
     setState({ activeSymbol: stripPrefix(e.symbol), activeTimeframe: e.timeframe });
     syncOrderLines();
     syncPrepLines(); // prep lines belong to one symbol: hide on other charts, restore on return
@@ -58,16 +106,16 @@ export function detachWorkspace() { ws = null; orderLines.clear(); aiIds.clear()
 
 function stripPrefix(s: string) { return s.includes(':') ? s.split(':').pop()! : s; }
 
-function chart(): any {
+function chart(): Vela {
   if (!ws) throw new Error('no chart window');
-  return ws.chart as any;
+  return ws.chart;
 }
 
-function allCharts(): any[] {
+function allCharts(): Vela[] {
   if (!ws) return [];
-  const out: any[] = [];
-  try { for (const c of (ws as any).cells?.() ?? []) if (c?.chart) out.push(c.chart); } catch { /* single cell */ }
-  try { if ((ws as any).chart && !out.includes((ws as any).chart)) out.push((ws as any).chart); } catch { /* gone */ }
+  const out: Vela[] = [];
+  try { for (const c of ws.cells() ?? []) if (c?.chart) out.push(c.chart); } catch { /* single cell */ }
+  try { if (ws.chart && !out.includes(ws.chart)) out.push(ws.chart); } catch { /* gone */ }
   return out;
 }
 
@@ -78,7 +126,7 @@ export function purgePhantomTradeLines() {
   const owned = new Set<string>([...orderLines.keys(), ...prepIds.values()]);
   for (const c of allCharts()) {
     try {
-      const stale = (c.drawings.all() as any[]).filter((d) => isPhantomTradeLine(d, owned)).map((d) => d.id);
+      const stale = c.drawings.all().filter((d) => isPhantomTradeLine(d, owned)).map((d) => d.id);
       if (stale.length) c.drawings.removeMany(stale);
     } catch { /* chart not ready; next sync retries */ }
   }
@@ -121,7 +169,7 @@ export function syncOrderLines() {
     let ai = 0;
     for (const [key, w] of want) {
       const id = have.get(key);
-      const text = { value: w.label, size: 'small', hAlign: 'right', vAlign: aligns[ai++], color: w.color };
+      const text: DrawingText = { value: w.label, size: 'small', hAlign: 'right', vAlign: aligns[ai++] as DrawingText['vAlign'], color: w.color };
       if (id) {
         const cur = orderLines.get(id)!;
         if (cur.price !== w.price || cur.label !== w.label) { // update only on a real change: no undo-history churn
@@ -145,16 +193,16 @@ export function syncOrderLines() {
   }
 }
 
-async function onDrawingEdited(e: any) {
+async function onDrawingEdited(e: VelaEventMap['drawing:edited'] & { ids?: string[] }) {
   if (syncing) return;
   // Long/Short position tool sizing (Boss 2026-12-24 Size 42 / Loss 100 bug):
   // Vela defaults are not Boss's account — stamp real equity + 1% risk.
   try {
-    for (const d of (chart().drawings.all() as any[])) {
-      if (d.type === 'position' && !d.props?.tt && !(d.accountBalance > 0)) {
+    for (const d of chart().drawings.all() as DrawingDoc[]) {
+      if (d.type === 'position' && !d.props?.tt && !((d.accountBalance ?? 0) > 0)) {
         const st = getState();
         const equity = st.accounts[st.activeAccount]?.equity;
-        if (equity && equity > 0) chart().drawings.update(d.id, { accountBalance: equity, riskPercent: 1 });
+        if (equity && equity > 0) chart().drawings.update(d.id, { accountBalance: equity, riskPercent: 1 } as Partial<DrawingDoc>);
       }
     }
   } catch { /* chart not ready */ }
@@ -163,7 +211,7 @@ async function onDrawingEdited(e: any) {
     const prepKind = prepKindOf(id);
     if (prepKind) { // drag released: final price to the ticket
       if (prepSyncing) continue;
-      const d = (chart().drawings.all() as any[]).find((x) => x.id === id);
+      const d = chart().drawings.all().find((x) => x.id === id);
       const price = d?.anchors?.[0]?.price;
       // echo of our own sync (ticket typing moved the line): not a drag — it must
       // not write back and convert a pips/R level into a price level
@@ -175,7 +223,7 @@ async function onDrawingEdited(e: any) {
     }
     const line = orderLines.get(id);
     if (!line || line.kind === 'entry') continue;
-    const d = (chart().drawings.all() as any[]).find((x) => x.id === id);
+    const d = chart().drawings.all().find((x) => x.id === id);
     if (!d) continue;
     const price = d.anchors[0].price;
     const { positions } = getState();
@@ -196,8 +244,8 @@ async function onDrawingEdited(e: any) {
       const r = await contract.modifyPosition(activeAccount, p.ticket, line.kind === 'sl' ? { sl } : { tp });
       if (r.ok === false) throw new Error(r.message || 'refused');
       toast(`${line.kind.toUpperCase()} moved to ${price.toFixed(5).replace(/0+$/, '')}`, 'good');
-    } catch (err: any) {
-      toast(`Could not move ${line.kind.toUpperCase()}: ${err.message}`, 'bad');
+    } catch (err) {
+      toast(`Could not move ${line.kind.toUpperCase()}: ${errMessage(err)}`, 'bad');
       syncOrderLines(); // snap back to the broker's truth
     }
   }
@@ -253,7 +301,7 @@ function syncPrepLines() {
       const src = kind === 'entry' ? 'Preparing (not sent) · ' : kind === 'sl' ? 'Preparing SL if hit · ' : 'Preparing TP if hit · ';
       const kinds = (['entry','sl','tp'] as PrepKind[]).filter((k) => lines![k]);
       const vAlign = labelAligns(kinds.map((k) => lines![k]!.price))[kinds.indexOf(kind)];
-      const text = { value: src + want.label, size: 'small', hAlign: 'right', vAlign, color };
+      const text: DrawingText = { value: src + want.label, size: 'small', hAlign: 'right', vAlign: vAlign as DrawingText['vAlign'], color };
       if (id) {
         const cur = prepState.get(kind);
         if (!cur || cur.price !== want.price || cur.label !== text.value) {
@@ -284,7 +332,7 @@ function prepKindOf(id: string): PrepKind | null {
   return null;
 }
 
-function onPrepDragging(e: any) {
+function onPrepDragging(e: VelaEventMap['drawing:dragging']) {
   if (prepSyncing || !prepOnEdit || !e?.docs) return;
   for (const doc of e.docs) {
     const kind = prepKindOf(doc.id);
@@ -296,7 +344,7 @@ function onPrepDragging(e: any) {
   }
 }
 
-function onPrepRemoved(e: any) {
+function onPrepRemoved(e: VelaEventMap['drawing:removed']) {
   if (prepSyncing || !e?.id) return;
   const kind = prepKindOf(e.id);
   if (!kind) return;
@@ -370,7 +418,7 @@ function syncSignalOverlay() {
     const range = c.getVisibleRange?.();
     const from = range?.from ?? Date.now() - 3_600_000;
     const to = range?.to ?? Date.now();
-    const add = (type: string, drawing: any) => {
+    const add = (type: DrawingTypeKey, drawing: DrawingInit) => {
       try {
         const d = c.drawings.add(type, { ...drawing, props: { tt: SIGNAL_MARK } });
         if (d) { signalIds.push(d.id); c.drawings.lock?.(d.id, true); }
@@ -411,7 +459,7 @@ function syncSignalOverlay() {
 }
 
 // ----- AI requests from the engine -------------------------------------------------------------
-async function handleUiRequest(method: string, params: any): Promise<any> {
+async function handleUiRequest(method: string, params: UiParams): Promise<UiResult> {
   const c = chart();
   switch (method) {
     case 'chart_set': {
@@ -419,8 +467,8 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
       return { ok: true, symbol: c.market.symbol, timeframe: c.market.timeframe };
     }
     case 'chart_draw': {
-      const pts = (params.points || []).map((p: any) => ({ time: p.time_ms ?? lastTime(), price: p.price }));
-      const type = ({ hline: 'hline', trendline: 'trendline', rect: 'box', label: 'text' } as Record<string, string>)[params.kind];
+      const pts = (params.points || []).map((p) => ({ time: p.time_ms ?? lastTime(), price: p.price }));
+      const type = ({ hline: 'hline', trendline: 'trendline', rect: 'box', label: 'text' } as Record<string, DrawingTypeKey>)[params.kind ?? ''];
       if (!type || !pts.length) return { error: 'bad drawing' };
       const color = params.color || '#b388ff';
       const d = c.drawings.add(type, {
@@ -458,11 +506,11 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
     case 'chart_read': {
       return { ok: true, symbol: c.market.symbol, timeframe: c.market.timeframe,
         visible: c.getVisibleRange?.() ?? null,
-        drawings: (c.drawings.all() as any[]).map((d) => ({ id: d.id, type: d.type, anchors: d.anchors, text: d.text?.value })),
-        indicators: ((c as any).indicators?.list?.() ?? (c as any).studies?.() ?? []) };
+        drawings: c.drawings.all().map((d) => ({ id: d.id, type: d.type, anchors: d.anchors, text: d.text?.value })),
+        indicators: (legacyOf(c).indicators?.list?.() ?? legacyOf(c).studies?.() ?? []) };
     }
     case 'drawings_list':
-      return { drawings: (c.drawings.all() as any[]).map((d) => ({ id: d.id, type: d.type, anchors: d.anchors })) };
+      return { drawings: c.drawings.all().map((d) => ({ id: d.id, type: d.type, anchors: d.anchors })) };
     case 'drawings_remove':
       c.drawings.removeMany(params.ids || []); return { ok: true, removed: (params.ids || []).length };
     case 'indicator_add': {
@@ -472,23 +520,26 @@ async function handleUiRequest(method: string, params: any): Promise<any> {
         catch (e) { return { ok: false, attached: false, error: (e as Error).message }; }
         const r = await c.runScript(source); return { ok: !!r.ok, attached: true, error: r.ok ? undefined : String(r.error?.message ?? r.error) };
       }
-      const add = (c as any).indicators?.add ?? (c as any).addIndicator;
+      const legacy = legacyOf(c);
+      const add = legacy.indicators?.add ?? legacy.addIndicator;
       if (!add) return { error: 'built-in indicator add not exposed; pass Pine source' };
-      return { ok: true, result: await add.call((c as any).indicators ?? c, params.name, params.settings || {}) };
+      return { ok: true, result: await add.call(legacy.indicators ?? c, params.name, params.settings || {}) };
     }
     case 'indicator_settings': {
-      const set = (c as any).indicators?.setSettings ?? (c as any).setIndicatorSettings;
+      const legacy = legacyOf(c);
+      const set = legacy.indicators?.setSettings ?? legacy.setIndicatorSettings;
       if (!set) return { error: 'indicator settings not exposed by chart runtime' };
-      return { ok: true, result: await set.call((c as any).indicators ?? c, params.name, params.settings) };
+      return { ok: true, result: await set.call(legacy.indicators ?? c, params.name, params.settings) };
     }
     case 'indicator_remove': {
-      const rm = (c as any).indicators?.remove ?? (c as any).removeIndicator;
+      const legacy = legacyOf(c);
+      const rm = legacy.indicators?.remove ?? legacy.removeIndicator;
       if (!rm) return { error: 'indicator remove not exposed by chart runtime' };
-      return { ok: true, result: await rm.call((c as any).indicators ?? c, params.name) };
+      return { ok: true, result: await rm.call(legacy.indicators ?? c, params.name) };
     }
     case 'layout_open': {
       if (!ws?.setLayout) return { error: 'layout not available' };
-      await (ws as any).setLayout(params.name); return { ok: true, layout: params.name };
+      await ws.setLayout(params.name as string); return { ok: true, layout: params.name };
     }
     case 'watchlist_apply': {
       localStorage.setItem('tt.mcpWatchlist', JSON.stringify(params));
@@ -504,14 +555,15 @@ onEvent(async (e) => {
   if (e.type === 'account') queueMicrotask(syncOrderLines);
   if (e.type !== 'ui_request') return;
   if (!ws || localStorage.getItem('tt.focusWindow') !== WINDOW_ID) return;
-  let result: any;
-  try { result = await handleUiRequest(e.method, e.params || {}); } catch (err: any) { result = { error: String(err?.message || err) }; }
+  let result: UiResult;
+  try { result = await handleUiRequest(e.method as string, (e.params || {}) as UiParams); }
+  catch (err) { result = { error: String(errMessage(err) || err) }; }
   try { await api(`/ui/response/${e.id}`, { json: result }); } catch { /* engine gone */ }
 });
 
 export function setChartSymbol(symbol: string, timeframe?: string) {
   setState({ activeSymbol: symbol, ...(timeframe ? { activeTimeframe: timeframe } : {}) });
-  if (ws) (ws.chart as any).setMarket({ symbol, ...(timeframe ? { timeframe } : {}) })
+  if (ws) ws.chart.setMarket({ symbol, ...(timeframe ? { timeframe } : {}) })
     .catch((e: unknown) => toast(
       `Chart could not switch to ${symbol}${timeframe ? ` ${timeframe}` : ''} (${e instanceof Error ? e.message : 'unknown error'}) — the chart may still show the previous market. Check the symbol on the chart before trading.`, 'bad'));
 }
@@ -530,9 +582,10 @@ export function drawPlan(entry: number, sl: number, tp: number | null, balance?:
   const t0 = lastTime();
   const span = r ? Math.max(60_000, (r.to - r.from) * 0.15) : 3_600_000;
   const target = tp ?? entry + (entry - sl) * 2;
-  const d = c.drawings.add('position', {
+  const init: PositionInit = {
     anchors: [{ time: t0, price: entry }, { time: t0 + span, price: sl }, { time: t0 + span, price: target }],
     props: { tt: 'tt-plan' }, accountBalance: balance, riskPercent: riskPct,
-  });
+  };
+  const d = c.drawings.add('position', init);
   return !!d;
 }
