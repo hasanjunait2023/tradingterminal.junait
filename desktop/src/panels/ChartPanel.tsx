@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { VelaWorkspace, registerLayout } from '@luxalgo/vela/workspace';
+import { VelaWorkspace, registerLayout, type SyncKind } from '@luxalgo/vela/workspace';
 import { createEngineProvider } from '../lib/engineProvider';
 import { attachWorkspace, detachWorkspace, syncTradeLines, showTradeLines, setShowTradeLines } from '../lib/chartBridge';
 import { stripTradeLinesFromDoc } from '../lib/tradeLineLabels';
@@ -41,7 +41,7 @@ function checkPineWorker() {
     if (!r.ok || (r.headers.get('content-type') || '').includes('html')) toast('Pine engine file is missing: run "npm run pine-worker" in desktop/, then reload. Pine scripts and strategies will not run until then.', 'bad');
   }).catch((e) => toast(`Pine engine file could not be checked (${e.message}) — Pine scripts may not run. Run "npm run pine-worker" in desktop/, then reload.`, 'bad'));
 }
-const pineEngine = () => new PineWorkerEngine({ workerUrl: new URL('pine-worker.js', document.baseURI).href } as any);
+const pineEngine = () => new PineWorkerEngine({ workerUrl: new URL('pine-worker.js', document.baseURI).href });
 
 let layoutsRegistered = false;
 function registerCustomLayouts() {
@@ -50,7 +50,7 @@ function registerCustomLayouts() {
   for (const l of CUSTOM_LAYOUTS) {
     try {
       registerLayout({ id: l.id, label: l.label, cols: [...l.cols], rows: [...l.rows],
-        areas: [...l.areas], cells: l.cells.map((id) => ({ id, area: id })) } as any);
+        areas: [...l.areas], cells: l.cells.map((id) => ({ id, area: id })) });
     } catch { /* already registered */ }
   }
 }
@@ -65,8 +65,8 @@ export function ChartPanel({ layout = false as false | string }) {
   const host = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
-  const wsRef = useRef<any>(null);
-  const [wsObj, setWsObj] = useState<any>(null);
+  const wsRef = useRef<VelaWorkspace | null>(null);
+  const [wsObj, setWsObj] = useState<VelaWorkspace | null>(null);
   // Symbol tabs (Boss 2026-12-22) live ONLY on the main chart panel. The Charts
   // workspace mounts <ChartPanel layout="4"/> beside it: that instance keeps its
   // pre-tabs behaviour exactly and never reads/writes tab or link state, so the
@@ -122,7 +122,7 @@ export function ChartPanel({ layout = false as false | string }) {
   });
   const crosshairModeRef = useRef(crosshairMode); crosshairModeRef.current = crosshairMode;
   const applyCrosshairToCells = useCallback((mode: CrosshairMode) => {
-    const ws: any = wsRef.current;
+    const ws = wsRef.current;
     if (!ws) return;
     applyCrosshairMode(ws.chart, mode);
     try { for (const c of ws.cells?.() ?? []) applyCrosshairMode(c.chart, mode); } catch { /* single */ }
@@ -148,7 +148,7 @@ export function ChartPanel({ layout = false as false | string }) {
     setFavs(list);
     guard.write(FAV_KEY, JSON.stringify(list));
     try {
-      const ws: any = wsRef.current;
+      const ws = wsRef.current;
       ws?.chart?.drawings?.setFavorites?.(list);
       for (const c of ws?.cells?.() ?? []) c.chart?.drawings?.setFavorites?.(list);
     } catch { /* older Vela */ }
@@ -168,7 +168,7 @@ export function ChartPanel({ layout = false as false | string }) {
     return () => document.removeEventListener('fullscreenchange', f);
   }, []);
   const applySessionLines = useCallback((on: boolean) => {
-    const chart: any = wsRef.current?.chart;
+    const chart = wsRef.current?.chart;
     if (!chart?.addNativeIndicator) return;
     try {
       const present = (chart.presentNativeIndicators?.() ?? []).includes('tt.session-breaks');
@@ -193,7 +193,7 @@ export function ChartPanel({ layout = false as false | string }) {
       toast('Fullscreen was refused by the window — the chart stays as it is', 'bad'));
   }, []);
   const openChartSettings = useCallback(() => {
-    const chart: any = wsRef.current?.chart;
+    const chart = wsRef.current?.chart as { openSettings?: () => void } | undefined;
     if (chart?.openSettings) chart.openSettings();
     else toast('Chart settings are not available in this chart build', 'bad');
   }, []);
@@ -201,7 +201,7 @@ export function ChartPanel({ layout = false as false | string }) {
     window.dispatchEvent(new CustomEvent('tt:open-panel', { detail: { id: 'pine', title: 'Pine Editor' } }));
   }, []);
   const applyCustomTf = useCallback((tf: string) => {
-    const ws: any = wsRef.current;
+    const ws = wsRef.current;
     const sym = stripPrefix(ws?.active?.symbol || getState().activeSymbol);
     setState({ activeTimeframe: tf });
     try { ws?.chart?.setMarket?.({ symbol: sym, timeframe: tf })?.catch?.(() => toast(`Timeframe ${tf} could not be loaded`, 'bad')); } catch { toast(`Timeframe ${tf} could not be loaded`, 'bad'); }
@@ -217,7 +217,7 @@ export function ChartPanel({ layout = false as false | string }) {
   const lastTickRef = useRef<{ sym: string; at: number } | null>(null);
   const lastReseedAtRef = useRef(0);
   const reseedChart = useCallback((why: string) => {
-    const ws: any = wsRef.current;
+    const ws = wsRef.current;
     const sym = stripPrefix(ws?.active?.symbol || getState().activeSymbol);
     const tf = ws?.active?.timeframe || getState().activeTimeframe;
     lastReseedAtRef.current = Date.now();
@@ -252,7 +252,7 @@ export function ChartPanel({ layout = false as false | string }) {
     };
     const onRefreshed = (e: Event) => {
       const d = (e as CustomEvent).detail || {};
-      const sym = stripPrefix((wsRef.current as any)?.active?.symbol || getState().activeSymbol);
+      const sym = stripPrefix(wsRef.current?.active?.symbol || getState().activeSymbol);
       if (d.ticker === sym && Date.now() - lastReseedAtRef.current > 30_000) reseedChart('fresh bars arrived');
     };
     window.addEventListener('tt:chart-bars', onBars);
@@ -412,7 +412,7 @@ export function ChartPanel({ layout = false as false | string }) {
     const ws = wsRef.current;
     if (!ws?.sync) return;
     for (const [kind, on] of Object.entries(linkSyncKinds(next))) {
-      try { ws.sync.set(kind, on ? true : false); } catch { /* older Vela */ }
+      try { ws.sync.set(kind as SyncKind, on ? true : false); } catch { /* older Vela */ }
     }
   }, []);
 
@@ -435,7 +435,7 @@ export function ChartPanel({ layout = false as false | string }) {
       live: true,
       theme: getState().theme,
       providers: { mt5: () => createEngineProvider(() => getState().activeAccount) },
-      engines: { pine: pineEngine } as any,
+      engines: { pine: pineEngine },
       persist: VELA_PERSIST_KEY,
       // Guarded storage: an older window's debounced save cannot replace
       // drawings a newer window saved (see lib/persistGuard).
@@ -451,43 +451,43 @@ export function ChartPanel({ layout = false as false | string }) {
           Object.entries(linkSyncKinds(boot.savedLinks))
             .map(([k, on]) => [k, on ? true : false])),
       } : {}),
-    } as any);
+    });
     wsRef.current = ws;
     attachWorkspace(ws);
     // Favourites restore + star sync; corner attribution mark off (Boss) with
     // equivalent visible Vela credit rendered by us below the chart (licence).
-    const wireCell = (chart: any) => {
+    const wireCell = (chart: VelaWorkspace['chart']) => {
       try { chart?.drawings?.setFavorites?.(favsRef.current); } catch { /* older Vela */ }
       try { chart?.renderer?.set?.('attribution', false); } catch { /* older Vela */ }
       applyCrosshairMode(chart, crosshairModeRef.current);
       try {
-        chart?.on?.('drawing:favorites', (e: any) => {
+        chart?.on?.('drawing:favorites', (e) => {
           const list = parseFavourites(JSON.stringify(e?.favorites ?? []));
           if (JSON.stringify(list) !== JSON.stringify(favsRef.current)) applyFavs(list);
         });
       } catch { /* older Vela */ }
     };
-    wireCell((ws as any).chart);
-    try { for (const c of (ws as any).cells?.() ?? []) wireCell(c.chart); } catch { /* single */ }
+    wireCell(ws.chart);
+    try { for (const c of ws.cells?.() ?? []) wireCell(c.chart); } catch { /* single */ }
     try {
-      (ws as any).on?.('cell:created', () => {
-        try { for (const c of (ws as any).cells?.() ?? []) wireCell(c.chart); } catch { /* noop */ }
+      ws.on?.('cell:created', () => {
+        try { for (const c of ws.cells?.() ?? []) wireCell(c.chart); } catch { /* noop */ }
       });
     } catch { /* older Vela */ }
     setWsObj(ws);
     if (tabsEnabled) queueMicrotask(() => { applySessionLines(sessionLinesRef.current); syncTradeLines(); }); // restored doc: purge phantom trade lines
     if (plan.useSavedTab) {
       const start = activeTab(tabsRef.current);
-      if (start.doc) { try { (ws as any).applyState(start.doc); } catch { /* keep seeded chart */ } }
+      if (start.doc) { try { ws.applyState(start.doc); } catch { /* keep seeded chart */ } }
       // No saved toggles: show the restored document's sync links as-is.
       if (!boot.savedLinks) {
-        try { setLinks(linksFromSyncState((ws as any).sync?.state?.())); } catch { /* older Vela */ }
+        try { setLinks(linksFromSyncState(ws.sync?.state?.())); } catch { /* older Vela */ }
       }
       reflectActive(start.symbol, start.timeframe);
     } else if (plan.seedFromRestored) {
       const seeded = seedTabsFromWorkspace(
-        { layoutId: (ws as any).layout?.id, symbol: (ws as any).active?.symbol,
-          timeframe: (ws as any).active?.timeframe },
+        { layoutId: ws.layout?.id, symbol: ws.active?.symbol,
+          timeframe: ws.active?.timeframe },
         plan.symbol, plan.timeframe);
       setTabs(seeded);
       tabsRef.current = seeded;
@@ -496,23 +496,23 @@ export function ChartPanel({ layout = false as false | string }) {
       // turn off Boss's persisted sync — and seed the toggles from it.
       if (boot.savedLinks) {
         for (const [kind, on] of Object.entries(linkSyncKinds(boot.savedLinks))) {
-          try { (ws as any).sync?.set(kind, on ? true : false); } catch { /* older Vela */ }
+          try { ws.sync?.set(kind as SyncKind, on ? true : false); } catch { /* older Vela */ }
         }
       } else {
-        try { setLinks(linksFromSyncState((ws as any).sync?.state?.())); } catch { /* older Vela */ }
+        try { setLinks(linksFromSyncState(ws.sync?.state?.())); } catch { /* older Vela */ }
       }
       reflectActive(activeTab(seeded).symbol, activeTab(seeded).timeframe);
     }
-    (ws as any).chart?.ready?.().then(() => syncTradeLines())
+    ws.chart?.ready?.().then(() => syncTradeLines())
       .catch((e: unknown) => toast(`Position lines could not be drawn on the chart (${e instanceof Error ? e.message : 'chart not ready'}) — entry/SL/TP lines may be missing; positions themselves are in the Positions panel.`, 'bad'));
-    const ro = new ResizeObserver(() => (ws as any).chart?.resize?.());
+    const ro = new ResizeObserver(() => ws.chart?.resize?.());
     ro.observe(host.current);
-    const onTheme = (e: Event) => { try { (ws as any).setTheme((e as CustomEvent).detail); } catch { /* older Vela */ } };
+    const onTheme = (e: Event) => { try { ws.setTheme((e as CustomEvent).detail as 'dark' | 'light'); } catch { /* older Vela */ } };
     window.addEventListener('tt-theme', onTheme);
 
     // Watchlist/ticket symbol changes land on the chart directly; the active
     // tab label must follow even in single-chart layout (readGrid is multi-only).
-    try { (ws as any).chart?.on?.('market:changed', (e: any) => reflectActive(e?.symbol, e?.timeframe)); } catch { /* older Vela */ }
+    try { ws.chart?.on?.('market:changed', (e) => reflectActive(e?.symbol, e?.timeframe)); } catch { /* older Vela */ }
 
     // --- grid trade controls follow the active cell -------------------------------------------
     const offs: Array<() => void> = [];
@@ -522,17 +522,17 @@ export function ChartPanel({ layout = false as false | string }) {
     const readGrid = () => {
       if (!multiRef.current || !wrap.current) { setGrid(null); return; }
       try {
-        const cells = (ws as any).cells() as any[];
+        const cells = ws.cells();
         for (const c of cells) {
           if (c.chart && !seenCharts.has(c.chart)) {
             seenCharts.add(c.chart);
-            c.chart.on?.('market:changed', (e: any) => {
+            c.chart.on?.('market:changed', (e) => {
               readGrid();
-              if ((ws as any).active?.id === c.id) reflectActive(e?.symbol, e?.timeframe);
+              if (ws.active?.id === c.id) reflectActive(e?.symbol, e?.timeframe);
             });
           }
         }
-        const target = gridTradeTarget(cells.map((c) => ({ id: c.id, symbol: c.symbol })), (ws as any).active?.id);
+        const target = gridTradeTarget(cells.map((c) => ({ id: c.id, symbol: c.symbol })), ws.active?.id);
         const cell = target && cells.find((c) => c.id === target.cellId);
         const rect = cell?.host && overlayRect(cell.host.getBoundingClientRect(), wrap.current.getBoundingClientRect());
         if ((cell?.host ?? null) !== observedHost) {
@@ -547,17 +547,17 @@ export function ChartPanel({ layout = false as false | string }) {
     readGrid();
     for (const ev of ['cell:active', 'layout:changed', 'cell:maximized', 'cell:created', 'cell:destroyed'] as const) {
       try {
-        offs.push((ws as any).on(ev, () => {
+        offs.push(ws.on(ev, () => {
           readGrid();
           if (ev === 'cell:active') reflectActive();
           if (ev === 'layout:changed' && tabsEnabled) {
-            const id = (ws as any).layout?.id;
+            const id = ws.layout?.id;
             if (id) setTabs((s) => (activeTab(s).layoutId === id ? s : patchTab(s, s.activeId, { layoutId: id })));
           }
         }));
       } catch { /* older Vela: initial read only */ }
     }
-    (ws as any).chart?.ready?.().then(readGrid)
+    ws.chart?.ready?.().then(readGrid)
       .catch(() => { /* grid controls stay hidden until readGrid succeeds on resize/click; no wrong-cell controls */ readGrid(); });
     window.addEventListener('resize', readGrid);
     wrap.current?.addEventListener('pointerup', readGrid);
@@ -605,7 +605,7 @@ export function ChartPanel({ layout = false as false | string }) {
   }, [tabsEnabled, onOpenPair]);
 
   const chart = (
-    <div className="chart-wrap" ref={wrap} onContextMenu={(e) => { e.preventDefault(); const sel = (wsRef.current as any)?.chart?.drawings?.selected?.() ?? []; window.dispatchEvent(new CustomEvent('tt:open-alert', { detail: { kind: sel.length ? 'drawing' : 'builder' } })); }} title="Right-click: add alert (on selected drawing if any)">
+    <div className="chart-wrap" ref={wrap} onContextMenu={(e) => { e.preventDefault(); const sel = (wsRef.current?.chart?.drawings as { selected?: () => unknown[] } | undefined)?.selected?.() ?? []; window.dispatchEvent(new CustomEvent('tt:open-alert', { detail: { kind: sel.length ? 'drawing' : 'builder' } })); }} title="Right-click: add alert (on selected drawing if any)">
       <div ref={host} className="chart-host" />
       <ScreenshotMenu ws={wsObj} wrap={wrap} />
       <TradeLinesToggle />
@@ -625,7 +625,7 @@ export function ChartPanel({ layout = false as false | string }) {
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => { e.preventDefault(); applyFavs(moveFavourite(favs, e.dataTransfer.getData('text/plain'), i)); }}>
               <button title={toolLabel(t)} onClick={() => {
-                try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ }
+                try { wsRef.current?.chart?.drawings?.setTool?.(t); } catch { /* noop */ }
               }} aria-label={toolLabel(t)}><span aria-hidden>{toolIcon(t)}</span></button>
               <button className="fav-x" title={`Remove ${toolLabel(t)} from favourites`}
                 onClick={() => applyFavs(toggleFavourite(favs, t))}>×</button>
@@ -657,7 +657,7 @@ export function ChartPanel({ layout = false as false | string }) {
         fullscreen={fullscreen} onFullscreen={toggleFullscreen}
         onChartSettings={openChartSettings} onPine={openPine} onCustomTf={applyCustomTf}
         sessionLines={sessionLines} onSessionLines={toggleSessionLines}
-        onFavArm={(t) => { try { (wsRef.current as any)?.chart?.drawings?.setTool?.(t); } catch { /* noop */ } }} />
+        onFavArm={(t) => { try { wsRef.current?.chart?.drawings?.setTool?.(t); } catch { /* noop */ } }} />
       {chart}
     </div>
   );
@@ -668,20 +668,20 @@ export function ChartPositionChips() {
   const acc = useApp((st) => st.activeAccount);
   const sym = useApp((st) => st.activeSymbol);
   const list = useApp((st) => st.positions[st.activeAccount] || EMPTY);
-  const mine = list.filter((p: any) => p.symbol === sym);
+  const mine = list.filter((p) => p.symbol === sym);
   if (!mine.length) return null;
   return (
     <div className="chart-pos-chips" aria-label="Open positions on this chart">
-      {mine.map((p: any) => (
+      {mine.map((p) => (
         <span key={p.ticket} className="chart-pos-chip">
           Open · {p.side === 'buy' ? 'Buy' : 'Sell'} {p.volume} · {p.profit >= 0 ? '+' : ''}{Number(p.profit).toFixed(2)}
           <button type="button" aria-label={`Close ${p.symbol} position`} title="Close position"
             onClick={async () => {
               if (!confirm(`Close ${p.side} ${p.volume} ${p.symbol} at market?`)) return;
-              try { const r: any = await contract.closePosition(acc, p.ticket);
+              try { const r = await contract.closePosition(acc, p.ticket);
                 if (r?.ok === false) throw new Error(r.message || 'refused');
                 toast(`Closed ${p.symbol}`, 'good');
-              } catch (e: any) { toast(`Close failed: ${e.message}`, 'bad'); }
+              } catch (e) { toast(`Close failed: ${(e as { message?: string })?.message}`, 'bad'); }
             }}>✕</button>
         </span>
       ))}
