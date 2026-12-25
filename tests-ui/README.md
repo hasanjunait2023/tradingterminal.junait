@@ -77,6 +77,7 @@ imports and backtests):
 | `ui_remote.mjs` | Remote gateway running (`REMOTE_URL`, TOTP login) |
 | `bench_chart.mjs` | A real GPU on the PC — headless software-render numbers mean little; not a pass/fail gate |
 | `bench_startup_tick.mjs` | Same GPU setup as `bench_chart.mjs`; startup first-paint + synthetic tick-to-paint; fail-closed paper preflight; not a pass/fail gate |
+| `bench_soak.mjs` | Same GPU setup, headed + window visible; long-run soak (default 8h, `--duration`/`--sample-every`/`--tick-ms`/`--bars`), synthetic ticks, periodic heap/FPS/tick-to-paint + leak-slope summary, checkpointed JSON, graceful Ctrl+C; fail-closed paper preflight; not a pass/fail gate |
 | `ui_dbg.mjs` | Debug dump only (console logs + HTML), no assertions, hard-coded port |
 
 `mock_llm.py` is a scripted OpenAI-compatible model used by older AI runs;

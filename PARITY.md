@@ -523,7 +523,7 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 | doctor check for MT5's internal MCP server and AI trading | ✅ present | `doctor.py` |
 | CI on Windows and Linux | 🟡 partial | `.github/workflows/ci.yml` written; not run on GitHub yet; branch protection is his setting (re-audited 2026-12-25: workflow present, push is Boss-tap; stays partial) |
 | Update script with backup and rollback | 🟡 partial | `scripts/update.ps1`, `update.sh`, `tt_engine/updater.py`; the .sh is tested on temp git repos, the .ps1 not yet run on Windows (re-audited 2026-12-25: both scripts + updater.py present; stays partial, Boss-pending) |
-| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs` (FPS/p95/heap, synthetic 10k/100k bars) + `tests-ui/bench_startup_tick.mjs` (startup time-to-first-paint + synthetic tick-to-paint p50/p95 via provider onBar, fail-closed paper preflight; shared stats in `tests-ui/bench_stats.mjs`, unit-tested); both to run on his GPU, numbers not yet measured there; no 8-hour soak script yet (audited 2026-12-24) |
+| Chart performance bench (10k/100k bars) | 🟡 partial | `tests-ui/bench_chart.mjs` (FPS/p95/heap, synthetic 10k/100k bars) + `tests-ui/bench_startup_tick.mjs` (startup time-to-first-paint + synthetic tick-to-paint p50/p95 via provider onBar, fail-closed paper preflight; shared stats in `tests-ui/bench_stats.mjs`, unit-tested) + `tests-ui/bench_soak.mjs` (long-run soak, default 8h configurable, synthetic tick feed via provider onBar, periodic heap/FPS/tick-to-paint sampling, heap leak-slope summary, checkpointed JSON report, graceful stop, same fail-closed paper preflight; pure helpers unit-tested); soak script now exists but none of the three has been run on his GPU yet — numbers still Boss-GPU-pending, stays partial (soak script added 2026-12-25) |
 | BitLocker check in doctor | ✅ present | `doctor.bitlocker_check`: read-only `Get-BitLockerVolume` JSON, `manage-bde -status` fallback, on the data folder's drive; WARN only when Windows says it is not encrypted (or protection is suspended), INFO when it can't tell (no admin, localized output, tools missing), SKIP off Windows; not yet run on his PC |
 
 ## Journal (2026-12-22)
@@ -546,5 +546,5 @@ Ideas re-implemented in our own code. No GPL/AGPL code copied.
 - 🟡 Exness Trader API, CI, update script (.ps1) and chart bench: built, not yet run against the real API, on GitHub or on his PC.
 - ✅ Trade side: news lock and pre-news flatten for own accounts (2026-12-22). Dragging a pending order's line is not offered (adapters cannot change the entry price).
 - ✅ AI: per-route models, sqlite-vec index, `query_journal` reading the weekly reviews (2026-12-22).
-- 🟡 Operations: BitLocker check in doctor built (2026-12-22, to run on his PC); 8-hour soak open.
+- 🟡 Operations: BitLocker check in doctor built (2026-12-22, to run on his PC); 8-hour soak script built (`tests-ui/bench_soak.mjs`, 2026-12-25), the soak run itself still open on his PC.
 - Order flow (recorder, backfill, replay, analytics, Bybit/OKX) is built but not yet checked against the live feeds (blocked in the build sandbox).
