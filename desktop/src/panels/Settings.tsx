@@ -1,14 +1,54 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useDialogFocus } from './dialogFocus';
 import { PanelState, StaleNote, loadError } from './PanelState';
 import { asArray, asRecord, unreadable } from '../lib/payload';
 import { api, isRemote } from '../lib/api';
-import { toast, useApp } from '../lib/store';
+import { toast, useApp, type AccountView } from '../lib/store';
 import { NOTIFY_LABEL, buildNotify, fmtBytes, notifyToForm, restoreConfirmed, type NotifyForm } from './manageRules';
 import { NewsLockRules } from './NewsLockRules';
 import { newsLockProblem } from './newsLock';
 import { riskFormToLoad } from './riskForm';
 import { SETTINGS_SECTIONS, moveSelection, searchSettings } from './navRules';
+
+// Payload shapes for this panel (engine settings routes). Fields the form only
+// passes through (risk/prop rules of an existing account) stay `unknown`:
+// they are echoed back untouched, never read or logged here.
+interface SettingsAccount {
+  id: string; name: string; kind: string; platform: string;
+  login?: number | string; server?: string; color?: string;
+  has_password?: boolean; api_environment?: string; allow_live_trading?: boolean;
+  risk?: unknown; prop?: unknown;
+}
+interface AiProvider { id: string; label: string; key_ref?: string; has_key?: boolean }
+interface SettingsPayload { accounts: SettingsAccount[]; ai?: { providers?: AiProvider[] } }
+/** Risk form state: the account's saved rules plus the exposure-guard fields edited below. */
+type RiskForm = AccountView['risk'] & {
+  max_currency_risk_pct?: number; max_correlated_risk_pct?: number;
+  max_trades_per_day?: number; max_trades_per_symbol_per_day?: number;
+  use_builtin_correlation?: boolean;
+  asset_class_risk_pct?: Record<string, number>;
+  correlation_groups?: Record<string, string[]>;
+  [k: string]: unknown;
+};
+interface RemoteDevice { id: string; name: string; ip: string; approved_ms?: number | null }
+interface RemoteStatus {
+  enabled: boolean; allow_trading: boolean; port: number; host: string;
+  totp_set?: boolean; devices: RemoteDevice[];
+}
+interface RithmicCfg {
+  enabled: boolean; user: string; system_name: string; url: string;
+  app_name: string; app_version: string; password_ref: string; has_password?: boolean;
+}
+interface SignalsCfg { relay_url: string; run_url: string; poll_seconds: number | string; has_token?: boolean }
+interface SaraCfg { relay_url: string; poll_seconds: number | string; has_token?: boolean }
+interface BackupEntry {
+  name: string; created_ms: number; reason: string; db_bytes: number;
+  ok: boolean; integrity?: string; settings?: boolean;
+}
+interface BackupsPayload {
+  backups: BackupEntry[] | null; keep?: number; error?: string;
+  scheduler?: { hour: number; last_error?: string } | null;
+}
 
 // Replacing a saved secret needs the ref typed back (the engine refuses a blind overwrite, SEC-06).
 function confirmReplace(ref: string, exists: boolean): string | null {
@@ -20,7 +60,7 @@ function confirmReplace(ref: string, exists: boolean): string | null {
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
 // the engine (/secrets is write-only); they are never stored in settings.json or shown again.
 export function Settings({ onClose, initialSection }: { onClose: () => void; initialSection?: string }) {
-  const [s, setS] = useState<any>(null);
+  const [s, setS] = useState<SettingsPayload | null>(null);
   const [form, setForm] = useState({ id: '', name: '', kind: 'demo', platform: 'mt5', broker: 'Exness', server: '', login: '', terminal_path: '', color: '#4c8dff', password: '', symbol_map: '',
     api_host: '', api_environment: 'demo', allow_live_trading: false, allowed_symbols: '', api_key: '', private_key: '' });
   const [query, setQuery] = useState('');
@@ -60,7 +100,7 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
   const [keyVal, setKeyVal] = useState('');
   const [providersErr, setProvidersErr] = useState('');
 
-  const load = () => api('/settings').then((r) => {
+  const load = () => api<SettingsPayload>('/settings').then((r) => {
       if (!asRecord(r) || !asArray(r.accounts)) { toast(unreadable('Settings'), 'bad'); return; }
       // Accounts can still be shown, but an unreadable provider list must not
       // masquerade as "no providers" in the AI-keys dropdown below.
@@ -83,7 +123,7 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
       if (form.api_environment === 'live' && !(form.kind === 'live' && form.allow_live_trading)) { toast('Live needs Type live and "Allow live trading" ticked. Use a demo/trial account first', 'bad'); return; }
     } else if (!id || !form.login || !form.server || !form.terminal_path) { toast('Name, login, server and terminal path are required', 'bad'); return; }
     const ref = isApi ? `exness_api:${id}` : `mt5:${id}`;
-    const prev = s?.accounts.find((a: any) => a.id === id);
+    const prev = s?.accounts.find((a) => a.id === id);
     const secretValue = isApi && form.api_key && form.private_key
       ? JSON.stringify({ api_key: form.api_key.trim(), private_key: form.private_key.trim() })
       : (!isApi && form.password ? form.password : '');
@@ -122,21 +162,21 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
       setForm({ ...form, password: '', api_key: '', private_key: '' });
       toast('Account saved. Restart the app to connect it.', 'good');
       load();
-    } catch (e: any) { toast(e.message, 'bad'); }
+    } catch (e) { toast((e as Error).message, 'bad'); }
   }
 
   async function saveKey() {
-    const providers = asArray<any>(s?.ai?.providers);
+    const providers = asArray<AiProvider>(s?.ai?.providers);
     if (!providers) { toast(unreadable('AI providers'), 'bad'); return; }
-    const p = providers.find((x: any) => x.id === keyFor);
+    const p = providers.find((x) => x.id === keyFor);
     if (!p?.key_ref || !keyVal) return;
     const confirm = confirmReplace(p.key_ref, !!p.has_key);
     if (!confirm) { toast('Key not replaced: confirmation did not match', 'bad'); return; }
     try { await api('/secrets', { json: { ref: p.key_ref, value: keyVal, confirm } }); setKeyVal(''); toast(`Key saved for ${p.label}`, 'good'); load(); }
-    catch (e: any) { toast(e.message, 'bad'); }
+    catch (e) { toast((e as Error).message, 'bad'); }
   }
 
-  const f = (k: keyof typeof form) => ({ value: String(form[k] ?? ''), onChange: (e: any) => setForm({ ...form, [k]: e.target.value }) });
+  const f = (k: keyof typeof form) => ({ value: String(form[k] ?? ''), onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value }) });
   return (
     <div className="modal" onClick={onClose}>
       <div ref={cardRef} tabIndex={-1} className="modal-card wide settings-card" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
@@ -175,7 +215,7 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
         <section {...secProps('accounts')}>
         <h3>Accounts</h3>
         <table><tbody>
-          {s?.accounts.map((a: any) => (
+          {s?.accounts.map((a) => (
             <tr key={a.id}><td style={{ color: a.color }}>{a.name}</td><td>{a.kind}</td><td>{a.platform}</td><td>{a.login || ''}</td><td>{a.server}</td>
               <td>{a.platform === 'mt5' ? (a.has_password ? 'password saved' : 'no password') : a.platform === 'exness_api' ? `${a.api_environment ?? 'demo'} · ${a.has_password ? 'API key saved' : 'no API key'}` : ''}</td></tr>
           ))}
@@ -214,7 +254,7 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
         <div className="form-grid">
           <label>Provider<select value={keyFor} onChange={(e) => setKeyFor(e.target.value)}>
             <option value="">{providersErr ? 'providers could not be read' : 'choose…'}</option>
-            {(asArray<any>(s?.ai?.providers) ?? []).filter((p: any) => p.key_ref).map((p: any) => <option key={p.id} value={p.id}>{p.label}{p.has_key ? ' (key saved)' : ''}</option>)}
+            {(asArray<AiProvider>(s?.ai?.providers) ?? []).filter((p) => p.key_ref).map((p) => <option key={p.id} value={p.id}>{p.label}{p.has_key ? ' (key saved)' : ''}</option>)}
           </select></label>
           <label>API key<input type="password" autoComplete="off" value={keyVal} onChange={(e) => setKeyVal(e.target.value)} /></label>
         </div>
@@ -238,10 +278,10 @@ export function Settings({ onClose, initialSection }: { onClose: () => void; ini
 }
 
 /** Per-account risk rules, applied live. The engine refuses anything looser than the ceiling in settings.json. */
-function RiskRules({ accounts }: { accounts: any[] }) {
+function RiskRules({ accounts }: { accounts: SettingsAccount[] }) {
   const live = Object.values(useApp((st) => st.accounts));
   const [id, setId] = useState('');
-  const [r, setR] = useState<any>(null);
+  const [r, setR] = useState<RiskForm | null>(null);
   const [loadedFor, setLoadedFor] = useState('');
   // Load saved rules only when the chosen account changes: a connect or disconnect must not wipe unsaved edits.
   useEffect(() => {
@@ -251,13 +291,13 @@ function RiskRules({ accounts }: { accounts: any[] }) {
   }, [id, live.length]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!r || !accounts.length) return null;
   const num = (k: string, label: string, step = 1, hint = '') => (
-    <label>{label}<input type="number" step={step} min={0} value={r[k] ?? 0} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} />{hint ? <small className="muted">{hint}</small> : null}</label>
+    <label>{label}<input type="number" step={step} min={0} value={(r[k] as number | undefined) ?? 0} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} />{hint ? <small className="muted">{hint}</small> : null}</label>
   );
   const save = async () => {
     const nl = newsLockProblem(r);
     if (nl) { toast(nl, 'bad'); return; }
     try { await api(`/settings/accounts/${encodeURIComponent(id)}/risk`, { method: 'PUT', json: r }); toast('Risk rules saved and active now', 'good'); }
-    catch (e: any) { toast(e.message, 'bad'); }
+    catch (e) { toast((e as Error).message, 'bad'); }
   };
   return (
     <>
@@ -281,10 +321,10 @@ function RiskRules({ accounts }: { accounts: any[] }) {
 
 /** Exposure guard caps (risk if the stops are hit, % of equity; 0 = off). Only tighter than the ceiling is accepted. */
 const ASSET_CLASSES = ['fx', 'metals', 'indices', 'crypto', 'energy', 'other'];
-function ExposureCaps({ r, setR }: { r: any; setR: (x: any) => void }) {
-  const [groups, setGroups] = useState(() => Object.entries(r.correlation_groups || {}).map(([k, v]: any) => `${k}: ${v.join(', ')}`).join('; '));
+function ExposureCaps({ r, setR }: { r: RiskForm; setR: (x: RiskForm) => void }) {
+  const [groups, setGroups] = useState(() => Object.entries(r.correlation_groups || {}).map(([k, v]) => `${k}: ${v.join(', ')}`).join('; '));
   const n = (k: string, label: string, step: number, hint: string) => (
-    <label>{label}<input aria-label={label} type="number" step={step} min={0} value={r[k] ?? 0} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} /><small className="muted">{hint}</small></label>
+    <label>{label}<input aria-label={label} type="number" step={step} min={0} value={(r[k] as number | undefined) ?? 0} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} /><small className="muted">{hint}</small></label>
   );
   const cls = r.asset_class_risk_pct || {};
   const setGroupsText = (t: string) => {
@@ -319,28 +359,28 @@ function ExposureCaps({ r, setR }: { r: any; setR: (x: any) => void }) {
 
 /** Telegram bot token for alert delivery (create a bot with @BotFather; the chat id goes in each alert). */
 function RemoteSettings() {
-  const [st, setSt] = useState<any>(null);
+  const [st, setSt] = useState<RemoteStatus | null>(null);
   const [setup, setSetup] = useState<{ secret: string; otpauth: string } | null>(null);
   const [loadErr, setLoadErr] = useState('');
-  const load = () => api<any>('/remote/status').then((d) => { setSt(d); setLoadErr(''); })
+  const load = () => api<RemoteStatus>('/remote/status').then((d) => { setSt(d); setLoadErr(''); })
     .catch((e) => setLoadErr(loadError('Remote access settings', e)));
   useEffect(() => { load(); }, []);
   if (isRemote()) return null; // remote access is managed on the PC only
   if (!st) return loadErr
     ? <><h4>Remote access (phone and browser through Tailscale)</h4><PanelState message={loadErr} onRetry={load} /></>
     : null;
-  const save = async (patch: any) => {
+  const save = async (patch: Partial<RemoteStatus>) => {
     const { totp_set, devices, ...cfg } = { ...st, ...patch };
     try { await api('/settings/remote', { method: 'PUT', json: cfg }); setSt({ ...st, ...patch }); toast('Saved. Restart the app to apply.', 'good'); }
-    catch (e: any) { toast(e.message, 'bad'); }
+    catch (e) { toast((e as Error).message, 'bad'); }
   };
   const makeSecret = async (rotate: boolean) => {
     if (rotate && !window.confirm('Replace the authenticator secret? Every remote device is signed out.')) return;
     try { setSetup(await api(`/remote/setup${rotate ? '?rotate=true' : ''}`, { method: 'POST' })); load(); }
-    catch (e: any) { toast(e.message, 'bad'); }
+    catch (e) { toast((e as Error).message, 'bad'); }
   };
   const act = async (id: string, what: 'approve' | 'revoke') => {
-    try { await api(`/remote/devices/${id}/${what}`, { method: 'POST' }); load(); } catch (e: any) { toast(e.message, 'bad'); }
+    try { await api(`/remote/devices/${id}/${what}`, { method: 'POST' }); load(); } catch (e) { toast((e as Error).message, 'bad'); }
   };
   return (
     <>
@@ -364,7 +404,7 @@ function RemoteSettings() {
       )}
       {st.devices.length > 0 && (
         <table><thead><tr><th>Device</th><th>From</th><th>State</th><th /></tr></thead><tbody>
-          {st.devices.map((d: any) => (
+          {st.devices.map((d) => (
             <tr key={d.id}><td title={d.name}>{d.name.slice(0, 40)}</td><td>{d.ip}</td><td>{d.approved_ms ? 'approved' : 'pending'}</td>
               <td>{!d.approved_ms && <button onClick={() => act(d.id, 'approve')}>Approve</button>} <button className="danger" onClick={() => act(d.id, 'revoke')}>Remove</button></td></tr>
           ))}
@@ -375,16 +415,16 @@ function RemoteSettings() {
 }
 
 function RithmicSettings() {
-  const [cfg, setCfg] = useState<any>(null);
+  const [cfg, setCfg] = useState<RithmicCfg | null>(null);
   const [pw, setPw] = useState('');
   const [loadErr, setLoadErr] = useState('');
-  const load = () => api<any>('/settings').then((s) => { setCfg(s.rithmic); setLoadErr(''); })
+  const load = () => api<{ rithmic: RithmicCfg }>('/settings').then((s) => { setCfg(s.rithmic); setLoadErr(''); })
     .catch((e) => setLoadErr(loadError('Rithmic settings', e)));
   useEffect(() => { load(); }, []);
   if (!cfg) return loadErr
     ? <><h4>Rithmic (CME futures order flow, read-only)</h4><PanelState message={loadErr} onRetry={load} /></>
     : null;
-  const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
+  const set = <K extends keyof RithmicCfg>(k: K, v: RithmicCfg[K]) => setCfg({ ...cfg, [k]: v } as RithmicCfg);
   const save = async () => {
     try {
       const { has_password, ...body } = cfg;
@@ -395,7 +435,7 @@ function RithmicSettings() {
         await api('/secrets', { json: { ref: cfg.password_ref, value: pw, confirm } }); setPw(''); setCfg({ ...cfg, has_password: true });
       }
       toast('Rithmic settings saved. Reopen the order-flow stream to use them.', 'good');
-    } catch (e: any) { toast(e.message, 'bad'); }
+    } catch (e) { toast((e as Error).message, 'bad'); }
   };
   return (
     <>
@@ -416,23 +456,23 @@ function RithmicSettings() {
 
 /** Seating Time signals: n8n is the brain, the terminal displays + triggers (top-bar strip). */
 function SignalsSettings() {
-  const [cfg, setCfg] = useState<any>(null);
+  const [cfg, setCfg] = useState<SignalsCfg | null>(null);
   const [token, setToken] = useState('');
   const [loadErr, setLoadErr] = useState('');
-  const load = () => api<any>('/settings').then((s) => { setCfg(s.signals); setLoadErr(''); })
+  const load = () => api<{ signals: SignalsCfg }>('/settings').then((s) => { setCfg(s.signals); setLoadErr(''); })
     .catch((e) => setLoadErr(loadError('Signals settings', e)));
   useEffect(() => { load(); }, []);
   if (!cfg) return loadErr
     ? <><h4>Signals — Seating Time (n8n)</h4><PanelState message={loadErr} onRetry={load} /></>
     : null;
-  const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
+  const set = <K extends keyof SignalsCfg>(k: K, v: SignalsCfg[K]) => setCfg({ ...cfg, [k]: v } as SignalsCfg);
   const save = async () => {
     try {
       const { has_token, ...body } = cfg;
       await api('/settings/signals', { method: 'PUT', json: { ...body, poll_seconds: Number(body.poll_seconds) || 5 } });
       if (token) { await api('/secrets', { json: { ref: 'signals:relay', value: token } }); setToken(''); setCfg({ ...cfg, has_token: true }); }
       toast('Signals settings saved', 'good');
-    } catch (e: any) { toast(e.message, 'bad'); }
+    } catch (e) { toast((e as Error).message, 'bad'); }
   };
   return (
     <>
@@ -453,16 +493,16 @@ function SignalsSettings() {
  * Boss pastes the relay base URL + token here; token goes to Windows Credential
  * Manager (write-only), never settings.json. Empty URL = bridge off, queue local. */
 function SaraSettings() {
-  const [cfg, setCfg] = useState<any>(null);
+  const [cfg, setCfg] = useState<SaraCfg | null>(null);
   const [token, setToken] = useState('');
   const [loadErr, setLoadErr] = useState('');
-  const load = () => api<any>('/settings').then((s) => { setCfg(s.sara); setLoadErr(''); })
+  const load = () => api<{ sara: SaraCfg }>('/settings').then((s) => { setCfg(s.sara); setLoadErr(''); })
     .catch((e) => setLoadErr(loadError('Sara settings', e)));
   useEffect(() => { load(); }, []);
   if (!cfg) return loadErr
     ? <><h4>Sara bridge</h4><PanelState message={loadErr} onRetry={load} /></>
     : null;
-  const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
+  const set = <K extends keyof SaraCfg>(k: K, v: SaraCfg[K]) => setCfg({ ...cfg, [k]: v } as SaraCfg);
   const save = async () => {
     try {
       const confirm = token ? confirmReplace('sara:relay', !!cfg.has_token) : '';
@@ -474,7 +514,7 @@ function SaraSettings() {
         setToken(''); setCfg({ ...cfg, has_token: true });
       }
       toast('Sara settings saved', 'good');
-    } catch (e: any) { toast(e.message, 'bad'); }
+    } catch (e) { toast((e as Error).message, 'bad'); }
   };
   return (
     <>
@@ -506,7 +546,7 @@ function TelegramKey() {
     const confirm = confirmReplace('telegram:bot', has);
     if (!confirm) { toast('Token not replaced: confirmation did not match', 'bad'); return; }
     try { await api('/secrets', { json: { ref: 'telegram:bot', value: val, confirm } }); setVal(''); setHas(true); setHasErr(''); toast('Telegram bot token saved', 'good'); }
-    catch (e: any) { toast(e.message, 'bad'); }
+    catch (e) { toast((e as Error).message, 'bad'); }
   };
   return (
     <>
@@ -528,7 +568,7 @@ function NotifySettings() {
   const [err, setErr] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [loadErr, setLoadErr] = useState('');
-  const load = () => api<any>('/settings/notify').then((n) => { setF(notifyToForm(n)); setLoadErr(''); })
+  const load = () => api<unknown>('/settings/notify').then((n) => { setF(notifyToForm(n)); setLoadErr(''); })
     .catch((e) => setLoadErr(loadError('Notification settings', e)));
   useEffect(() => { load(); }, []);
   if (!f) return loadErr
@@ -546,7 +586,7 @@ function NotifySettings() {
     if (!r.ok) { setErr(r.errors); toast('Check the highlighted fields', 'bad'); return; }
     setBusy(true);
     try { setF(notifyToForm(await api('/settings/notify', { method: 'PUT', json: r.body }))); toast('Notification settings saved', 'good'); }
-    catch (e: any) { toast(`Notifications: ${e.message}`, 'bad'); }
+    catch (e) { toast(`Notifications: ${(e as Error).message}`, 'bad'); }
     finally { setBusy(false); }
   };
   return (
@@ -576,15 +616,15 @@ function NotifySettings() {
 
 /** Database and settings backups (engine backup.py): list, back up now, restore with a typed confirm. */
 function BackupSettings() {
-  const [d, setD] = useState<any>(null);
+  const [d, setD] = useState<BackupsPayload | null>(null);
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [word, setWord] = useState('');
   const [withSettings, setWithSettings] = useState(false);
   const [restored, setRestored] = useState<string | null>(null);
   const remote = isRemote();
-  const load = () => api<any>('/backups').then((r) => {
-      const backups = asArray(r?.backups);
+  const load = () => api<BackupsPayload>('/backups').then((r) => {
+      const backups = asArray<BackupEntry>(r?.backups);
       // unreadable list must not read as "No backups yet"
       setD(backups ? { ...r, backups } : { error: unreadable('Backups'), backups: null });
     }).catch((e) => setD({ error: loadError('Backups', e), backups: null }));
@@ -592,8 +632,8 @@ function BackupSettings() {
   if (!d) return null;
   const now = async () => {
     setBusy(true);
-    try { const b = await api<any>('/backups', { method: 'POST' }); toast(`Backup ${b?.name ?? ''} made`, 'good'); load(); }
-    catch (e: any) { toast(`Backup: ${e.message}`, 'bad'); }
+    try { const b = await api<{ name?: string }>('/backups', { method: 'POST' }); toast(`Backup ${b?.name ?? ''} made`, 'good'); load(); }
+    catch (e) { toast(`Backup: ${(e as Error).message}`, 'bad'); }
     finally { setBusy(false); }
   };
   const restore = async () => {
@@ -604,7 +644,7 @@ function BackupSettings() {
       setRestored(restoring); setRestoring(null); setWord('');
       toast('Backup restored. Restart the app now.', 'good');
       load();
-    } catch (e: any) { toast(`Restore: ${e.message}`, 'bad'); }
+    } catch (e) { toast(`Restore: ${(e as Error).message}`, 'bad'); }
     finally { setBusy(false); }
   };
   const sched = d.scheduler;
@@ -621,7 +661,7 @@ function BackupSettings() {
       <table className="backups">
         <thead><tr><th>Made</th><th>Why</th><th>Size</th><th>Check</th><th>Settings</th><th /></tr></thead>
         <tbody>
-          {(d.backups ?? []).map((b: any) => (
+          {(d.backups ?? []).map((b) => (
             <tr key={b.name}>
               <td title={b.name}>{when(b.created_ms)}</td><td>{b.reason}</td><td>{fmtBytes(b.db_bytes)}</td>
               <td className={b.ok ? 'good' : 'bad'} title={b.integrity}>{b.ok ? 'OK' : b.integrity || 'failed'}</td>
