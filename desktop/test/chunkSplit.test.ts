@@ -114,3 +114,35 @@ test('chunk split: ticket settings modes and journal shots load on demand, hosts
   assert.ok(!/^import '\.\/lib\/journalShots'/m.test(main), 'journalShots must not be statically imported');
   assert.ok(main.includes("key: 'journal-shots'"), 'a failed journal-shots load is surfaced, not silent');
 });
+
+test('chunk split: lazy Settings + ticket settings modes have boundary + retry, dialog contract kept', () => {
+  // 2026-12-25 (chunk-split2 review P3): Settings had only
+  // <Suspense fallback={null}> in TopBar, so a chunk-load failure threw to
+  // the app-level boundary and blanked the terminal; the ticket settings
+  // modes' panel-boundary Retry remounted the same cached rejected lazy.
+  const lazyChunk = read('../src/panels/LazyChunk.tsx');
+  const ticket = read('../src/panels/OrderTicket.tsx');
+  // Shared boundary: catches the lazy throw, transitions via the
+  // runtime-tested model, retry builds a FRESH lazy per attempt.
+  assert.ok(lazyChunk.includes('getDerivedStateFromError'), 'boundary catches the lazy chunk throw');
+  assert.ok(lazyChunk.includes('chunkLoadRetry(this.state)'), 'boundary transitions via the runtime-tested model');
+  assert.ok(lazyChunk.includes('useMemo(() => lazy(load), [attempt])'), 'retry recreates the lazy component per attempt');
+  assert.ok(lazyChunk.includes('onRetry={setAttempt}'), 'boundary retry hands LazyChunk the next attempt');
+  // Settings modal: failure card with Retry/Close, dialog contract kept,
+  // honest loading fallback instead of blank null.
+  assert.ok(topBar.includes('<LazyChunk key={settings} name="Settings" load={loadSettings}'),
+    'TopBar opens Settings through the boundary wrapper');
+  assert.ok(topBar.includes('Settings could not be loaded'), 'failure card says so honestly');
+  assert.ok(topBar.includes('Retry loading settings'), 'failure card offers retry');
+  assert.ok(topBar.includes('Loading settings'), 'honest loading fallback while the chunk loads');
+  assert.ok(topBar.includes('useDialogFocus(cardRef, onClose)'), 'fallback keeps focus trap + Escape');
+  assert.ok(topBar.includes('role="dialog" aria-modal="true"'), 'fallback is a modal dialog');
+  assert.ok(!topBar.includes('fallback={null}'), 'no blank fallback left for Settings');
+  // Ticket settings modes: same seam, inline recoverable card per mode.
+  for (const label of ['Hotkey settings could not be loaded', 'Retry loading hotkey settings',
+    'One-click settings could not be loaded', 'Retry loading one-click settings']) {
+    assert.ok(ticket.includes(label), `ticket failure card: ${label}`);
+  }
+  assert.ok(ticket.includes('load={loadHotkeySettings}') && ticket.includes('load={loadOneClickSettings}'),
+    'ticket modes load through the boundary wrapper');
+});
