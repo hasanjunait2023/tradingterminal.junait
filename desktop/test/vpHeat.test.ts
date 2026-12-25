@@ -2,8 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   VP_HEAT_MAX_CELLS, VP_HEAT_MAX_COLS, VP_HEAT_MAX_ROWS,
-  parseOfMode, rasterizeVpHeat, vpHeatCellAt, vpHeatGrid, vpHeatHoverLines,
-  vpHeatIntensity,
+  parseOfMode, rasterizeVpHeat, vpBadge, vpHeatCellAt, vpHeatGrid, vpHeatHoverLines,
+  vpHeatIntensity, vpLegendLabel,
 } from '../src/orderflow/vpHeat.ts';
 import { heatPalette } from '../src/orderflow/model.ts';
 import { classifyBook } from '../src/orderflow/bookmap.ts';
@@ -157,19 +157,35 @@ describe('vp heat: hover labelling (real vs proxy)', () => {
   it('crypto venue: exact cell + REAL badge', () => {
     const [a, b] = vpHeatHoverLines(cell, classifyBook('binance-futures', 'BTCUSDT'), 2);
     assert.match(a, /101\.00 · traded 60 exact \(bid 30 x ask 30\)/);
-    assert.match(b, /REAL BOOK · Binance USD-M futures BTCUSDT/);
+    assert.match(b, /REAL VOLUME · Binance USD-M futures BTCUSDT/); // traded cells, never BOOK wording
+    assert.doesNotMatch(b, /\bBOOK\b/);
   });
   it('FX/gold futures: exact cell + PROXY badge, never reads as spot', () => {
     const [a, b] = vpHeatHoverLines(cell, classifyBook('rithmic', 'GC', { chart: 'XAUUSD' }), 2);
     assert.match(a, /traded 60 exact/);
-    assert.match(b, /PROXY BOOK · GC futures via Rithmic/);
+    assert.match(b, /PROXY VOLUME · GC futures via Rithmic/);
+    assert.doesNotMatch(b, /\bBOOK\b/);
   });
   it('merged columns and missing cells are said plainly', () => {
     const bars = Array.from({ length: 30 }, (_, i) => bar(i, [100, 1, 1]));
     const gm = vpHeatGrid(bars, 100, 1, 3, 10);
     const [, b] = vpHeatHoverLines(vpHeatCellAt(gm, 0, 100), null, 2);
-    assert.match(b, /BOOK SOURCE UNKNOWN · column sums 3 bars, value is exact total/);
+    assert.match(b, /VOLUME SOURCE UNKNOWN · column sums 3 bars, value is exact total/);
     const [a2] = vpHeatHoverLines(null, null, 2);
     assert.match(a2, /No footprint bar here/);
+  });
+});
+
+describe('vp heat: badge + legend wording', () => {
+  it('vpBadge keeps kind/venue truth, swaps BOOK for VOLUME in every kind', () => {
+    assert.equal(vpBadge(classifyBook('binance-futures', 'BTCUSDT')), 'REAL VOLUME · Binance USD-M futures BTCUSDT');
+    assert.match(vpBadge(classifyBook('sim', 'SIMBTC')), /^SIMULATED VOLUME · /);
+    assert.match(vpBadge(classifyBook('replay', 'sess1')), /^REPLAY VOLUME · /);
+    assert.equal(vpBadge(null), 'VOLUME SOURCE UNKNOWN');
+  });
+  it('vpLegendLabel: exact scale, merge factor only when columns sum bars', () => {
+    assert.equal(vpLegendLabel(1234.5, 1), 'traded vol/bar cell 0 \u2192 1,234.5 (p97, saturates above; hover = exact)');
+    assert.match(vpLegendLabel(10, 3), /columns sum 3 bars$/);
+    assert.doesNotMatch(vpLegendLabel(Number.NaN, 1), /NaN/);
   });
 });

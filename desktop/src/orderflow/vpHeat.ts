@@ -8,7 +8,7 @@
 //
 // Honest labelling: the cells inherit the stream's kind — real traded volume
 // on a crypto venue, futures-proxy volume for FX/gold (GC/6E…), sim/replay as
-// labelled. Hover always shows the exact bid/ask cell and the book badge, and
+// labelled. Hover always shows the exact bid/ask cell and the volume badge, and
 // says when columns merge several bars (display aggregation, volume preserved).
 
 import { fmtExactQty, type BookInfo } from './bookmap.ts';
@@ -171,11 +171,27 @@ export function vpHeatCellAt(grid: VpHeatGrid, col: number, price: number): VpHe
   return { t: grid.colTimes[col], bars: grid.colBars[col], price: rowPrice, bid, ask, total: bid + ask };
 }
 
+/** Badge wording for VP-heat mode: the cells are TRADED volume, not resting
+ *  orders, so the corner/panel badge must not say BOOK (a screenshot would
+ *  read as depth). Same kind + venue/symbol truth, volume noun. */
+export function vpBadge(book: BookInfo | null): string {
+  if (!book) return 'VOLUME SOURCE UNKNOWN';
+  return book.badge.replace(/\bBOOK\b/, 'VOLUME');
+}
+
+/** Legend caption for the VP-heat scale: exact top-of-scale traded size (p97),
+ *  merge factor when columns sum bars. Pure so OrderFlow can cache label +
+ *  measured width per (scale, merged) instead of rebuilding/measuring per frame. */
+export function vpLegendLabel(scale: number, merged: number): string {
+  return `traded vol/bar cell 0 → ${fmtExactQty(scale)} (p97, saturates above; hover = exact)` +
+    (merged > 1 ? ` · columns sum ${merged} bars` : '');
+}
+
 /** Two hover lines: exact traded cell first, then the honest stream kind
  *  (real venue volume vs FX/gold futures proxy vs sim/replay) and, when
  *  columns merge bars, that the value is the summed exact total. */
 export function vpHeatHoverLines(cell: VpHeatCell | null, book: BookInfo | null, dec: number): [string, string] {
-  const kind = book ? book.badge : 'BOOK SOURCE UNKNOWN';
+  const kind = vpBadge(book);
   if (!cell) return ['No footprint bar here (outside the loaded bars)', kind];
   const time = new Date(cell.t).toTimeString().slice(0, 8);
   const merged = cell.bars > 1 ? ` · column sums ${cell.bars} bars, value is exact total` : '';

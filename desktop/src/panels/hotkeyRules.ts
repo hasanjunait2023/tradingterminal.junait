@@ -118,17 +118,48 @@ export function bindingConflict(combo: string, action: HotkeyAction, bindings: H
   return null;
 }
 
-/** Read stored bindings: only known actions with a usable, non-conflicting combo survive. */
-export function parseBindings(raw: string | null | undefined): HotkeyBindings {
-  let j: any = {};
-  try { j = raw ? JSON.parse(raw) : {}; } catch { j = {}; }
-  if (!j || typeof j !== 'object' || Array.isArray(j)) return {};
-  const out: HotkeyBindings = {};
-  for (const a of HOTKEY_ACTIONS) {
-    const v = typeof j[a.id] === 'string' ? normalizeCombo(j[a.id]) : null;
-    if (v && !bindingConflict(v, a.id, out)) out[a.id] = v;
+export interface DroppedBinding { action: string; label: string; combo: string; reason: string }
+
+/** Read stored bindings: only known actions with a usable, non-conflicting combo survive.
+ *  Anything dropped is REPORTED (never silently): a trader whose stored key stopped
+ *  working — e.g. a combo that became reserved in an update — must be told which
+ *  binding went and why, or the key just feels dead. */
+export function parseBindingsReport(raw: string | null | undefined): { bindings: HotkeyBindings; dropped: DroppedBinding[] } {
+  const dropped: DroppedBinding[] = [];
+  if (raw == null || raw === '') return { bindings: {}, dropped };
+  let j: any;
+  try { j = JSON.parse(raw); } catch {
+    return { bindings: {}, dropped: [{ action: '(all)', label: 'All hotkey bindings', combo: '', reason: 'the stored bindings could not be read' }] };
   }
-  return out;
+  if (!j || typeof j !== 'object' || Array.isArray(j)) {
+    return { bindings: {}, dropped: [{ action: '(all)', label: 'All hotkey bindings', combo: '', reason: 'the stored bindings were not a binding list' }] };
+  }
+  const out: HotkeyBindings = {};
+  const known = new Set<string>(HOTKEY_ACTIONS.map((a) => a.id));
+  for (const a of HOTKEY_ACTIONS) {
+    if (!(a.id in j)) continue;
+    const label = a.label.split(':')[0]!.split(' (')[0]!;
+    const v = typeof j[a.id] === 'string' ? normalizeCombo(j[a.id]) : null;
+    if (!v) { dropped.push({ action: a.id, label, combo: String(j[a.id] ?? ''), reason: 'not a key combination' }); continue; }
+    const conflict = bindingConflict(v, a.id, out);
+    if (conflict) { dropped.push({ action: a.id, label, combo: v, reason: conflict }); continue; }
+    out[a.id] = v;
+  }
+  for (const k of Object.keys(j)) {
+    if (!known.has(k)) dropped.push({ action: k, label: k, combo: typeof j[k] === 'string' ? j[k] : '', reason: 'unknown hotkey action' });
+  }
+  return { bindings: out, dropped };
+}
+
+export function parseBindings(raw: string | null | undefined): HotkeyBindings {
+  return parseBindingsReport(raw).bindings;
+}
+
+/** One user-visible line for dropped stored bindings, or null when none dropped. */
+export function droppedBindingsNotice(dropped: readonly DroppedBinding[]): string | null {
+  if (!dropped.length) return null;
+  const parts = dropped.map((d) => `${d.label}${d.combo ? ` (${d.combo})` : ''}: ${d.reason}`);
+  return `Trading hotkey binding${dropped.length > 1 ? 's' : ''} not loaded — ${parts.join('; ')}. Rebind in Order → Trading hotkeys; nothing is armed by this.`;
 }
 
 /** Which action a key event triggers, if any (auto-repeat never triggers anything). */
