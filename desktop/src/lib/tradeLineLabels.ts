@@ -28,18 +28,25 @@ const LEGACY_TRADE_LABELS = [
   /^(Open position|Open SL|Open TP|Preparing)\b/,
 ];
 
-export function isTradeLineDrawing(d: any): boolean {
+interface DrawingLike {
+  id?: unknown; type?: unknown;
+  props?: { tt?: unknown } | null;
+  text?: string | { value?: unknown } | null;
+}
+
+export function isTradeLineDrawing(d: unknown): boolean {
   if (!d || typeof d !== 'object') return false;
-  if (TRADE_LINE_MARKS.includes(d.props?.tt)) return true;
+  const drawing = d as DrawingLike;
+  if (TRADE_LINE_MARKS.includes(drawing.props?.tt as typeof TRADE_LINE_MARKS[number])) return true;
   // Legacy persisted lines may have lost props; their exact generated label
   // on an hline is reserved for trade lines (never a Boss drawing label).
-  const label = typeof d.text === 'string' ? d.text : d.text?.value;
-  return d.type === 'hline' && typeof label === 'string'
+  const label = typeof drawing.text === 'string' ? drawing.text : drawing.text?.value;
+  return drawing.type === 'hline' && typeof label === 'string'
     && LEGACY_TRADE_LABELS.some((re) => re.test(label.trim()));
 }
 
-export function isPhantomTradeLine(d: any, ownedIds: ReadonlySet<string>): boolean {
-  return isTradeLineDrawing(d) && !ownedIds.has(d.id);
+export function isPhantomTradeLine(d: unknown, ownedIds: ReadonlySet<string>): boolean {
+  return isTradeLineDrawing(d) && !ownedIds.has((d as DrawingLike).id as string);
 }
 
 /** Strip trade lines from a captured workspace/tab document before saving,
