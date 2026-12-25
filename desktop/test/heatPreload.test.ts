@@ -61,3 +61,34 @@ test('preload: snapshot cap still bounds held columns', () => {
   m.load(state({ heatmap: many, heat_preload: { kind: 'recorded', session: 'S1', cols: 4000, from_ms: 1000, to_ms: 1000 + 3999 * 500 } }));
   assert.equal(m.heat.length, OrderFlowModel.MAX_HEAT);
 });
+
+test('preload badge: count is held preloaded columns, ageing out as live columns splice in', async () => {
+  const { preloadBadgeLabel } = await import('../src/orderflow/model.ts');
+  const m = new OrderFlowModel();
+  // Snapshot fills the heat window: first 3 columns preloaded, rest live.
+  // Engine-reported cols (999) deliberately disagrees with what is held.
+  const many = Array.from({ length: OrderFlowModel.MAX_HEAT }, (_, i) => col(1000 + i * 500));
+  m.load(state({ heatmap: many, heat_preload: { kind: 'recorded', session: 'S1', cols: 999, from_ms: 1000, to_ms: 2000 } }));
+  assert.equal(m.preloadColsLeft, 3);
+  assert.equal(preloadBadgeLabel(m.preloadColsLeft), '+3 preloaded recorded cols');
+  const next = 1000 + OrderFlowModel.MAX_HEAT * 500;
+  m.apply({ key: 'k', col: col(next) }); // splices out the oldest preloaded column
+  assert.equal(m.preloadColsLeft, 2);
+  m.apply({ key: 'k', col: col(next + 500) });
+  m.apply({ key: 'k', col: col(next + 1000) });
+  assert.equal(m.preloadColsLeft, 0);
+  assert.equal(preloadBadgeLabel(m.preloadColsLeft), null); // badge clears, never "+999" forever
+  m.apply({ key: 'k', col: col(next + 1500) }); // live columns ageing out never go negative
+  assert.equal(m.preloadColsLeft, 0);
+});
+
+test('preload badge: duplicate-time live resend of a preloaded column drops the count', () => {
+  const m = new OrderFlowModel();
+  m.load(state({ heatmap: [col(1000), col(1500)], heat_preload: { kind: 'recorded', session: 'S1', cols: 2, from_ms: 1000, to_ms: 1500 } }));
+  assert.equal(m.preloadColsLeft, 2);
+  m.ingestCol({ t: 1500, base: 97, step: 1, sizes: [0, 0, 9, 0, 3] }); // duplicate-time resend replaces newest, unmarked
+  assert.equal(m.preloadColsLeft, 1);
+  // a reload without preload resets the count with the columns
+  m.load(state());
+  assert.equal(m.preloadColsLeft, 0);
+});

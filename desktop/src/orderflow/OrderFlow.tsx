@@ -6,7 +6,7 @@ import { api, onEvent, watchOrderFlow } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { bannerText, loadMappings, resolveFollow, type OfMapping } from './symbolMap';
 import { MappingTable } from './MappingTable';
-import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percentile, tpoProfiles, type FpBar } from './model';
+import { OrderFlowModel, TPO_LETTERS, decimalsFor, fmtQty, heatPalette, percentile, preloadBadgeLabel, tpoProfiles, type FpBar } from './model';
 import { CLUSTER_MODES, barDerived, deltaPct, parseClusterMode, sourceLabel, unfinishedEdges, type ClusterMode } from './footprint';
 import { FX_DEFAULT, drawFootprintOverlay, drawWalls, type FxSettings } from './analytics';
 import { FlowTools, useFx } from './FlowTools';
@@ -161,6 +161,7 @@ export function OrderFlowPanel() {
 
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const preloadBadge = useRef<HTMLSpanElement>(null); // text synced from the RAF loop, never React state per column
   const model = useRef(new OrderFlowModel());
   const view = useRef<View>({ rowH: 14, center: NaN, follow: true, msPerPx: 250, timeOff: 0, barW: 110, barOff: 0, vpCols: 160, scaleVer: 0, scaleKey: '', scaleSymbol: '' });
   const tapeProxyFor = following && resolution.kind === 'mapped' && resolution.mapping.proxy ? resolution.chart : null;
@@ -260,7 +261,7 @@ export function OrderFlowPanel() {
     const off = document.createElement('canvas');
     const offCtx = off.getContext('2d')!;
     const heatCache: HeatCache = { key: '', raster: null, img: null, scale: 1, scaleAt: '', scratch: newHeatScratch(), smoothed: false, stride: 1, profKey: '', profSession: null, profVisible: null, profLabel: '', vpKey: '', vpGrid: null, vpRaster: null, vpImg: null, offOwner: '' };
-    let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1, staleLabel = '';
+    let raf = 0, lastDraw = 0, w = 0, h = 0, dpr = 1, staleLabel = '', preloadLeft = -1;
     const resize = () => {
       const r = hostEl.getBoundingClientRect();
       dpr = window.devicePixelRatio || 1;
@@ -283,6 +284,15 @@ export function OrderFlowPanel() {
       const stale = staleOf(model.current);
       if (stale.label !== staleLabel && (stale.stale !== (staleLabel !== '') || ts - lastDraw > 1000)) {
         staleLabel = stale.label; ui.current.dirty = true;
+      }
+      // Preload badge: remaining preloaded columns, synced straight to the span
+      // when the count moves (a column ageing out), no React state per column.
+      // Clears itself once the prime has fully aged out of the heat window.
+      const left = model.current.preloadColsLeft;
+      if (left !== preloadLeft) {
+        preloadLeft = left;
+        const el = preloadBadge.current, label = preloadBadgeLabel(left);
+        if (el) { el.textContent = label ?? ''; el.style.display = label ? '' : 'none'; }
       }
       if (!ui.current.dirty && !live) return;
       ui.current.dirty = false; lastDraw = ts;
@@ -424,8 +434,10 @@ export function OrderFlowPanel() {
         <button className={showDepth ? 'on' : ''} onClick={() => setShowDepth(!showDepth)} title="Depth-history strip under the heatmap: total resting bid vs ask size in the visible band over time">Depth history</button>
         {book ? <span className={`of-book-badge of-book-${book.kind}`} title={mode === 'vpheat' ? `${book.detail} VP-heat cells are traded volume from that stream, not resting orders.` : book.detail}>{mode === 'vpheat' ? vpBadge(book) : book.badge}</span> : null}
         {mode === 'heatmap' && model.current.preload ? (
-          <span className="muted" title={`Depth history before the live columns was preloaded from the recorded session ${model.current.preload.session} — the real venue book as recorded, sampled before this panel opened. Hover a column to see whether it is preloaded or live.`}>
-            +{model.current.preload.cols} preloaded recorded cols
+          <span ref={preloadBadge} className="muted"
+            style={model.current.preloadColsLeft > 0 ? undefined : { display: 'none' }}
+            title={`Depth history before the live columns was preloaded from the recorded session ${model.current.preload.session} — the real venue book as recorded, sampled before this panel opened. The count is preloaded columns still in the window; it drops as live columns age them out. Hover a column to see whether it is preloaded or live.`}>
+            {preloadBadgeLabel(model.current.preloadColsLeft) ?? ''}
           </span>) : null}
         <button className={showTape ? 'on' : ''} onClick={() => setShowTape(!showTape)} title="Smart Tape: filtered time & sales — clustered big prints, absorption hints, tape speed (ATAS-style)">Smart tape</button>
         <span className={tone} title={model.current.detail}>{busy ? 'loading…' : status}</span>

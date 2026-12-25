@@ -10,6 +10,13 @@ export interface FpBar {
 }
 export interface HeatCol { t: number; base: number; step: number; sizes: number[]; depth?: number[]; pre?: boolean } // depth: [mid, bidTotal, askTotal] in band; pre: preloaded recorded column, not live-sampled
 export interface HeatPreload { kind: string; session: string; cols: number; fromMs: number; toMs: number }
+
+/** Panel-bar badge for the preload prime: remaining held preloaded columns, or
+ *  null once they have all aged out (the badge clears instead of showing the
+ *  initial prime count forever). */
+export function preloadBadgeLabel(colsLeft: number): string | null {
+  return colsLeft > 0 ? `+${colsLeft} preloaded recorded cols` : null;
+}
 export interface Dot { t: number; price: number; qty: number; buy: boolean }
 export interface BookSide { prices: number[]; sizes: number[] }
 export interface ReplayClockView { now: number; at: number; speed: number; paused: boolean } // session ms at wall ms `at`
@@ -25,6 +32,10 @@ export class OrderFlowModel {
   /** Recorded depth-history columns the engine primed at open (real venue book,
    *  sampled before this panel opened). Null when the heatmap is live-only. */
   preload: HeatPreload | null = null;
+  /** Preloaded columns still held in `heat` (the badge count). Maintained in
+   *  ingestCol as columns splice out / are replaced — preload.cols is the
+   *  initial prime size and goes stale as live columns age the prime out. */
+  preloadColsLeft = 0;
   dots: Dot[] = [];
   liqs: Liq[] = [];
   bids: BookSide = { prices: [], sizes: [] };
@@ -105,6 +116,7 @@ export class OrderFlowModel {
           cols: Number(hp.cols) || 0, fromMs: hp.from_ms, toMs: hp.to_ms }
       : null;
     this.heat = [];
+    this.preloadColsLeft = 0;
     for (const c of (st.heatmap || []).slice(-OrderFlowModel.MAX_HEAT)) {
       // Columns at/before the preload horizon are the recorded prime; anything
       // newer in the snapshot was live-sampled by the already-running stream.
@@ -166,10 +178,19 @@ export class OrderFlowModel {
     if (!Number.isFinite(col.t)) return false; // NaN time would break the sorted window
     const last = this.heat[this.heat.length - 1];
     if (last && col.t < last.t) return false;
-    if (last && col.t === last.t) this.heat[this.heat.length - 1] = col;
-    else {
+    if (last && col.t === last.t) {
+      if (last.pre && !col.pre) this.preloadColsLeft--;
+      else if (!last.pre && col.pre) this.preloadColsLeft++;
+      this.heat[this.heat.length - 1] = col;
+    } else {
       this.heat.push(col);
-      if (this.heat.length > OrderFlowModel.MAX_HEAT) this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT);
+      if (col.pre) this.preloadColsLeft++;
+      if (this.heat.length > OrderFlowModel.MAX_HEAT) {
+        // Each column is counted once on the way out, so this stays amortised O(1).
+        for (const gone of this.heat.splice(0, this.heat.length - OrderFlowModel.MAX_HEAT)) {
+          if (gone.pre) this.preloadColsLeft--;
+        }
+      }
     }
     this.heatRev++;
     return true;
