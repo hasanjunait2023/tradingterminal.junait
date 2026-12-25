@@ -20,13 +20,13 @@
     }
   },
   "measured_at": {
-    "commit": "7566fbf",
+    "commit": "6ca3ef5",
     "date_bd": "2026-12-25"
   },
   "metrics": {
     "desktop_any": {
-      "colon_as_subset": 421,
-      "files_scanned": 153,
+      "colon_as_subset": 419,
+      "files_scanned": 156,
       "top_files": {
         "desktop/src/lib/chartBridge.ts": 44,
         "desktop/src/panels/AISettings.tsx": 49,
@@ -34,10 +34,10 @@
         "desktop/src/panels/Settings.tsx": 45,
         "desktop/src/plugins/drawings/register.ts": 37
       },
-      "total": 520
+      "total": 518
     },
     "desktop_silent_catch": {
-      "files_scanned": 153,
+      "files_scanned": 156,
       "per_file": {
         "desktop/src/main.tsx": 1,
         "desktop/src/panels/Watchlist.tsx": 3
@@ -54,8 +54,9 @@
     }
   },
   "note": "Phase 0 baseline lock (docs/ARCHITECTURE-QUALITY.md). Counts only ratchet down, bundle budgets only down, coverage floors only up. Definitions pinned in scripts/quality_baseline.py. Silent-catch pattern reused from desktop/test/uiuxFollow.test.ts (authoritative per-file allowlist there). Bundle budgets read from desktop/scripts/perf-budget.mjs, coverage floors from scripts/coverage-baseline.json -- this file freezes them, those gates still enforce them.",
+  "rebaseline_reason": "dev cycle 2026-12-25 10:13 AM: Q1 slice any 547->518 net after merge repairs (ElLike casts), desktop test files 85->87",
   "test_files": {
-    "desktop": 85,
+    "desktop": 87,
     "engine": 73
   }
 }

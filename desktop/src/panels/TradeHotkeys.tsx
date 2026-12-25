@@ -15,7 +15,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { contract, newOrderId, type OrderResult, type PlaceOrderResponse } from '../lib/api';
 import { feedbackToast, getState, notify, toast, useApp } from '../lib/store';
 import { getOneClick, setOneClick, useOneClick } from './OneClick';
-import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, clampPartialPct, comboOf, hotkeyBlocked, isTypingTarget, mergeSuggestedBindings, nothingToDo, parseBindings, partialClosePlan, reversePlan, sizeStep, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
+import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, clampPartialPct, comboOf, hotkeyBlocked, isTypingTarget, type ElLike, mergeSuggestedBindings, nothingToDo, parseBindings, partialClosePlan, reversePlan, sizeStep, type HotkeyAction, type HotkeyArm, type HotkeyBindings } from './hotkeyRules';
 import { isRealMoney, realMoneyConfirmed, realMoneyWord } from './tradeRules';
 import './hotkeys.css';
 import { Icon } from './Icon';
@@ -205,7 +205,7 @@ export function TradeHotkeysHost() {
     const k = (e: KeyboardEvent) => {
       const action = actionFor(e, bindings);
       if (!action) return;
-      if (isTypingTarget(e.target as any) || isTypingTarget(document.activeElement as any)) return;
+      if (isTypingTarget(e.target as ElLike | null) || isTypingTarget(document.activeElement as ElLike | null)) return;
       const a = getState().activeAccount;
       if (!getHotkeyArm(a).on) return; // disarmed: the key does nothing and goes on to whatever else uses it
       e.preventDefault(); e.stopImmediatePropagation();

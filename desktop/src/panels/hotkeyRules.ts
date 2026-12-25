@@ -142,7 +142,7 @@ export function actionFor(e: KeyLike & { repeat?: boolean }, bindings: HotkeyBin
 
 // ----- typing detection ---------------------------------------------------------------------------
 
-interface ElLike { tagName?: string; isContentEditable?: boolean; getAttribute?: (n: string) => string | null; closest?: (s: string) => unknown; type?: string }
+export interface ElLike { tagName?: string; isContentEditable?: boolean; getAttribute?: (n: string) => string | null; closest?: (s: string) => unknown; type?: string }
 /** Is the key going to a text field, an editor or a dialog the trader is typing in? Then hotkeys stay quiet. */
 export function isTypingTarget(el: ElLike | null | undefined): boolean {
   if (!el) return false;

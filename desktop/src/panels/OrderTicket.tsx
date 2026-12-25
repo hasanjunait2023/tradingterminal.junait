@@ -8,7 +8,7 @@ import { publishTicketLevels } from './ticketShare';
 import { SERVER_PREVIEW_DEBOUNCE_MS, localPreview, localVsServer, type PreviewSpecs } from './ticketPreview';
 import { resolveLevels, sendGate, ticketInputKey, volumeCap, type StableUnit } from './ticketStable';
 import { TicketExtras } from './TicketExtras';
-import { isTypingTarget, qtyShortcutFor, stepRiskPct, stepTicketQty } from './hotkeyRules';
+import { isTypingTarget, qtyShortcutFor, type ElLike, stepRiskPct, stepTicketQty } from './hotkeyRules';
 import { useNow } from './QuoteAgeChip'; // freshness/stale logic only; live-seconds chip hidden from frontline (Boss 2026-12-24)
 import { pricesStale, quoteFreshness } from './quoteAge';
 import { DEFAULT_DEVIATION_POINTS, validateTicketExtras, type OrderPreset, type TicketExpiry } from './ticketRules';
@@ -118,7 +118,7 @@ export function OrderTicket() {
     if (mode !== 'regular') return;
     const k = (e: KeyboardEvent) => {
       const act = qtyShortcutFor(e);
-      if (!act || e.repeat || isTypingTarget(e.target as any) || isTypingTarget(document.activeElement as any)) return;
+      if (!act || e.repeat || isTypingTarget(e.target as ElLike | null) || isTypingTarget(document.activeElement as ElLike | null)) return;
       e.preventDefault();
       if (sizeBy === 'lots') {
         const i = inst?.instrument;
