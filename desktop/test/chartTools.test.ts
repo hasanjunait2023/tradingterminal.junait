@@ -153,6 +153,7 @@ test('risk % comes from the order ticket; none or nonsense = the account default
   assert.equal(planRiskPct({ ...t, riskPct: 'abc' }), undefined);
   assert.equal(planRiskPct({ ...t, riskPct: '-1' }), undefined);
   assert.equal(planRiskPct({ ...t, riskPct: '101' }), undefined);
+  assert.equal(planRiskPct({ ...t, riskPct: '1e3' }), undefined);
   assert.equal(planRiskPct(null), undefined);
 });
 

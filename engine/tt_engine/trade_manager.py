@@ -566,7 +566,14 @@ class TradeManager:
                     continue
                 vol: Optional[float] = round_volume_down(inst, st.original_volume * lvl.percent / 100.0)
                 assert vol is not None
-                vol = max(vol, inst.min_lot)
+                # A slice below the minimum lot must not be rounded up: that closes more than the level asked.
+                if vol + 1e-9 < inst.min_lot:
+                    st.tps_done = sorted(set(st.tps_done) | {idx})
+                    self._save_state(acc, ticket, st)
+                    self._log(acc, ticket, "partial", True,
+                              f"level {idx + 1}: {lvl.percent:g}% of {st.original_volume:g} is below the minimum lot "
+                              f"{inst.min_lot:g}; this level is skipped and the rest stays open")
+                    continue
                 last_level = len(st.tps_done) + 1 == len(rules.take_profits) and \
                     sum(x.percent for x in rules.take_profits) >= 100 - 1e-9
                 if last_level or vol >= pos.volume - 1e-9 or pos.volume - vol < inst.min_lot - 1e-9:

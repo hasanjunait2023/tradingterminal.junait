@@ -18,7 +18,8 @@ import { HOTKEY_ACTIONS, HOTKEYS_OFF, actionFor, bindingConflict, comboOf, hotke
 import { isRealMoney, realMoneyConfirmed, realMoneyWord } from './tradeRules';
 import './hotkeys.css';
 import { Icon } from './Icon';
-import { BracketPicker, bracketLevels, usableBracket, useBrackets, usePickedBracket } from './Brackets';
+import { BracketPicker, bracketLevels, bracketsLoaded, getPickedBracket, reloadBrackets, usableBracket, useBrackets, usePickedBracket } from './Brackets';
+import { pickedBracketBlock } from './bracketRules';
 
 const BIND_KEY = 'tt.hotkeys.bindings';
 const OFF_KEY = 'tt.hotkeys.armed-off'; // a "disarmed at" stamp that reaches every window; never an "on"
@@ -85,6 +86,10 @@ async function marketOrder(acc: string, symbol: string, side: 'buy' | 'sell', vo
     ? (await api<{ price: number }>('/level_price', { json: { account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume, role } })).price
     : null;
   // a bracket template picked for the hotkeys gives SL / TP instead of the one-click pips; its rules attach on fill
+  const picked = getPickedBracket('hotkeys', acc);
+  if (picked && !bracketsLoaded(acc)) await reloadBrackets(acc);
+  const bracketBlock = pickedBracketBlock(picked, bracketsLoaded(acc), !!usableBracket('hotkeys', acc));
+  if (bracketBlock) throw new Error(bracketBlock);
   const tpl = usableBracket('hotkeys', acc);
   const [sl, tp] = tpl
     ? await bracketLevels(acc, symbol, side, tpl.id, entry).then((lv) => [lv.sl, lv.tp] as const)

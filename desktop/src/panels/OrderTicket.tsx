@@ -4,7 +4,7 @@ import { notify, setState, toast, useApp } from '../lib/store';
 import { OneClickSettings } from './OneClick';
 import { HotkeySettings } from './TradeHotkeys';
 import { publishTicketLevels } from './ticketShare';
-import { entryMovedMeaningfully, levelsInputKey, levelsNeedEntry } from './tradeRules';
+import { entryMovedMeaningfully, isRealMoney, levelsInputKey, levelsNeedEntry, parseDecimal } from './tradeRules';
 import { BracketPicker, bracketLevels, useBrackets, usePickedBracket } from './Brackets';
 import { ticketFields } from './bracketRules';
 
@@ -68,9 +68,20 @@ export function OrderTicket() {
   // click-to-place on the chart uses these same SL / TP / sizing inputs (memory only)
   useEffect(() => { publishTicketLevels(accountId, symbol, { sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct }); }, [accountId, symbol, sl, slUnit, tp, tpUnit, sizeBy, lots, riskPct]);
   useEffect(() => {
+    let dead = false;
     setInst(null);
-    if (accountId && symbol) api<Inst>(`/instrument/${encodeURIComponent(accountId)}/${encodeURIComponent(symbol)}`).then(setInst).catch(() => {});
+    if (accountId && symbol) {
+      api<Inst>(`/instrument/${encodeURIComponent(accountId)}/${encodeURIComponent(symbol)}`)
+        .then((row) => { if (!dead) setInst(row); })
+        .catch(() => {});
+    }
+    return () => { dead = true; };
   }, [accountId, symbol]);
+
+  // The account (and its risk %) often arrives after the first paint, and switching accounts must not keep the old %.
+  useEffect(() => {
+    if (account?.risk.risk_per_trade_pct != null) setRiskPct(String(account.risk.risk_per_trade_pct));
+  }, [accountId, account?.risk.risk_per_trade_pct]);
 
   // a plan sent from the Calculator fills the form; the trader still reviews it and presses Buy/Sell
   useEffect(() => {
@@ -86,7 +97,7 @@ export function OrderTicket() {
   const units: Unit[] = sizeBy === 'lots' ? ['price', 'pips', 'money', 'equity_pct'] : ['price', 'pips'];
   useEffect(() => { if (!units.includes(slUnit)) setSlUnit('price'); if (![...units, 'r'].includes(tpUnit)) setTpUnit('price'); }, [sizeBy]);
 
-  const entryRef = type === 'market' ? (quote ? (side === 'buy' ? quote.ask : quote.bid) : null) : (Number(price) || null);
+  const entryRef = type === 'market' ? (quote ? (side === 'buy' ? quote.ask : quote.bid) : null) : (parseDecimal(price) || null);
   const needEntry = levelsNeedEntry(sl, slUnit, tp, tpUnit);
   // market entry with SL/TP in pips, money, % or R: convert at an anchored price and redo it when the
   // quote has moved meaningfully (>= 1 pip, or 5% of the stop distance); limit/stop use the typed price
@@ -109,15 +120,15 @@ export function OrderTicket() {
     const myKey = levelsKey;
     const entry = convEntry;
     const conv = async (val: string, unit: Unit, role: 'sl' | 'tp', slPrice: number | null): Promise<number | null> => {
-      const v = Number(val);
-      if (val.trim() === '' || !(v > 0)) return null;
+      const v = parseDecimal(val);
+      if (val.trim() === '' || v == null || !(v > 0)) return null;
       if (unit === 'price') return v;
       if (entry == null) throw new Error('no price yet');
       if (unit === 'r') {
         if (slPrice == null) throw new Error('TP in R needs a stop loss');
         return Number((entry + (side === 'buy' ? 1 : -1) * Math.abs(entry - slPrice) * v).toFixed(digitsRef.current));
       }
-      const r = await api<{ price: number }>('/level_price', { json: { account_id: accountId, symbol, side, entry, kind: unit, value: v, volume: Number(lots) || 0, role } });
+      const r = await api<{ price: number }>('/level_price', { json: { account_id: accountId, symbol, side, entry, kind: unit, value: v, volume: parseDecimal(lots) || 0, role } });
       return r.price;
     };
     (async () => {
@@ -131,8 +142,8 @@ export function OrderTicket() {
   }, [levelsKey, convEntry == null]);
 
   const req = useMemo(() => {
-    const base: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : (Number(price) || null), sl: levels.sl, tp: levels.tp };
-    if (sizeBy === 'lots') base.volume = Number(lots) || undefined; else base.risk_pct = Number(riskPct) || undefined;
+    const base: any = { account_id: accountId, symbol, side, type, price: type === 'market' ? null : (parseDecimal(price) || null), sl: levels.sl, tp: levels.tp };
+    if (sizeBy === 'lots') base.volume = parseDecimal(lots) || undefined; else base.risk_pct = parseDecimal(riskPct) || undefined;
     if (bracket) base.bracket = bracket.id;
     return base;
   }, [accountId, symbol, side, type, price, levels, sizeBy, lots, riskPct, bracket?.id]);
@@ -168,9 +179,13 @@ export function OrderTicket() {
       toast('Price moved: SL/TP are being recalculated, check and press again', 'info');
       return;
     }
+    if (bracketId && !bracket) {
+      toast('The picked bracket is still loading, or it was deleted. Wait or pick None before sending.', 'bad');
+      return;
+    }
     sending.current = true;
     try {
-      if (account?.kind === 'live' && !confirm(`LIVE account ${account.name}: ${side.toUpperCase()} ${decision.volume} ${symbol}, risk ${decision.risk_money} (${decision.risk_pct}%). Send?`)) return;
+      if (isRealMoney(account?.kind) && !confirm(`${account!.kind.toUpperCase()} account ${account!.name}: ${side.toUpperCase()} ${decision.volume} ${symbol}, risk ${decision.risk_money} (${decision.risk_pct}%). Send?`)) return;
       setBusy(true);
       // size by risk at the live price, but never above the lot the trader saw (it can only size down)
       const body = sizeBy === 'risk' ? { ...req, max_volume: decision.volume } : req;
@@ -194,7 +209,7 @@ export function OrderTicket() {
   digitsRef.current = digits;
   const step = (setter: (v: string) => void, cur: string, unit: Unit, dir: 1 | -1, base?: number | null) => {
     const inc = unit === 'price' ? (inst?.pip_size ?? 10 ** -digits) : unit === 'pips' ? 1 : unit === 'r' ? 0.5 : unit === 'money' ? 5 : 0.1;
-    const start = Number(cur) || (unit === 'price' ? (base ?? 0) : 0);
+    const start = parseDecimal(cur) || (unit === 'price' ? (base ?? 0) : 0);
     const v = Math.max(0, start + dir * inc);
     setter(unit === 'price' ? v.toFixed(digits) : String(Math.round(v * 100) / 100));
   };
@@ -233,8 +248,8 @@ export function OrderTicket() {
             <button className={sizeBy === 'lots' ? 'on' : ''} onClick={() => setSizeBy('lots')}>Fixed lots</button>
           </div>
           {sizeBy === 'risk'
-            ? <Field label="Risk %" value={riskPct} onChange={setRiskPct} onStep={(d) => setRiskPct(String(Math.max(0.05, Math.round(((Number(riskPct) || 0) + d * 0.25) * 100) / 100)))} />
-            : <Field label="Lots" value={lots} onChange={setLots} onStep={(d) => setLots(Math.max(lotStep, Math.round(((Number(lots) || 0) + d * lotStep) / lotStep) * lotStep).toFixed(2))} />}
+            ? <Field label="Risk %" value={riskPct} onChange={setRiskPct} onStep={(d) => setRiskPct(String(Math.max(0.05, Math.round(((parseDecimal(riskPct) || 0) + d * 0.25) * 100) / 100)))} />
+            : <Field label="Lots" value={lots} onChange={setLots} onStep={(d) => setLots(Math.max(lotStep, Math.round(((parseDecimal(lots) || 0) + d * lotStep) / lotStep) * lotStep).toFixed(2))} />}
           <Field label="Stop loss" value={sl} onChange={setSl} placeholder="required" unit={slUnit} units={units} onUnit={setSlUnit}
             hint={slUnit !== 'price' && levelsFresh && levels.sl ? levels.sl.toFixed(digits) : undefined}
             onStep={(d) => step(setSl, sl, slUnit, d, entryRef)} />

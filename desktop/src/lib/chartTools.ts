@@ -46,7 +46,10 @@ export function instrumentDigits(acc: string, symbol: string): number {
   return Math.max(2, (String(q?.bid ?? '').split('.')[1] || '').length);
 }
 
-function chart(): any { return ws ? (ws.chart as any) : null; }
+function chart(): any {
+  if (!ws) return null;
+  try { return (ws.chart as any) ?? null; } catch { return null; } // destroyed while the account switch rebuilds the chart
+}
 function where() { const s = getState(); return { acc: s.activeAccount, symbol: s.activeSymbol }; }
 const changed = () => window.dispatchEvent(new Event('tt-alerts-changed'));
 
@@ -198,8 +201,9 @@ export function endPositionOrder(which?: PositionOrderAsk) {
 }
 /** Open the order confirm for a position drawing (the drawing action calls this; the test hook too). */
 export function requestPositionOrder(d: { id: string; type: string; anchors?: readonly { price: number }[] }): boolean {
-  if (!ws) { toast('Open a single chart to place an order from a plan', 'bad'); return false; }
-  if (!((ws.chart as any).drawings.all() as any[]).some((x) => x.id === d.id)) { toast('Place orders from a plan on the single chart', 'bad'); return false; }
+  const c = chart();
+  if (!c) { toast('Open a single chart to place an order from a plan', 'bad'); return false; }
+  if (!(c.drawings.all() as any[]).some((x) => x.id === d.id)) { toast('Place orders from a plan on the single chart', 'bad'); return false; }
   const plan = positionPlan(d);
   if ('error' in plan) { toast(plan.error, 'bad'); return false; }
   const { acc, symbol } = where();
@@ -220,7 +224,7 @@ export function registerChartTools() {
   registerIcon('tt-order', svg('<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>'));
   registerWidgetAction({
     id: 'tt.alert-here', target: 'context:body', label: 'Add alert here (Alt+A)', icon: 'tt-bell', order: -100,
-    when: (ctx: any) => !!ws && ctx.chart === (ws as any).chart && ctx.pointer?.paneKind === 'price' && ctx.pointer?.price > 0,
+    when: (ctx: any) => { const c = chart(); return !!c && ctx.chart === c && ctx.pointer?.paneKind === 'price' && ctx.pointer?.price > 0; },
     run: (ctx: any) => { void createAlertAt(ctx.pointer.price); },
   } as any);
   registerDrawingAction({
@@ -236,7 +240,8 @@ export function attachChartTools(w: VelaWorkspace): () => void {
   ws = w;
   lastKey = '';
   lines.clear();
-  const c = w.chart as any;
+  let c: any = null;
+  try { c = w.chart as any; } catch { return () => { if (ws === w) ws = null; }; }
   const offs: Array<() => void> = [];
   const on = (ev: string, f: (e: any) => void) => { try { const off = c.on(ev, f); if (typeof off === 'function') offs.push(off); } catch { /* older Vela */ } };
   on('drawing:edited', onEdited);
@@ -262,7 +267,7 @@ export function attachChartTools(w: VelaWorkspace): () => void {
     (window as any).__ttAlertAt = (p: number) => createAlertAt(p);
     (window as any).__ttAlertLines = () => [...lines.entries()].map(([id, v]) => ({ drawingId: id, ...v }));
     (window as any).__ttPositionOrder = (id?: string) => {
-      const all: any[] = (w.chart as any).drawings.all();
+      const all: any[] = chart()?.drawings.all() ?? [];
       const d = id ? all.find((x) => x.id === id) : [...all].reverse().find((x) => x.type === 'position');
       return d ? requestPositionOrder(d) : false;
     };

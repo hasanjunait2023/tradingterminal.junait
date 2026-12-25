@@ -555,8 +555,7 @@ class ToolBox:
                     prop["engine_floor"] = round(buffered, 2)
                     prop["max_loss_room_money"] = round(max(0.0, info.equity - buffered), 2)
             out["prop"] = prop
-        rules = [f"Risk per trade at most {rp.get('risk_per_trade_pct')}%; a stop loss is "
-                 f"{'required' if rp.get('require_sl') else 'optional'}.",
+        rules = [f"Risk per trade at most {rp.get('risk_per_trade_pct')}%; a stop loss is required.",
                  f"Daily loss limit {rp.get('daily_loss_pct')}%; max drawdown {rp.get('max_dd_pct')}%; all open risk together "
                  f"at most {rp.get('max_open_risk_pct')}%."]
         if rp.get("max_losses_in_row"):

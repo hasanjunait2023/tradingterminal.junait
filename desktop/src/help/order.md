@@ -10,6 +10,7 @@ Every order, from any place, goes through the engine's risk check: a stop loss i
 - SL and TP in price or pips; with fixed lots also in money or % of equity; TP also in R. The +/- buttons step each field.
 - The form shows the spread in pips, the margin and the pip value. When a rule blocks the order the button stays off
   and says why.
+- Buy and Sell on a LIVE or PROP account ask you to confirm before the order is sent.
 - 1 pip = 10 points on 3/5-digit quotes and on 2-digit gold (XAUUSD $1 = 10 pips).
 
 ## Bracket templates

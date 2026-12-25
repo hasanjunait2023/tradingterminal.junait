@@ -83,19 +83,32 @@ export function createEngineProvider(accountId: () => string): DataProvider {
     },
 
     subscribe(ticker, timeframe, onBar) {
-      const acc = accountId();
       const sub = subMinute(timeframe);
       const minutes = tfMinutes(timeframe);
       let bar: OHLCV | null = null;
       let lastTick = '';
       let alive = true;
-      // seed the forming candle from history so the first tick extends it instead of starting a new one
-      api<OHLCV[]>(`/bars?${new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: '2' })}`)
-        .then((rows) => { if (alive && rows.length) bar = { ...rows[rows.length - 1] }; })
-        .catch(() => {});
-      watch(acc, ticker, true);
+      let acc = '';
+      const follow = (next: string) => {
+        if (next === acc) return;
+        if (acc) watch(acc, ticker, false);
+        acc = next;
+        bar = null;
+        lastTick = '';
+        if (!acc) return;
+        watch(acc, ticker, true);
+        // seed the forming candle from history so the first tick extends it instead of starting a new one
+        api<OHLCV[]>(`/bars?${new URLSearchParams({ account_id: acc, symbol: ticker, timeframe: engineTf(timeframe), limit: '2' })}`)
+          .then((rows) => { if (alive && rows.length && accountId() === acc) bar = { ...rows[rows.length - 1] }; })
+          .catch(() => {});
+      };
+      // The account list arrives a moment after start, and the top bar can switch accounts without
+      // Vela calling subscribe again. Follow the live account, and wait for the first one.
+      void waitFor(accountId).then((id) => { if (alive) follow(id); });
       const off = onEvent((e) => {
-        if (e.type !== 'tick' || e.account_id !== acc || e.symbol !== ticker) return;
+        const cur = accountId();
+        if (cur && cur !== acc) follow(cur);
+        if (e.type !== 'tick' || !acc || e.account_id !== acc || e.symbol !== ticker) return;
         const price: number = e.bid;
         const sig = `${e.time_ms}|${e.bid}`;
         if (sig === lastTick) return; // the engine polls; count each tick once (tick charts depend on it)
@@ -120,7 +133,7 @@ export function createEngineProvider(accountId: () => string): DataProvider {
         }
         onBar(bar);
       });
-      return () => { alive = false; off(); watch(acc, ticker, false); };
+      return () => { alive = false; off(); if (acc) watch(acc, ticker, false); };
     },
   };
 }

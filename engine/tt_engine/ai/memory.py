@@ -183,11 +183,28 @@ class MemoryStore:
                                 "ORDER BY updated_ms DESC", (now_ms(),))
 
 
+def _word_char(ch: str) -> bool:
+    return bool(ch) and (ch.isalnum() or ch in "._")
+
+
 def quote_in_user_text(quote: str, user_texts: list[str]) -> bool:
+    """His words, as a whole phrase: '10' is not inside '100', and 'no' is not inside 'not'."""
     q = _norm(quote)
     if len(q) < 2:
         return False
-    return any(q in _norm(t) for t in user_texts)
+    for t in user_texts:
+        hay = _norm(t)
+        start = 0
+        while True:
+            i = hay.find(q, start)
+            if i < 0:
+                break
+            before = hay[i - 1] if i else ""
+            after = hay[i + len(q)] if i + len(q) < len(hay) else ""
+            if not _word_char(before) and not _word_char(after):
+                return True
+            start = i + 1
+    return False
 
 
 # ----- analyses ---------------------------------------------------------------------------------

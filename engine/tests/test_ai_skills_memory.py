@@ -91,6 +91,8 @@ def test_quote_must_be_users_words():
     assert quote_in_user_text("আমি london session এ শুধু gold trade করি", texts)
     assert not quote_in_user_text("10% risk per trade", texts)
     assert not quote_in_user_text("", texts)
+    assert not quote_in_user_text("10", ["I risk 100 today"])
+    assert quote_in_user_text("10", ["I risk 10 today"])
 
 
 def _bars(start, n, step_ms, prices):
