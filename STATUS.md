@@ -1,6 +1,13 @@
 # STATUS: Trading Terminal
 
-Updated 2026-12-25 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 387 of 406 present, 13 partial, 0 still to build, 6 not possible free). Improvement backlog: `docs/ROADMAP.md`.
+Updated 2026-12-26 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 387 of 406 present, 13 partial, 0 still to build, 6 not possible free). Improvement backlog: `docs/ROADMAP.md`.
+
+## 2026-12-26: order form, settings and phone layout
+
+- **Order ticket.** A saved chart layout left the ticket about 270px wide, so the buy price was clipped and the right-hand tabs collapsed to "Al" and "Watchlis". The default ticket is 360px, a narrower saved ticket is widened once, and the quote buttons and stop fields shrink inside the panel instead of overflowing.
+- **Settings.** The dialog is a long scroll and Close sat at the bottom. Close stays in a sticky header, Escape closes it, and section buttons jump to Accounts, Risk, AI keys, Telegram, Notifications, Backups, Rithmic and Remote. On a phone the account row stacks and the action buttons wrap.
+- **Chart workspace.** The empty positions strip is shorter so the chart keeps more height. The account menu is wide enough for "Paper (simulator) · demo".
+- Tests: `desktop/test/layoutRules.test.ts`.
 
 ## 2026-12-25: bug hunt
 

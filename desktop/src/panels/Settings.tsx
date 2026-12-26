@@ -9,6 +9,7 @@ import { AccountsLive, OpenConfirm, withConfirm, type PendingConfirm } from './A
 import { AppWindowSettings } from './AppWindowSettings';
 import { DesktopNotifySettings } from './DesktopNotifySettings';
 import { formFromAccount, needsReconnect, savedText } from './accountRules';
+import { SETTINGS_SECTIONS } from '../lib/layoutRules';
 
 // Accounts and AI keys. Passwords and keys go straight to the Windows Credential Manager through
 // the engine (/secrets is write-only); they are never stored in settings.json or shown again.
@@ -24,6 +25,11 @@ export function Settings({ onClose }: { onClose: () => void }) {
 
   const load = () => api('/settings').then(setS).catch((e) => toast(e.message, 'bad'));
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const isApi = form.platform === 'exness_api';
   async function saveAccount() {
@@ -73,8 +79,16 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const f = (k: keyof typeof form) => ({ value: String(form[k] ?? ''), onChange: (e: any) => setForm({ ...form, [k]: e.target.value }) });
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
-        <h3>Accounts</h3>
+      <div className="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="set-accounts" onClick={(e) => e.stopPropagation()}>
+        <div className="settings-head">
+          <h3 id="set-accounts">Accounts</h3>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+        <nav className="settings-nav" aria-label="Settings sections">
+          {SETTINGS_SECTIONS.map((s) => (
+            <button key={s.id} type="button" onClick={() => document.getElementById(s.id)?.scrollIntoView({ block: 'start' })}>{s.label}</button>
+          ))}
+        </nav>
         <AccountsLive accounts={s?.accounts ?? []} onChanged={load} onEdit={(a) => { setForm(formFromAccount(a)); setSaveConfirm(null); }} />
         <h4 className="account-editing">{form.id ? <>Edit {form.name || form.id} <button onClick={() => { setForm(blankForm); setSaveConfirm(null); }}>New account instead</button></> : 'Add an account'}</h4>
         <div className="form-grid">
@@ -103,7 +117,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         {saveConfirm && <OpenConfirm c={saveConfirm} onCancel={() => setSaveConfirm(null)} />}
         <div className="modal-actions"><button className="primary" onClick={saveAccount}>{form.id ? 'Save and apply' : 'Save and connect'}</button></div>
         <RiskRules accounts={s?.accounts ?? []} />
-        <h4>AI provider keys</h4>
+        <h4 id="set-ai">AI provider keys</h4>
         <div className="form-grid">
           <label>Provider<select value={keyFor} onChange={(e) => setKeyFor(e.target.value)}>
             <option value="">choose…</option>
@@ -150,7 +164,7 @@ function RiskRules({ accounts }: { accounts: any[] }) {
   };
   return (
     <>
-      <h4>Risk rules</h4>
+      <h4 id="set-risk">Risk rules</h4>
       <div className="form-grid">
         <label>Account<select value={id} onChange={(e) => setId(e.target.value)}>{live.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         {num('risk_per_trade_pct', 'Risk per trade, %', 0.1)}
@@ -228,7 +242,7 @@ function RemoteSettings() {
   };
   return (
     <>
-      <h4>Remote access (phone and browser through Tailscale) {st.totp_set && <span className="badge">authenticator set</span>}</h4>
+      <h4 id="set-remote">Remote access (phone and browser through Tailscale) {st.totp_set && <span className="badge">authenticator set</span>}</h4>
       <div className="form-grid">
         <label><span><input type="checkbox" checked={st.enabled} onChange={(e) => save({ enabled: e.target.checked })} /> Enabled</span></label>
         <label><span><input type="checkbox" checked={st.allow_trading} onChange={(e) => save({ allow_trading: e.target.checked })} /> Allow orders from remote devices</span></label>
@@ -274,7 +288,7 @@ function RithmicSettings() {
   };
   return (
     <>
-      <h4>Rithmic (CME futures order flow, read-only) {cfg.has_password && <span className="badge">password saved</span>}</h4>
+      <h4 id="set-rithmic">Rithmic (CME futures order flow, read-only) {cfg.has_password && <span className="badge">password saved</span>}</h4>
       <div className="form-grid">
         <label><span><input type="checkbox" checked={cfg.enabled} onChange={(e) => set('enabled', e.target.checked)} /> Enabled</span></label>
         <label>User<input value={cfg.user} autoComplete="off" onChange={(e) => set('user', e.target.value)} /></label>
@@ -299,7 +313,7 @@ function TelegramKey() {
   };
   return (
     <>
-      <h4>Telegram alerts {has && <span className="badge">token saved</span>}</h4>
+      <h4 id="set-telegram">Telegram alerts {has && <span className="badge">token saved</span>}</h4>
       <div className="form-grid">
         <label className="span2">Bot token (from @BotFather)<input type="password" autoComplete="off" value={val} onChange={(e) => setVal(e.target.value)} /></label>
       </div>

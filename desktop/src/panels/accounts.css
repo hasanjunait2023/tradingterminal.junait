@@ -6,6 +6,7 @@ table.accounts-live td { vertical-align:top; padding-top:6px; padding-bottom:6px
 td.acct-name { white-space:normal; } .acct-conn { font-size:11px; margin-top:2px; font-variant-numeric:tabular-nums; }
 .acct-swatch { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; vertical-align:middle; }
 td.acct-status { text-align:left; white-space:normal; max-width:280px; overflow-wrap:anywhere; }
+td.acct-status .acct-status-text { white-space:nowrap; }
 td.acct-status .dot { display:inline-block; margin-right:6px; vertical-align:middle; }
 td.acct-status.good .acct-status-text { color:var(--good); }
 td.acct-status.bad .acct-status-text { color:var(--bad); }

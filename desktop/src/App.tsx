@@ -23,6 +23,7 @@ import { Copier } from './panels/Copier';
 import { DataManager } from './panels/DataManager';
 import { answerRemote, useApp } from './lib/store';
 import { HelpHost, PanelHelpButton } from './panels/HelpCenter';
+import { orderPanelWidth } from './lib/layoutRules';
 
 const components: Record<string, React.FC<IDockviewPanelProps>> = {
   chart: () => <ChartPanel />,
@@ -97,12 +98,12 @@ function preset(api: DockviewApi, ws: string) {
     return;
   }
   api.addPanel({ id: 'chart', component: 'chart', title: 'Chart' });
-  api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 300 });
+  api.addPanel({ id: 'ticket', component: 'ticket', title: 'Order', position: { referencePanel: 'chart', direction: 'right' }, initialWidth: 360 });
   api.addPanel({ id: 'ai', component: 'ai', title: 'AI', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'watchlist', component: 'watchlist', title: 'Watchlist', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'alerts', component: 'alerts', title: 'Alerts', position: { referencePanel: 'ticket', direction: 'within' } });
   api.addPanel({ id: 'calculator', component: 'calculator', title: 'Calculator', position: { referencePanel: 'ticket', direction: 'within' } });
-  api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 220 });
+  api.addPanel({ id: 'positions', component: 'positions', title: 'Positions', position: { referencePanel: 'chart', direction: 'below' }, initialHeight: 176 });
   api.addPanel({ id: 'journal', component: 'journal', title: 'Journal', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'backtest', component: 'backtest', title: 'Strategy tester', position: { referencePanel: 'positions', direction: 'within' } });
   api.addPanel({ id: 'prop', component: 'prop', title: 'Prop firm', position: { referencePanel: 'positions', direction: 'within' } });
@@ -112,6 +113,14 @@ function preset(api: DockviewApi, ws: string) {
 }
 
 const NAV_TITLES: Record<string, string> = { alerts: 'Alerts', positions: 'Positions', journal: 'Journal', ai: 'AI' };
+
+/** A layout saved when the ticket was 300px clips the buy price. Widen that group once. */
+function widenOrderPanel(api: DockviewApi) {
+  const panel = api.getPanel('ticket');
+  if (!panel) return;
+  const next = orderPanelWidth(panel.api.width);
+  if (next) panel.api.group.api.setSize({ width: next });
+}
 
 export function App() {
   const [workspace, setWorkspace] = useState(() => new URLSearchParams(location.search).get('workspace') || localStorage.getItem('tt.ws') || 'chart');
@@ -128,6 +137,7 @@ export function App() {
     try {
       if (saved) api.fromJSON(JSON.parse(saved)); else preset(api, ws);
     } catch { preset(api, ws); }
+    requestAnimationFrame(() => widenOrderPanel(api));
   }, []);
 
   const onReady = (e: DockviewReadyEvent) => {
