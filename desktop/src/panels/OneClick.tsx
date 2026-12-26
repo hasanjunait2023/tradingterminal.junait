@@ -12,7 +12,8 @@ import {
   freshOneClickState, isRealMoney, mergeRemoteOneClick, oneClickBlocked, parseDecimal, parseOneClickStored,
   realMoneyConfirmed, realMoneyWord, serializeOneClick, type OneClickCfg, type OneClickWindowState,
 } from './tradeRules';
-import { BracketPicker, bracketLevels, usableBracket, useBrackets, usePickedBracket } from './Brackets';
+import { BracketPicker, bracketLevels, bracketsLoaded, getPickedBracket, reloadBrackets, usableBracket, useBrackets, usePickedBracket } from './Brackets';
+import { pickedBracketBlock } from './bracketRules';
 
 export type { OneClickCfg } from './tradeRules';
 export { oneClickBlocked } from './tradeRules';
@@ -86,14 +87,25 @@ export async function oneClickOrder(acc: string, symbol: string, side: 'buy' | '
     ? (await api<{ price: number }>('/level_price', { json: { account_id: acc, symbol, side, entry, kind: 'pips', value: pips, volume: cfg.lots, role } })).price
     : null;
   // a picked bracket template gives SL / TP instead of the pips (its rules attach on fill); sizing stays the lots
+  const picked = getPickedBracket('oneclick', acc);
+  if (picked && !bracketsLoaded(acc)) {
+    try { await reloadBrackets(acc); } catch (e: any) { toast(`Not sent: ${e.message}`, 'bad'); return; }
+  }
+  const bracketBlock = pickedBracketBlock(picked, bracketsLoaded(acc), !!usableBracket('oneclick', acc));
+  if (bracketBlock) { toast(`Not sent: ${bracketBlock}`, 'bad'); return; }
   const tpl = usableBracket('oneclick', acc);
   const [sl, tp] = tpl
     ? await bracketLevels(acc, symbol, side, tpl.id, entry).then((lv) => [lv.sl, lv.tp] as const)
     : await Promise.all([level('sl', cfg.slPips), level('tp', cfg.tpPips)]);
+  // Disarming (this window or another) during the level lookup must stop the send.
+  const still = oneClickBlocked(getOneClick(acc), kind);
+  if (still) { toast(`Not sent: ${still}`, 'bad'); return; }
   const r = await api('/orders', { json: { client_order_id: newOrderId('1c'), account_id: acc, symbol, side, type: 'market', volume: cfg.lots, sl, tp, t_ui_ms: Date.now(), comment: 'one-click', ...(tpl ? { bracket: tpl.id } : {}) } });
   if (r.ok) {
     const msg = `${side.toUpperCase()} ${r.decision.volume} ${symbol} filled at ${r.result.fill_price ?? entry}`;
     toast(msg, 'good'); notify('fill', msg, 'good');
+  } else if (r.status === 'unknown') {
+    toast(`Outcome unknown (${r.message}). Check Positions before sending again; new orders stay blocked until it is resolved.`, 'bad');
   } else {
     toast(`Not sent: ${[...(r.decision?.reasons || []), r.result?.message, r.message].filter(Boolean).join('; ') || 'rejected'}`, 'bad');
   }

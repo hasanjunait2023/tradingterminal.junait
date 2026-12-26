@@ -41,6 +41,11 @@ export function bracketFromCache(acc: string, id: string): Template | null {
   return (cache[acc] || []).find((t) => t.id === id) ?? null;
 }
 
+/** False until the first successful load for this account. An empty list is loaded. */
+export function bracketsLoaded(acc: string): boolean {
+  return cache[acc] !== undefined;
+}
+
 // ----- which one is picked ----------------------------------------------------------------------------------
 const pickKey = (place: BracketPlace, acc: string) => `tt.bracket.${place}.${acc}`;
 const pickSubs = new Set<() => void>();

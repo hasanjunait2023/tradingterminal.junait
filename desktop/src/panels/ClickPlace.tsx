@@ -12,7 +12,8 @@ import { getState, notify, toast, useApp } from '../lib/store';
 import { getOneClick } from './OneClick';
 import { clickStopSource, pendingTypeFor, roundToDigits, stopOnRightSide, tpFromR, type LevelUnitT } from './hotkeyRules';
 import { ticketLevelsFor } from './ticketShare';
-import { isRealMoney } from './tradeRules';
+import { moveNeedsRealTick } from './bracketRules';
+import { isRealMoney, parseDecimal } from './tradeRules';
 import './hotkeys.css';
 
 interface Decision { allowed: boolean; volume: number; entry_price: number | null; risk_money: number; risk_pct: number; reward_risk: number | null; reasons: string[]; warnings: string[] }
@@ -72,7 +73,7 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
   const [realOk, setRealOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const real = isRealMoney(account?.kind);
+  const real = moveNeedsRealTick(account?.kind); // only a known demo account skips the real-money tick
   const type = quoteAtOpen ? pendingTypeFor(pop.side, pop.price, quoteAtOpen) : null;
   const digits = quoteAtOpen ? digitsOf(quoteAtOpen.bid) : 2;
 
@@ -96,7 +97,7 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
       const fail = (err: string, source = '') => { if (!dead) setCalc({ req: null, decision: null, err, source }); };
       if (!type) return fail('This price is at the market: use the order ticket for a market order.');
       if (!src) return fail('No stop loss: set one in the order ticket (or the one-click SL pips). An order without a stop loss is refused.');
-      const sizing: any = t ? (t.sizeBy === 'lots' ? { volume: Number(String(t.lots).replace(',', '.')) || undefined } : { risk_pct: Number(String(t.riskPct).replace(',', '.')) || undefined }) : { volume: oc.lots || undefined };
+      const sizing: any = t ? (t.sizeBy === 'lots' ? { volume: parseDecimal(String(t.lots)) || undefined } : { risk_pct: parseDecimal(String(t.riskPct)) || undefined }) : { volume: oc.lots || undefined };
       const vol = sizing.volume ?? 0;
       const conv = async (value: number, unit: LevelUnitT, role: 'sl' | 'tp') => unit === 'price' ? value
         : (await api<{ price: number }>('/level_price', { json: { account_id: acc, symbol, side, entry, kind: unit, value, volume: vol, role } })).price;
@@ -105,8 +106,8 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
         const sl = roundToDigits(await conv(src.value, src.unit, 'sl'), digits);
         if (!stopOnRightSide(side, entry, sl)) return fail(`The stop loss ${sl} is on the wrong side of a ${side} at ${entry}.`, src.from);
         let tp: number | null = null;
-        const tv = t ? Number(String(t.tp).replace(',', '.')) : NaN;
-        if (t && t.tp.trim() !== '' && tv > 0) tp = t.tpUnit === 'r' ? tpFromR(side, entry, sl, tv, digits) : roundToDigits(await conv(tv, t.tpUnit, 'tp'), digits);
+        const tv = t ? parseDecimal(String(t.tp)) : null;
+        if (t && t.tp.trim() !== '' && tv != null && tv > 0) tp = t.tpUnit === 'r' ? tpFromR(side, entry, sl, tv, digits) : roundToDigits(await conv(tv, t.tpUnit, 'tp'), digits);
         else if (src.from === 'oneclick' && oc.tpPips > 0) tp = roundToDigits(await conv(oc.tpPips, 'pips', 'tp'), digits);
         const req = { account_id: acc, symbol, side, type, price: entry, sl, tp, ...sizing };
         const d = await api<Decision>('/orders/preview', { json: { ...req, client_order_id: 'preview-00000000' } });
@@ -155,7 +156,7 @@ function PlacePopover({ pop, onSide, onClose, wrap }: { pop: Pop; onSide: (s: 'b
           {d.warnings.map((x) => <div key={x} className="warn">! {x}</div>)}
         </>)}
       </div>
-      {real && d?.allowed && <label className="inline bad cp-real"><input type="checkbox" checked={realOk} onChange={(e) => setRealOk(e.target.checked)} /> Real-money {K} account {account?.name}: I checked this order</label>}
+      {real && d?.allowed && <label className="inline bad cp-real"><input type="checkbox" checked={realOk} onChange={(e) => setRealOk(e.target.checked)} /> {isRealMoney(account?.kind) ? `Real-money ${K} account ${account?.name}` : `Account ${account?.name ?? acc} (kind not known yet)`}: I checked this order</label>}
       <div className="cp-actions">
         <button autoFocus onClick={onClose}>Cancel</button>
         <button className={`send ${pop.side}`} disabled={!canSend} onClick={place}>{busy ? 'Placing…' : `Place ${pop.side} ${type ?? ''} ${d?.volume || ''}`}</button>

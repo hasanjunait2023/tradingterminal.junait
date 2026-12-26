@@ -2,6 +2,7 @@
 // drawn as a dashed line, dragged to move, removed with its ×) and the long/short position tool turned into an
 // order. Unit tested on their own (test/chartTools.test.ts); nothing here talks to the engine or the chart.
 import { pendingTypeFor, roundToDigits, stopOnRightSide, type TicketLevels } from './hotkeyRules.ts';
+import { parseDecimal } from './tradeRules.ts';
 
 /** The chart drawing type of an alert line (registered in plugins/alertLine.ts, off the drawing toolbar). */
 export const ALERT_LINE_TYPE = 'tt.alertline';
@@ -123,6 +124,7 @@ export function planOrder(p: PlanLevels, quote: { bid: number; ask: number } | u
  *  uses the account's own risk per trade, never above the ceiling). */
 export function planRiskPct(t: TicketLevels | null): number | undefined {
   if (!t) return undefined;
-  const v = Number(String(t.riskPct).replace(',', '.'));
-  return Number.isFinite(v) && v > 0 && v <= 100 && String(t.riskPct).trim() !== '' ? v : undefined;
+  const v = parseDecimal(String(t.riskPct));
+  return v != null && v > 0 && v <= 100 ? v : undefined;
 }
+

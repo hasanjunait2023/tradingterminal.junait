@@ -1,6 +1,17 @@
 # STATUS: Trading Terminal
 
-Updated 2026-12-22 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 387 of 406 present, 13 partial, 0 still to build, 6 not possible free). Improvement backlog: `docs/ROADMAP.md`.
+Updated 2026-12-25 (first written 2026-12-21 14:15 UTC). Repo: github.com/hasanjunait2023/tradingterminal.junait (private). PRD: Claude Doc "Trading Terminal PRD". Parity tracker: `PARITY.md` (TradingView: 281 of 296 items present, 9 partial, 6 impossible without paid/closed data; with the reference-terminal, survey, trade-management, broker, AI, operations and journal sections: 387 of 406 present, 13 partial, 0 still to build, 6 not possible free). Improvement backlog: `docs/ROADMAP.md`.
+
+## 2026-12-25: bug hunt
+
+- **Pending orders settle.** A filled limit or stop stayed `placed` with no position ticket, so the daily trade cap counted the fill twice and the journal had no planned risk (R stayed empty). A cancel from this terminal marks the row `cancelled` at once; a pending that disappeared at the broker is marked cancelled after 5 s if no fill shows up. A fill that appears later still moves a cancelled row to `filled`.
+- **MT5 reads.** `history_deals_get` returning None is an error, not an empty day. Close, modify and pending-move do the same for a failed positions/orders read. A market fill whose deal lookup fails stays a successful send with no invented position ticket.
+- **Daily figures.** A failed deal-history read no longer counts as zero realized P/L, so a day roll cannot clear a daily lock.
+- **Pending modify.** Tightening a pending stop is allowed while the account is locked, same as a position. A stop or target on the wrong side of the pending entry is refused.
+- **TP ladder.** A slice below the minimum lot is skipped. It is not rounded up to the minimum.
+- **Reconnect.** A failed account start backs off (2 s up to 30 s) instead of spawning a worker on every poll.
+- **Desktop.** The chart follows the live account and rebuilds when the account changes; a chart tool no longer throws if the previous chart was just destroyed. The order ticket parses comma decimals, confirms LIVE and PROP, and waits for the instrument of the account on screen. One-click re-checks arming after the stop lookup and says when the outcome is unknown. Click-to-place asks for the real-money tick unless the account is known to be demo. A picked bracket blocks the send until the template list has loaded.
+- Tests: `engine/tests/test_pending_settle.py`. Engine 830 passed, desktop 197 passed, typecheck and production build clean. MT5 None-reads stay VERIFY-ON-PC.
 
 ## 2026-12-22 evening: improvement round 2
 

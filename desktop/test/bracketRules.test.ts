@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildTemplate, emptyBracketForm, movePlan, moveConfirmDisabled, targetTotal, templateToForm, ticketFields, wouldFillAtOnce,
+  buildTemplate, emptyBracketForm, movePlan, moveConfirmDisabled, pickedBracketBlock, targetTotal, templateToForm, ticketFields, wouldFillAtOnce,
   type BracketForm,
 } from '../src/panels/bracketRules.ts';
 
@@ -83,4 +83,11 @@ test('move confirm needs the engine yes, and the real-money tick on LIVE / PROP'
   assert.equal(moveConfirmDisabled(true, undefined, false, false), true);
   assert.equal(moveConfirmDisabled(true, '', false, false), true);
   assert.equal(moveConfirmDisabled(true, undefined, true, false), false);
+});
+
+test('a picked bracket blocks the send until it is loaded and usable', () => {
+  assert.equal(pickedBracketBlock('', false, false), null);
+  assert.match(pickedBracketBlock('tmpl-1', false, false) || '', /still loading/);
+  assert.match(pickedBracketBlock('tmpl-1', true, false) || '', /deleted or is broken/);
+  assert.equal(pickedBracketBlock('tmpl-1', true, true), null);
 });

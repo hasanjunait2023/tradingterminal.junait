@@ -189,7 +189,8 @@ export function Positions() {
                       <button className={managed.has(`${acc}|${p.ticket}`) ? 'on' : ''} title="Break-even, trailing stop and take-profit ladder" onClick={() => setManaging({ ticket: p.ticket, symbol: p.symbol })}>Manage</button>
                       <button title="Move SL to entry" disabled={p.sl != null && (p.side === 'buy' ? p.sl >= p.open_price : p.sl <= p.open_price)}
                         onClick={() => api(`/positions/${a}/${p.ticket}/modify`, { json: { sl: p.open_price } })
-                          .then((r) => toast(r.ok === false ? `Break-even refused: ${r.message}` : 'SL at break-even', r.ok === false ? 'bad' : 'good'))}>BE</button>
+                          .then((r) => toast(r.ok === false ? `Break-even refused: ${r.message}` : 'SL at break-even', r.ok === false ? 'bad' : 'good'))
+                          .catch((e: any) => toast(`Break-even failed: ${e.message}`, 'bad'))}>BE</button>
                       {parting?.ticket === p.ticket ? (
                         <span className="part-close">
                           <input aria-label={`Lots to close of ${p.volume}`} autoFocus inputMode="decimal" value={parting.text}

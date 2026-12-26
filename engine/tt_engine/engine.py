@@ -83,6 +83,8 @@ class AccountRuntime:
     clock_ok: Optional[bool] = None
     instruments_refreshed_at: float = 0.0
     guard: list[dict[str, Any]] = field(default_factory=list)  # live guard levels, for the UI
+    connect_fails: int = 0  # consecutive failed worker starts; the watchdog backs off instead of spawning every 0.5 s
+    next_connect_ms: int = 0
 
     def broker_symbol(self, canonical: str) -> str:
         return self.cfg.symbol_map.get(canonical, canonical)
@@ -195,15 +197,29 @@ class Engine:
         for rt in self.accounts.values():
             await asyncio.to_thread(rt.worker.stop)
 
+    CONNECT_RETRY_BASE_S = 2.0
+    CONNECT_RETRY_MAX_S = 30.0
+
+    def _note_connect_result(self, rt: AccountRuntime, ok: bool) -> None:
+        if ok:
+            rt.connect_fails = 0
+            rt.next_connect_ms = 0
+            return
+        rt.connect_fails += 1
+        delay = min(self.CONNECT_RETRY_MAX_S, self.CONNECT_RETRY_BASE_S * (2 ** min(rt.connect_fails - 1, 4)))
+        rt.next_connect_ms = now_ms() + int(delay * 1000)
+
     async def _connect(self, rt: AccountRuntime) -> None:
         try:
             await asyncio.to_thread(rt.worker.start)
             rt.status, rt.error = "connected", ""
             self._back_online(rt)
             await self.refresh(rt.cfg.id)
+            self._note_connect_result(rt, True)
         except Exception as e:  # noqa: BLE001
             rt.status, rt.error = "down", str(e)
             rt.down_since_ms = rt.down_since_ms or now_ms()
+            self._note_connect_result(rt, False)
             log.warning("account %s failed to connect: %s", rt.cfg.id, e)
         self.emit({"type": "account_status", "account_id": rt.cfg.id, "status": rt.status, "error": rt.error})
 
@@ -272,6 +288,7 @@ class Engine:
         gone = before - {p.ticket for p in rt.positions}
         rt.pendings = await self._call(rt, "pending_orders")
         rt.info = info
+        await self._settle_placed(rt)
         async with self._state_locks[account_id]:
             actions, guard_actions, was_locked = await self._update_risk_state(rt, info)
         await self._reconcile_unknown(rt)
@@ -566,10 +583,9 @@ class Engine:
         return await self._realized_since(rt, day_start_ms(rt.cfg, now_ms()))
 
     async def _realized_since(self, rt: AccountRuntime, start_ms: int, end_ms: Optional[int] = None) -> float:
-        try:
-            deals = await self._call(rt, "deals", start_ms, (end_ms if end_ms is not None else now_ms()) + 60_000)
-        except Exception:  # noqa: BLE001 - fall back to "nothing realized yet"
-            return 0.0
+        # A failed history read must not look like a flat day: that would hand back a daily limit
+        # already used and clear a daily lock. The caller keeps the previous day-start figures.
+        deals = await self._call(rt, "deals", start_ms, (end_ms if end_ms is not None else now_ms()) + 60_000)
         end = end_ms if end_ms is not None else 1 << 62
         return round(sum(x.profit + x.commission + x.swap for x in deals if start_ms <= x.time_ms <= end), 2)
 
@@ -602,6 +618,70 @@ class Engine:
                 self.store.execute("UPDATE orders SET status=?, position_ticket=COALESCE(?, position_ticket) "
                                    "WHERE client_order_id=?", (status, ticket, cid))
                 self.emit({"type": "order", "account_id": rt.cfg.id, "client_order_id": cid, "status": status})
+
+    async def _settle_placed(self, rt: AccountRuntime) -> None:
+        """A pending order leaves the book when it fills, is cancelled or expires. The orders row stayed
+        'placed' with no position ticket, so a fill counted twice against the daily trade cap, a cancel
+        still counted as a trade, and the journal never saw the planned risk (R was empty)."""
+        # Cancelled rows with no position ticket stay in the scan: a fill that showed up late must
+        # still be recorded, or the journal never sees the planned risk.
+        rows = self.store.query(
+            "SELECT client_order_id, broker_ticket, created_ms, status FROM orders "
+            "WHERE account_id=? AND type!='market' AND (status='placed' OR (status='cancelled' AND position_ticket IS NULL))",
+            (rt.cfg.id,),
+        )
+        if not rows:
+            return
+        pend = {o.ticket for o in rt.pendings}
+        by_comment = {p.comment: p for p in rt.positions if p.comment}
+        waiting: list[dict[str, Any]] = []
+        filled_ids: list[int] = []
+        for r in rows:
+            bt = r["broker_ticket"]
+            if r["status"] == "placed" and bt and bt in pend:
+                continue
+            tag = (r["client_order_id"] or "")[:31]
+            # Match the position by the order comment only. A pending ticket and a position ticket
+            # are different numbers on the simulator, and they can collide with an unrelated position.
+            pos = by_comment.get(tag) if tag else None
+            if pos is not None:
+                self._mark_filled(r["client_order_id"], pos.ticket, pos.open_price)
+                filled_ids.append(pos.ticket)
+                continue
+            waiting.append(r)
+        if waiting:
+            try:
+                since = min(int(r["created_ms"] or 0) for r in waiting) - 60_000
+                deals = await self._call(rt, "deals", since, now_ms() + 60_000)
+            except Exception as e:  # noqa: BLE001 - leave the rows as they are; the next refresh tries again
+                log.info("pending settle for %s skipped: %s", rt.cfg.id, e)
+                deals = None
+            if deals is not None:
+                for r in waiting:
+                    tag = (r["client_order_id"] or "")[:31]
+                    bt = r["broker_ticket"]
+                    hit = next((d for d in deals if d.entry == "in" and (
+                        (bt and d.order_ticket == bt) or (tag and d.comment == tag))), None)
+                    if hit:
+                        self._mark_filled(r["client_order_id"], hit.position_id, hit.price)
+                        filled_ids.append(hit.position_id)
+                    elif r["status"] == "placed" and now_ms() - int(r["created_ms"] or 0) > 5_000:
+                        # Give the broker a moment: a fill can leave the pending book before the
+                        # position and the deal are both visible. An older row with neither is cancelled.
+                        self.store.execute(
+                            "UPDATE orders SET status='cancelled' WHERE client_order_id=? AND status='placed'",
+                            (r["client_order_id"],),
+                        )
+        for pid in filled_ids:
+            if self.store.one("SELECT 1 FROM deals WHERE account_id=? AND position_id=? LIMIT 1", (rt.cfg.id, pid)):
+                journal.rebuild_trade(self.store, rt.cfg.id, pid)
+
+    def _mark_filled(self, client_order_id: str, position_ticket: int, fill_price: Optional[float]) -> None:
+        self.store.execute(
+            "UPDATE orders SET status='filled', position_ticket=?, fill_price=COALESCE(?, fill_price) "
+            "WHERE client_order_id=? AND status IN ('placed','cancelled')",
+            (position_ticket, fill_price, client_order_id),
+        )
 
     @staticmethod
     def _untagged_lookalike(rt: AccountRuntime, row: dict[str, Any]) -> bool:
@@ -813,17 +893,23 @@ class Engine:
                     return {"ok": False, "message": "; ".join(d.reasons)}
         else:
             assert pend is not None
+            if (pend.price - new_sl) * pend.side.sign <= 0:
+                return {"ok": False, "message": "the new stop loss is on the wrong side of the pending entry"}
+            if new_tp is not None and (new_tp - pend.price) * pend.side.sign <= 0:
+                return {"ok": False, "message": "the new take profit is on the wrong side of the pending entry"}
             probe = OrderRequest(client_order_id=f"modify-{ticket}-x", account_id=account_id,
                                  symbol=rt.canonical(pend.symbol), side=pend.side, type=pend.type, volume=pend.volume,
                                  price=pend.price, stop_limit_price=pend.stop_limit_price, sl=new_sl, tp=new_tp)
             others = [o for o in rt.pendings if o.ticket != ticket]
             old_r = risk.sizing.pending_risk(ctx.instrument, pend)
             new_r = risk.sizing.pending_risk(ctx.instrument, pend.model_copy(update={"sl": new_sl, "tp": new_tp}))
-            no_more_risk = old_r is not None and new_r is not None and new_r <= old_r + 1e-9  # news locks let it through
-            d = risk.check_order(probe, rt.cfg, rt.info, rt.state, ctx, rt.positions, others, now_ms(), self.news,
-                                 news_exempt=no_more_risk)
-            if not d.allowed:
-                return {"ok": False, "message": "; ".join(d.reasons)}
+            no_more_risk = old_r is not None and new_r is not None and new_r <= old_r + 1e-9
+            # Tightening a pending stop only removes risk. A daily lock or the kill switch blocks new
+            # orders; it must not trap a working order at the wider stop, same as a position modify.
+            if not no_more_risk:
+                d = risk.check_order(probe, rt.cfg, rt.info, rt.state, ctx, rt.positions, others, now_ms(), self.news)
+                if not d.allowed:
+                    return {"ok": False, "message": "; ".join(d.reasons)}
         res: OrderResult = await self._call(rt, "modify_position", ticket, new_sl, new_tp)
         await self.refresh(account_id)
         self._emit_account(rt)
@@ -843,6 +929,11 @@ class Engine:
     async def cancel(self, account_id: str, ticket: int) -> dict[str, Any]:
         rt = self.rt(account_id)
         res: OrderResult = await self._call(rt, "cancel_order", ticket)
+        if res.ok:
+            self.store.execute(
+                "UPDATE orders SET status='cancelled' WHERE account_id=? AND broker_ticket=? AND status='placed'",
+                (account_id, ticket),
+            )
         await self.refresh(account_id)
         self._emit_account(rt)
         return res.model_dump()
@@ -947,6 +1038,7 @@ class Engine:
         since = rt.last_deal_sync_ms - 86_400_000 if rt.last_deal_sync_ms else now - 90 * 86_400_000
         deals = await self._call(rt, "deals", since, now + 60_000)
         changed = journal.store_deals(self.store, account_id, deals)
+        await self._settle_placed(rt)
         rt.last_deal_sync_ms = now
         closed: list[dict[str, Any]] = []
         for pid in changed:
@@ -999,6 +1091,8 @@ class Engine:
 
     async def _poll_account(self, rt: AccountRuntime) -> None:
         if rt.status == "down" and not rt.worker.alive():
+            if now_ms() < rt.next_connect_ms:
+                return  # a failed start is retried with backoff, not a new process every poll
             await self._connect(rt)  # watchdog: restart the terminal worker
             return
         try:

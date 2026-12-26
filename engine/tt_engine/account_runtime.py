@@ -232,6 +232,7 @@ async def _connect(engine: Engine, cfg: AccountConfig) -> None:
         except Exception as e:  # noqa: BLE001 - kept "down": the poll loop's watchdog retries the start
             rt.status, rt.error = "down", str(e)
             rt.down_since_ms = now_ms()
+            engine._note_connect_result(rt, False)
             log.warning("account %s failed to connect: %s", acc, e)
         engine._order_locks[acc] = asyncio.Lock()
         engine.accounts[acc] = rt

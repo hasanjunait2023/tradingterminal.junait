@@ -110,6 +110,15 @@ export function wouldFillAtOnce(o: Pick<PendingLike, 'side' | 'type'>, price: nu
  *  and an account whose kind is not known yet, so a missing kind can never skip the confirm). */
 export const moveNeedsRealTick = (kind: string | undefined | null): boolean => kind !== 'demo';
 
+/** A picked bracket must be loaded and usable before an order uses it. Otherwise one-click and the
+ *  hotkeys would silently fall back to the pip distances and send a different stop. */
+export function pickedBracketBlock(picked: string, loaded: boolean, usable: boolean): string | null {
+  if (!picked) return null;
+  if (!loaded) return 'the picked bracket is still loading';
+  if (!usable) return 'the picked bracket was deleted or is broken';
+  return null;
+}
+
 /** The Confirm button of the move popover: the engine must allow it, and LIVE / PROP (or unknown) need the tick. */
 export function moveConfirmDisabled(allowed: boolean | undefined, kind: string | undefined, realTicked: boolean, busy: boolean): boolean {
   if (!allowed || busy) return true;

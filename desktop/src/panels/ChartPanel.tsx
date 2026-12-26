@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { createEngineProvider } from '../lib/engineProvider';
 import { attachWorkspace, detachWorkspace, syncOrderLines } from '../lib/chartBridge';
-import { getState, toast } from '../lib/store';
+import { getState, toast, useApp } from '../lib/store';
 import { OneClickStrip } from './OneClick';
 import { ClickPlace } from './ClickPlace';
 import { PendingMove } from './PendingMove';
@@ -30,8 +30,9 @@ export function ChartPanel({ layout = false as false | string }) {
   const host = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [wsObj, setWsObj] = useState<any>(null);
+  const account = useApp((s) => s.activeAccount);
   useEffect(() => {
-    if (!host.current) return;
+    if (!host.current || !account) return;
     checkPineWorker();
     const ws = new VelaWorkspace(host.current, {
       layout,
@@ -45,13 +46,13 @@ export function ChartPanel({ layout = false as false | string }) {
     } as any);
     attachWorkspace(ws);
     setWsObj(ws);
-    (ws as any).chart?.ready?.().then(() => syncOrderLines()).catch(() => {});
-    const ro = new ResizeObserver(() => (ws as any).chart?.resize?.());
+    try { (ws as any).chart?.ready?.().then(() => syncOrderLines()).catch(() => {}); } catch { /* chart not ready */ }
+    const ro = new ResizeObserver(() => { try { (ws as any).chart?.resize?.(); } catch { /* destroyed */ } });
     ro.observe(host.current);
     const onTheme = (e: Event) => { try { (ws as any).setTheme((e as CustomEvent).detail); } catch { /* older Vela */ } };
     window.addEventListener('tt-theme', onTheme);
     return () => { setWsObj(null); window.removeEventListener('tt-theme', onTheme); ro.disconnect(); detachWorkspace(); ws.destroy(); };
-  }, [layout]);
+  }, [layout, account]);
   return (
     <div className="chart-wrap" ref={wrap}>
       <div ref={host} className="chart-host" />

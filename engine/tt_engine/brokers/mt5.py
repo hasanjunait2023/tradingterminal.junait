@@ -231,7 +231,9 @@ class MT5Broker(BrokerAdapter):
         t = dt.datetime.fromtimestamp((to_ms + self.offset_ms) / 1000, dt.timezone.utc)
         out = []
         entry_map = {0: "in", 1: "out", 2: "inout", 3: "out"}
-        for d in self.mt5.history_deals_get(f, t) or []:
+        # None is a failed IPC read, never "no deals": an empty history would reset the daily
+        # loss start, skip the loss streak and mark unknown orders not executed.
+        for d in self._list_or_raise(self.mt5.history_deals_get(f, t), "deal history"):
             if d.type not in (0, 1):  # skip balance, credit, commission rows
                 continue
             out.append(Deal(
@@ -304,21 +306,28 @@ class MT5Broker(BrokerAdapter):
             fills = [m.ORDER_FILLING_RETURN] + [f for f in self._filling(order.symbol) if f != m.ORDER_FILLING_RETURN]
             res = self._send(req, fills)
         if res.ok and order.type is OrderType.MARKET and res.deal_id:
-            res.position_ticket = self._position_of_deal(res.deal_id) or res.order_ticket
+            try:
+                found = self._position_of_deal(res.deal_id)
+            except BrokerError:
+                # The fill already happened: do not fail the send (the engine would mark it unknown)
+                # and do not invent a position ticket from the order ticket.
+                res.position_ticket = None
+            else:
+                res.position_ticket = found or res.order_ticket
         return res
 
     def _position_of_deal(self, deal_id: int) -> Optional[int]:
-        deals = self.mt5.history_deals_get(ticket=deal_id)
+        deals = self._list_or_raise(self.mt5.history_deals_get(ticket=deal_id), "deal")
         return deals[0].position_id if deals else None
 
     def modify_position(self, ticket: int, sl: Optional[float], tp: Optional[float]) -> OrderResult:
         m = self.mt5
-        pos = m.positions_get(ticket=ticket)
+        pos = self._list_or_raise(m.positions_get(ticket=ticket), "positions")
         if pos:
             req = {"action": m.TRADE_ACTION_SLTP, "position": ticket, "symbol": pos[0].symbol,
                    "sl": float(sl or 0.0), "tp": float(tp or 0.0)}
             return self._send(req)
-        orders = m.orders_get(ticket=ticket)
+        orders = self._list_or_raise(m.orders_get(ticket=ticket), "pending orders")
         if orders:
             o = orders[0]
             req = {"action": m.TRADE_ACTION_MODIFY, "order": ticket, "symbol": o.symbol, "price": o.price_open,
@@ -336,7 +345,7 @@ class MT5Broker(BrokerAdapter):
         (same ticket). SL / TP are sent as given (the engine passes the current ones to keep them); the order's
         own time type and expiry are kept, so a day order does not turn into GTC."""
         m = self.mt5
-        orders = m.orders_get(ticket=ticket)
+        orders = self._list_or_raise(m.orders_get(ticket=ticket), "pending orders")
         if not orders:
             return OrderResult(ok=False, message="no such pending order")
         o = orders[0]
@@ -355,7 +364,7 @@ class MT5Broker(BrokerAdapter):
     def close_position(self, ticket: int, volume: Optional[float] = None, deviation_points: int = 20,
                        idempotency_key: Optional[str] = None) -> OrderResult:  # MT5 has no idempotency keys
         m = self.mt5
-        pos = m.positions_get(ticket=ticket)
+        pos = self._list_or_raise(m.positions_get(ticket=ticket), "positions")
         if not pos:
             return OrderResult(ok=False, message="no such position")
         p = pos[0]
