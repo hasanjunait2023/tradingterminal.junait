@@ -205,7 +205,7 @@ export function Positions() {
                   </tr>
                 );
             })}
-            {!positions.length && <tr><td colSpan={11} className="muted">No open positions</td></tr>}
+            {!positions.length && <tr><td colSpan={11} className="empty-row">No open positions</td></tr>}
           </tbody>
         </table>
       )}
@@ -229,7 +229,7 @@ export function Positions() {
                 </tr>
               );
             })}
-            {!pendings.length && <tr><td colSpan={8} className="muted">No pending orders</td></tr>}
+            {!pendings.length && <tr><td colSpan={8} className="empty-row">No pending orders</td></tr>}
           </tbody>
         </table>
       )}
@@ -244,7 +244,7 @@ export function Positions() {
                 <td className={t.net >= 0 ? 'good' : 'bad'}>{t.net}</td>
               </tr>
             ))}
-            {!closed.length && <tr><td colSpan={9} className="muted">No closed trades yet</td></tr>}
+            {!closed.length && <tr><td colSpan={9} className="empty-row">No closed trades yet</td></tr>}
           </tbody>
         </table>
       )}

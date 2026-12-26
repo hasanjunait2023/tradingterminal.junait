@@ -60,6 +60,13 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
   const connected = useApp((s) => s.connected);
   const a = accounts[activeId];
   const [settings, setSettings] = useState(false);
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 820px)').matches);
+  useEffect(() => {
+    const m = matchMedia('(max-width: 820px)');
+    const f = () => setNarrow(m.matches);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
   // the setup checklist's buttons open Settings (HelpCenter.tsx)
   useEffect(() => { const f = () => setSettings(true); window.addEventListener('tt:open-settings', f); return () => window.removeEventListener('tt:open-settings', f); }, []);
 
@@ -77,9 +84,10 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
     <header className="topbar">
       <div className={`dot ${connected ? (a?.status === 'connected' ? 'ok' : 'warn') : 'bad'}`} title={connected ? a?.status : 'engine disconnected'} />
       <select className="acct-select" value={activeId} style={{ borderColor: a?.color }}
+        title={a ? `${a.name} · ${a.kind}` : 'Account'} aria-label="Account"
         onChange={(e) => setState({ activeAccount: e.target.value })}>
         {Object.values(accounts).map((x) => (
-          <option key={x.id} value={x.id}>{x.name} · {x.kind}{x.status !== 'connected' ? ' (offline)' : ''}</option>
+          <option key={x.id} value={x.id}>{(narrow ? x.name.replace(/\s*\(simulator\)/, '') : x.name)} · {x.kind}{x.status !== 'connected' ? ' (offline)' : ''}</option>
         ))}
       </select>
       {a && a.equity != null && (
@@ -87,7 +95,7 @@ export function TopBar({ workspace, onWorkspace, onShortcuts }: { workspace: str
           <div className="kv"><span>Equity</span><b>{a.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {a.currency}</b></div>
           <div className="kv"><span>Today</span><b className={(a.pnl_today ?? 0) >= 0 ? 'good' : 'bad'}>{(a.pnl_today ?? 0).toFixed(2)}</b></div>
           <GuardBar a={a} />
-          <div className="kv" title="order round trip, median / 95th percentile"><span>Latency</span><b>{a.latency_ms_p50 ?? '–'} / {a.latency_ms_p95 ?? '–'} ms</b></div>
+          <div className="kv latency" title="order round trip, median / 95th percentile"><span>Latency</span><b>{a.latency_ms_p50 ?? '–'} / {a.latency_ms_p95 ?? '–'} ms</b></div>
           {(a.locked || a.kill_switch) && <div className="locked" role="status" title={a.kill_switch ? 'Kill switch is on: new orders are blocked' : `Locked: ${a.lock_reason}. New orders are blocked until it clears.`}><Icon name="stop" />{a.kill_switch ? 'Kill switch' : a.lock_reason}</div>}
         </>
       )}
