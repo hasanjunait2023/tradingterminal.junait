@@ -1,5 +1,8 @@
 """Regression tests for the 2026-12-22 bug hunt (each one failed before its fix)."""
+import sys
 import tempfile
+
+import pytest
 
 from tt_engine.config import default_settings
 from tt_engine.db import Store
@@ -56,6 +59,7 @@ def _start_engine(tmp_path, port):
     raise AssertionError("engine did not start: " + p.stderr.read().decode()[-2000:])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Popen.send_signal(SIGINT) is not supported on Windows")
 def test_ctrl_c_stops_the_engine_cleanly_and_it_starts_again_on_the_same_folder(tmp_path):
     """Ctrl+C in the engine's console printed a KeyboardInterrupt traceback (uvicorn re-raises the
     signal after its graceful shutdown), which reads like a crash. It now exits with code 0 and no

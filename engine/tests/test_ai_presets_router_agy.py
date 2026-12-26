@@ -261,7 +261,7 @@ def test_antigravity_argv_denies_every_tool_and_reads_stdin():
     a = cs.build_argv("antigravity", ["agy"], "gemini-3.8-flash-medium", aux_dir="/tmp/x")
     assert a[0] == "agy" and "-p" not in a  # with stream-json input the prompt comes on stdin; -p would be dropped
     assert a[a.index("--input-format") + 1] == "stream-json" and a[a.index("--output-format") + 1] == "stream-json"
-    assert a[a.index("--settings") + 1] == os.path.join("/tmp/x", cs.AGY_SETTINGS_FILE)
+    assert a[a.index("--settings") + 1] == "/tmp/x/" + cs.AGY_SETTINGS_FILE
     assert "--sandbox" in a and "--disable-slash-commands" in a and "--dangerously-skip-permissions" not in a
     assert a[-2:] == ["--model", "gemini-3.8-flash-medium"]
     s = cs.AGY_SETTINGS
@@ -272,6 +272,8 @@ def test_antigravity_argv_denies_every_tool_and_reads_stdin():
     assert "allow" not in s["permissions"]
     with pytest.raises(ValueError):
         cs.build_argv("antigravity", ["agy"], "")  # the settings file is required
+    w = cs.build_argv("antigravity", ["x"], "m-1", aux_dir="C:\\Users\\J\\AppData\\Local\\Temp\\tt-1")
+    assert w[w.index("--settings") + 1] == "C:\\Users\\J\\AppData\\Local\\Temp\\tt-1\\" + cs.AGY_SETTINGS_FILE
     cs.check_cmd_args(cs.build_argv("antigravity", ["x"], "m-1", aux_dir="C:\\Users\\J\\AppData\\Local\\Temp\\tt-1")[1:])
     shown = cs.display_command("antigravity", "")
     assert shown.startswith("agy --input-format stream-json") and "--settings" in shown

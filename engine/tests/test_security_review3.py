@@ -305,14 +305,41 @@ def test_post_scrubs_token_from_error(caplog):
 
 
 # ----- update script: a ref that git could read as an option is refused ---------------------------------------
-def test_update_script_refuses_option_like_refs(tmp_path):
+def _bash_that_runs():
+    """A bash that runs a script on this machine: on Windows `bash` on PATH is often the WSL stub (no
+    distribution installed), so Git Bash is tried first and a probe checks the program really runs."""
+    import os
     import shutil
     import subprocess
+    import sys
 
-    if not shutil.which("bash"):
+    candidates = []
+    if sys.platform == "win32":
+        for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
+            if base:
+                candidates.append(os.path.join(base, "Git", "bin", "bash.exe"))
+    found = shutil.which("bash")
+    if found:
+        candidates.append(found)
+    for exe in candidates:
+        if not os.path.isfile(exe):
+            continue
+        try:
+            if subprocess.run([exe, "-c", "exit 0"], capture_output=True, timeout=10).returncode == 0:
+                return exe
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
+def test_update_script_refuses_option_like_refs(tmp_path):
+    import subprocess
+
+    bash = _bash_that_runs()
+    if not bash:
         pytest.skip("needs bash")
     script = Path(__file__).resolve().parents[2] / "scripts" / "update.sh"
     for bad in ("--upload-pack=touch /tmp/x", "origin/main;id", "a..b", "$(id)"):
-        p = subprocess.run(["bash", str(script), "--ref", bad], capture_output=True, text=True, timeout=30,
+        p = subprocess.run([bash, str(script), "--ref", bad], capture_output=True, text=True, timeout=30,
                            cwd=tmp_path)
         assert p.returncode == 2 and "bad --ref" in p.stderr, (bad, p.stderr)

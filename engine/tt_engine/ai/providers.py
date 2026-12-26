@@ -316,7 +316,11 @@ class CLIProvider(Provider):
             return argv, cs.cli_env(kind, os.environ)
         if not self.cfg.command:
             raise ProviderError("no command set for this CLI provider", code="not_installed")
-        parts = shlex.split(self.cfg.command, posix=True)
+        # On Windows a path like C:\... keeps its backslashes: posix parsing would drop them; non-posix
+        # keeps the quotes around an argument, so a quoted part is unquoted.
+        parts = shlex.split(self.cfg.command, posix=not windows)
+        if windows:
+            parts = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
         path = cs.resolve_executable(parts[0], os.environ, windows, os.path.isfile) if not os.path.isabs(parts[0]) else parts[0]
         if not path:
             raise ProviderError(f"command not found: {parts[0]}", code="not_installed")
