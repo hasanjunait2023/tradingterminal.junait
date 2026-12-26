@@ -6,7 +6,7 @@ import { toast } from '../lib/store';
 import {
   XQ_PERIODS, defaultView, fmtMoney, fmtMs, fmtPips, fmtPrice, priceDecimals, retcodeLabel, rtTone, slipHours, slipTone, xqSince,
   type XqGroup, type XqReport, type XqSummary,
-} from './execQuality';
+} from './execQualityRules';
 import './execQuality.css';
 
 const tz = () => -new Date().getTimezoneOffset();

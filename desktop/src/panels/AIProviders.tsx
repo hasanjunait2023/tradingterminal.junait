@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { toast } from '../lib/store';
 import { addPayload, detectedLine, formErrors, formFor, groupPresets, keyHint, move, pickModel, presetWarning, priceLine, testTone,
-  GROUP_TITLES, type AddForm, type Preset, type TestResult } from './aiProviders.ts';
+  GROUP_TITLES, type AddForm, type Preset, type TestResult } from './aiProviderRules.ts';
 
 // AI settings > Providers: every AI option in one place. Subscriptions run through the official CLI that Junait
 // logs in to himself; API keys are typed here and go straight to the credential store (never shown again); local

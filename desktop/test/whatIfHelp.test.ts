@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BLANK_FORM, describe, equityLines, fmtR, formToRules, rTone } from '../src/panels/whatIf.ts';
+import { BLANK_FORM, describe, equityLines, fmtR, formToRules, rTone } from '../src/panels/whatIfRules.ts';
 import { actionLabel, shouldAutoOpen, sortItems, statusLabel, statusOf, statusTone, summaryLine, type CheckItem } from '../src/panels/checklistRules.ts';
 import { helpTopicFor, pageTitle, parseInline, parseMarkdown, renderBlocks } from '../src/lib/helpMarkdown.ts';
 

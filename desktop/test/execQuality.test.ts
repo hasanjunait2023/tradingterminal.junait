@@ -1,7 +1,7 @@
 // Execution quality helpers: formats, tones, retcode names, period start and the slippage-by-hour bars.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultView, fmtMoney, fmtMs, fmtPips, fmtPrice, priceDecimals, retcodeLabel, rtTone, slipHours, slipTone, xqSince, type XqGroup } from '../src/panels/execQuality.ts';
+import { defaultView, fmtMoney, fmtMs, fmtPips, fmtPrice, priceDecimals, retcodeLabel, rtTone, slipHours, slipTone, xqSince, type XqGroup } from '../src/panels/execQualityRules.ts';
 
 test('round trip and slippage formats', () => {
   assert.equal(fmtMs(84.6), '85 ms');

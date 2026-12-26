@@ -3,7 +3,7 @@ import { api, apiStream, onEvent as onEngineEvent } from '../lib/api';
 import { getState, notify, setState, toast, useApp } from '../lib/store';
 import { AISettings } from './AISettings';
 import { pendingView, type PendingAction } from './aiPending.ts';
-import { servedByNote } from './aiProviders.ts';
+import { servedByNote } from './aiProviderRules.ts';
 import './ai.css';
 import { Icon } from './Icon';
 

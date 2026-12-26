@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { toast } from '../lib/store';
-import { BLANK_FORM, describe, equityLines, fmtPct, fmtR, formToRules, rTone, STATUS_TEXT, type CustomForm, type WiReport, type WiRules } from './whatIf';
+import { BLANK_FORM, describe, equityLines, fmtPct, fmtR, formToRules, rTone, STATUS_TEXT, type CustomForm, type WiReport, type WiRules } from './whatIfRules';
 import './whatif.css';
 
 const PERIODS: [string, string][] = [['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months'], ['all', 'All time']];
